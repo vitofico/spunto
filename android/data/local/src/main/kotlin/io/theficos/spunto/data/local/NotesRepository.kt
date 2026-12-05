@@ -400,7 +400,8 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private v
      rejection=LocalOperationException(problem,diagnostic)
      if(supersede && cached!=null) dao.putOutput(cached.copy(payload=JsonObject(data+mapOf("status" to JsonPrimitive("superseded"))).toString()))
     }
-    if(action=="label_change") {
+    // A rename or removal is queued and rewritten by the server on sync; a new-label cluster needs a web session.
+    if(action=="label_change" && payload["note_ids"] is JsonArray) {
      reject(LocalOperationProblem.LabelReviewOnWebRequired,"Review label changes in the authenticated web Review page to check their impact.",supersede=false)
      return@withTransaction
     }

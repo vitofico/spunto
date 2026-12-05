@@ -19,6 +19,7 @@ from spunto.core.notes import Notes
 from spunto.core.plugin_notes import PluginNotes
 from spunto.core.suggestions import decide, pending
 from spunto.host import Ctx, Host, validate_output
+from spunto.host.language import use_language
 from spunto.host.testing import FakeClock
 from spunto.plugins import label_gardener as gardener
 
@@ -182,6 +183,28 @@ async def test_dismissed_cleanup_is_not_reoffered_by_manual_or_later_week(curati
     assert await proposals(host) == []
     history = await context(host).notes.suggestion_history()
     assert len(history["suggestions"]) == 1 and history["suggestions"][0]["status"] == "dismissed"
+
+
+async def test_label_already_waiting_in_review_gets_no_second_card(curation):
+    host, provider, notes, clock = curation
+    await notes.create("Frasi sparse e dialoghi #frasi")
+    provider.answer = {"proposals": [proposal("frasi", "passages")]}
+    await gardener.review_now(context(host))
+    clock.advance(8 * 86400000)
+    provider.answer = {"proposals": [proposal("frasi", "brani")]}
+    await gardener.weekly(context(host, unattended=True))
+    offered = await proposals(host)
+    assert [item["payload"] for item in offered] == [{"old": "frasi", "new": "passages"}]
+
+
+async def test_reasons_follow_the_app_language_or_else_the_notes(curation):
+    host, provider, notes, _ = curation
+    await notes.create("Frasi sparse #frasi")
+    await gardener.weekly(context(host, unattended=True))
+    assert "predominant language of the supplied notes" in prompt(provider)
+    with use_language("it"):
+        await gardener.review_now(context(host))
+    assert prompt(provider).startswith("Use Italian")
 
 
 async def test_manual_and_weekly_share_three_proposal_cap_and_do_not_autoapply(curation):

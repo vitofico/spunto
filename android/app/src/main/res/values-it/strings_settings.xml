@@ -564,4 +564,12 @@
     <string name="settings_account_server">Server: %1$s</string>
     <string name="settings_manage_account">Gestisci account</string>
     <string name="settings_signed_in">Accesso effettuato</string>
+    <string name="settings_label_change_remove">Rimuovi #%1$s</string>
+    <string name="settings_label_change_counting">Conteggio delle note interessate…</string>
+    <string name="settings_label_change_count_failed">Impossibile contare le note interessate. Riprova.</string>
+    <string name="settings_label_change_applies_latest">La modifica viene applicata alle note più recenti. Le loro parole restano.</string>
+    <plurals name="settings_label_change_count_nested">
+        <item quantity="one">Cambierà %1$d nota, incluse le etichette annidate.</item>
+        <item quantity="other">Cambieranno %1$d note, incluse le etichette annidate.</item>
+    </plurals>
 </resources>

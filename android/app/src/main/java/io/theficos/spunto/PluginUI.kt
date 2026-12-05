@@ -188,6 +188,13 @@ internal fun labelChangeSummary(resources:Resources,proposed:JsonObject):String 
   else -> resources.getString(R.string.settings_rename_or_merge_into ,proposed.string("old"),proposed.string("new"))
  }
 }
+/** The card's headline: the change itself, not a generic "Review change". */
+internal fun labelChangeTitle(resources:Resources,proposed:JsonObject):String = when {
+ proposed["note_ids"] is JsonArray -> resources.getString(R.string.settings_add,proposed.string("new"))
+ proposed["new"] is JsonNull -> resources.getString(R.string.settings_label_change_remove,proposed.string("old"))
+ else -> "#${proposed.string("old")} → #${proposed.string("new")}"
+}
+internal fun labelImpactBody(proposed:JsonObject)=buildJsonObject {put("old",proposed["old"] ?: JsonNull);put("new",proposed["new"] ?: JsonNull)}
 internal fun entryMetaText(outputs:List<PluginOutputEntity>,noteId:String,plugins:List<JsonObject>,resources:Resources):String {
  val active=plugins.filter { it.bool("enabled",true) && it.string("state") !in setOf("disabled","off","failed") }.associateBy { it.string("id") }
  return outputs.filter { it.noteId==noteId && it.kind=="annotation" }.map { payload(it.payload) }.filter { it.string("kind")=="meta" && it.string("plugin") in active }.sortedWith(compareBy<JsonObject> { (active[it.string("plugin")]?.get("position") as? JsonPrimitive)?.intOrNull ?: Int.MAX_VALUE }.thenBy { it.string("plugin") }).firstNotNullOfOrNull { data ->
@@ -367,6 +374,7 @@ private fun proposalLabel(resources:Resources,data:JsonObject):String {
     if(label.isNullOrBlank()) resources.getString(R.string.plugin_add_link) else resources.getString(R.string.plugin_add_link_to,label)
    } else resources.getString(R.string.settings_review_change)
    "replace_body" -> if(data.string("plugin")=="voice-memos" && data.bool("one_tap",false)) resources.getString(R.string.plugin_append_transcript) else resources.getString(R.string.settings_review_change)
+   "label_change" -> proposed?.let {labelChangeTitle(resources,it)} ?: resources.getString(R.string.settings_review_change)
    else -> resources.getString(R.string.settings_review_change)
   }
  }
@@ -776,7 +784,7 @@ internal fun commandReviewMatches(result:JsonObject,proposal:JsonObject?,note:No
   }
   "replace_body" -> { Text(resources.getString(R.string.settings_based_on_version ,data["note_version"] ?: resources.getString(R.string.settings_unknown)),style=MaterialTheme.typography.bodySmall);if(target==null) Text(resources.getString(R.string.settings_note_unavailable)) else TextChangePreview(target!!.body,proposed.string("body")) }
   "set_title" -> Text(resources.getString(R.string.settings_title ,proposed.string("title")))
-  "label_change" -> { Text(labelChangeSummary(resources,proposed));Text(resources.getString(R.string.settings_review_the_affected_notes_in_the_web),style=MaterialTheme.typography.bodySmall) }
+  "label_change" -> { Text(labelChangeSummary(resources,proposed));Text(resources.getString(if(proposed["note_ids"] is JsonArray) R.string.settings_review_the_affected_notes_in_the_web else R.string.settings_label_change_applies_latest),style=MaterialTheme.typography.bodySmall) }
   "merge_notes" -> { val source by remember(proposed.string("source_id")) { model.repository.observe(proposed.string("source_id")) }.collectAsState(null);Text(resources.getString(R.string.settings_compare),style=MaterialTheme.typography.titleLarge);Text(resources.getString(R.string.settings_the_source_will_be_appended_to_the));Text(resources.getString(R.string.settings_destination),style=MaterialTheme.typography.titleSmall);Text(target?.body ?: resources.getString(R.string.settings_note_unavailable),fontFamily=monoFont());Text(resources.getString(R.string.settings_source),style=MaterialTheme.typography.titleSmall);Text(source?.body ?: resources.getString(R.string.settings_note_unavailable),fontFamily=monoFont()) }
  }
  if(data.string("reason").isNotBlank()) Text(data.string("reason"),style=MaterialTheme.typography.bodySmall)
@@ -817,13 +825,33 @@ internal fun commandReviewMatches(result:JsonObject,proposal:JsonObject?,note:No
   catch(error:Exception) {linkError=linkSession.reportError(model,resources,error)}
   finally {loadingLink=false}
  }
+ // A rename or removal is queued like any decision and the server rewrites the notes on sync.
+ // A new-label cluster still needs a web session: the server refuses it from a device.
+ val labelRename=action=="label_change" && proposed["note_ids"] !is JsonArray
+ val labelApi=remember(suggestionId,auth,epoch,gate.revision,canWrite) {
+  auth?.takeIf {labelRename && canWrite}?.let { config ->
+   pluginApi(config,resources).guarded {model.auth.value==config && model.pluginReplicaEpoch==epoch && model.workspaceCanWrite.value}
+  }
+ }
+ var labelImpact by remember(suggestionId,labelApi,online,previewAttempt) {mutableStateOf<Int?>(null)}
+ var labelError by remember(suggestionId,labelApi,online,previewAttempt) {mutableStateOf(false)}
+ LaunchedEffect(suggestionId,labelApi,online,previewAttempt) {
+  if(labelApi==null || !online) return@LaunchedEffect
+  try {
+   labelImpact=((labelApi.request("/api/v1/labels/impact","POST",labelImpactBody(proposed)) as? JsonObject)?.get("notes") as? JsonPrimitive)?.intOrNull ?: error("missing count")
+  } catch(error:CancellationException) {throw error}
+  catch(error:Exception) {
+   if(error is ApiException && error.status==401) model.reauthenticate.value=true
+   labelError=true
+  }
+ }
  val uri=LocalUriHandler.current
  val current=note
  val base=(data["note_version"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
  val stale=action=="replace_body" && (current==null || current.pending || current.serverRev!=base)
  val eligible=current!=null && !current.trashed && !current.privateNote
  val canApply=canWrite && data.string("status")=="pending" && !stale && when(action) {
-  "label_change" -> false
+  "label_change" -> labelRename && online && labelImpact!=null
   "merge_notes" -> eligible && source!=null && !source!!.trashed && !source!!.privateNote
   "open" -> true
   else -> if(link) current!=null && !current.trashed && linkPreview!=null && online &&
@@ -837,6 +865,15 @@ internal fun commandReviewMatches(result:JsonObject,proposal:JsonObject?,note:No
    Text(target.title.ifBlank {resources.getString(R.string.core_untitled)},style=MaterialTheme.typography.titleMedium)
    searchSnippet(target.body,emptyList())?.let { Text(it,style=MaterialTheme.typography.bodySmall) }
   }
+  if(labelRename) when {
+   !online -> Text(resources.getString(R.string.settings_needs_a_connection),style=MaterialTheme.typography.bodySmall)
+   labelError -> {
+    Text(resources.getString(R.string.settings_label_change_count_failed),color=MaterialTheme.colorScheme.error,modifier=Modifier.semantics {liveRegion=LiveRegionMode.Polite})
+    TextButton(onClick={previewAttempt++}) {Text(resources.getString(R.string.core_ask_retry))}
+   }
+   labelImpact==null -> Text(resources.getString(R.string.settings_label_change_counting),style=MaterialTheme.typography.bodySmall)
+   else -> Text(resources.getQuantityString(R.plurals.settings_label_change_count_nested,labelImpact!!,labelImpact!!),style=MaterialTheme.typography.titleSmall)
+  }
   if(stale) Text(resources.getString(R.string.settings_this_note_changed_wait_for_a_fresh),style=MaterialTheme.typography.bodySmall)
   if(data.string("status")!="pending") Text(suggestionStatus(resources,data.string("status")),style=MaterialTheme.typography.bodySmall)
   if(link && !linkSupported) Text(resources.getString(R.string.core_link_upgrade_server))
@@ -847,7 +884,11 @@ internal fun commandReviewMatches(result:JsonObject,proposal:JsonObject?,note:No
     TextButton(onClick={previewAttempt++}) {Text(resources.getString(R.string.core_ask_retry))}
   }
  }},confirmButton={
-  if(action=="label_change") TextButton(enabled=online,onClick={model.auth.value?.let { runCatching { uri.openUri(it.serverUrl.trimEnd('/')+"/review") } };onClose()}) { Text(if(online) resources.getString(R.string.settings_open_web_review) else resources.getString(R.string.settings_needs_a_connection)) }
+  if(labelRename) TextButton(enabled=canApply,onClick={
+   model.decide(suggestionId,"accept") {model.synchronize().join();feedback.show(receiptLabel(resources,data))}
+   onClose()
+  }) {Text(resources.getString(R.string.settings_apply))}
+  else if(action=="label_change") TextButton(enabled=online,onClick={model.auth.value?.let { runCatching { uri.openUri(it.serverUrl.trimEnd('/')+"/review") } };onClose()}) { Text(if(online) resources.getString(R.string.settings_open_web_review) else resources.getString(R.string.settings_needs_a_connection)) }
   else if(link && linkSession!=null) TextButton(enabled=canApply,onClick={
    if(!acceptingLink) {
     acceptingLink=true;linkError=""

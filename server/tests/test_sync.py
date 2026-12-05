@@ -1095,3 +1095,24 @@ async def test_decision_capture_syncs_atomically_and_retries_after_enable(server
         "member:journal",
         "panel",
     }
+
+
+async def test_phone_pushed_label_rename_is_applied_by_the_server(server, proposal_host):
+    from spunto.host.runtime import Ctx
+
+    headers = await signed(server)
+    domain = Notes(server.services.store, OWNER)
+    note = await domain.create("Draft #frasi/brevi")
+    other = await domain.create("Dialogue #frasi")
+    proposal = await Ctx(proposal_host, "proposals").notes.suggest(
+        None, "label_change", {"old": "frasi", "new": "passages"}
+    )
+    decision = {
+        "op_id": str(uuid.uuid4()),
+        "type": "suggestion.decide",
+        "suggestion_id": proposal["id"],
+        "decision": "accept",
+    }
+    assert (await push(server, headers, [decision]))[0]["status"] == "applied"
+    assert (await domain.get(note["id"]))["labels"] == ["passages/brevi"]
+    assert (await domain.get(other["id"]))["labels"] == ["passages"]

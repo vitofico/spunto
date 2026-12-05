@@ -8,7 +8,7 @@ from pydantic import Field, model_validator
 from spunto.ai.output import Output, field
 from spunto.core.text import label_key
 from spunto.host import Ctx, Plugin
-from spunto.host.language import tr
+from spunto.host.language import answer_language, tr
 from spunto.plugins._wave2 import fingerprint, history, unchanged, versions, week_key
 
 plugin = Plugin("label-gardener")
@@ -38,6 +38,11 @@ class Proposal(Output):
 
 class Garden(Output):
     proposals: list[Proposal] = Field(max_length=3)
+
+
+def subject(payload):
+    """The label a proposal is about: one open proposal per label at a time."""
+    return label_key(payload["old"] if "old" in payload else payload["new"])
 
 
 def identity(payload):
@@ -133,7 +138,11 @@ async def run(ctx: Ctx, *, manual=False):
     answer = await ctx.ai.chat(
         Garden,
         prompt=(
-            "Suggest at most three label improvements for OWNER REVIEW ONLY. "
+            (
+                answer_language()
+                or "Write each reason in the predominant language of the supplied notes.\n"
+            )
+            + "Suggest at most three label improvements for OWNER REVIEW ONLY. "
             "Rename an existing label to a clearer new path, merge near-duplicates "
             "by renaming to an existing path, remove a redundant/misleading label "
             "with new=null, or propose a new label for a cluster of at least two "
@@ -166,11 +175,15 @@ async def run(ctx: Ctx, *, manual=False):
         for s in decisions
         if s["status"] == "dismissed" and s["action"] == "label_change"
     }
-    offered = {
-        identity(s["payload"])
+    waiting = [
+        s["payload"]
         for s in decisions
         if s["status"] == "pending" and s["action"] == "label_change"
-    }
+    ]
+    offered = {identity(payload) for payload in waiting}
+    # A second card about a label already waiting reads as a duplicate, even
+    # when it proposes a different name: the owner settles the first one.
+    subjects = {subject(payload) for payload in waiting}
     payloads = []
     old_labels = set()
     allowed = {n["id"]: n for n in sources if not n["labels"]}
@@ -201,9 +214,10 @@ async def run(ctx: Ctx, *, manual=False):
                 raise ValueError("invalid_new_cluster_label")
             payload = {"new": proposal.new, "note_ids": proposal.note_ids}
         key = identity(payload)
-        if key not in refused | offered:
+        if key not in refused | offered and subject(payload) not in subjects:
             payloads.append((payload, proposal.reason))
             offered.add(key)
+            subjects.add(subject(payload))
     await unchanged(ctx, sources)
     if payloads[:available]:
         await ctx.notes.suggest_batch(

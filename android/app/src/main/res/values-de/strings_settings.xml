@@ -564,4 +564,12 @@
     <string name="settings_account_server">Server: %1$s</string>
     <string name="settings_manage_account">Konto verwalten</string>
     <string name="settings_signed_in">Angemeldet</string>
+    <string name="settings_label_change_remove">#%1$s entfernen</string>
+    <string name="settings_label_change_counting">Betroffene Notizen werden gezählt…</string>
+    <string name="settings_label_change_count_failed">Betroffene Notizen konnten nicht gezählt werden. Versuche es erneut.</string>
+    <string name="settings_label_change_applies_latest">Die Änderung wird auf deine aktuellen Notizen angewendet. Ihr Text bleibt erhalten.</string>
+    <plurals name="settings_label_change_count_nested">
+        <item quantity="one">%1$d Notiz wird geändert, einschließlich verschachtelter Labels.</item>
+        <item quantity="other">%1$d Notizen werden geändert, einschließlich verschachtelter Labels.</item>
+    </plurals>
 </resources>

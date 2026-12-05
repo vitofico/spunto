@@ -564,4 +564,12 @@
     <string name="settings_account_server">Servidor: %1$s</string>
     <string name="settings_manage_account">Gestionar cuenta</string>
     <string name="settings_signed_in">Sesión iniciada</string>
+    <string name="settings_label_change_remove">Eliminar #%1$s</string>
+    <string name="settings_label_change_counting">Contando notas afectadas…</string>
+    <string name="settings_label_change_count_failed">No se pudieron contar las notas afectadas. Inténtalo de nuevo.</string>
+    <string name="settings_label_change_applies_latest">El cambio se aplica a tus notas más recientes. Sus palabras permanecen.</string>
+    <plurals name="settings_label_change_count_nested">
+        <item quantity="one">Cambiará %1$d nota, incluidas las etiquetas anidadas.</item>
+        <item quantity="other">Cambiarán %1$d notas, incluidas las etiquetas anidadas.</item>
+    </plurals>
 </resources>

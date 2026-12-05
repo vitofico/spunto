@@ -564,4 +564,12 @@
     <string name="settings_account_server">Serveur : %1$s</string>
     <string name="settings_manage_account">Gérer le compte</string>
     <string name="settings_signed_in">Connecté</string>
+    <string name="settings_label_change_remove">Retirer #%1$s</string>
+    <string name="settings_label_change_counting">Comptage des notes concernées…</string>
+    <string name="settings_label_change_count_failed">Impossible de compter les notes concernées. Réessayez.</string>
+    <string name="settings_label_change_applies_latest">La modification s’applique à vos dernières notes. Leur texte reste.</string>
+    <plurals name="settings_label_change_count_nested">
+        <item quantity="one">%1$d note sera modifiée, y compris les étiquettes imbriquées.</item>
+        <item quantity="other">%1$d notes seront modifiées, y compris les étiquettes imbriquées.</item>
+    </plurals>
 </resources>

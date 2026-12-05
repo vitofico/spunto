@@ -100,7 +100,7 @@ Each pass samples up to 500 recent eligible non-private, non-machine notes and u
 
 The gardener can propose a clearer new name, merge a tag into an existing tag, remove a misleading or redundant tag, or add a new tag to a cluster of two to ten supplied unlabeled notes. Every cleanup and cluster proposal goes to the shared **Review** screen; none applies automatically. Review the reason and affected-note count before applying. Removing a tag removes its parsed tag occurrences, not the notes, and accepted changes use ordinary note revision history.
 
-Global tag changes are applied from an owner session in web **Review**. Android opens the native **Review** queue from the plugin screen and manual result. The proposal then offers **Open web Review**, which requires owner sign-in and a connection; it does not apply global cleanup offline. Use the updated APK for correct removal wording: removal proposals carry a null destination, which older Android builds may display as a rename instead.
+Global tag changes are rewritten by the server. Each Review card is titled with the change itself (`#old → #new`, **Remove #old**, **Add #new**). A rename or removal can be applied from web **Review** or from the Android **Review** queue (opened from the plugin screen and manual result): Android shows how many notes will change, needs a connection to count them, and queues the decision so the server applies it on sync. A new label for a cluster of unlabeled notes still needs an owner web session, so Android offers **Open web Review** for it. Only one proposal per label waits in Review at a time, and reasons follow the app language, or the notes' predominant language for the weekly run.
 
 ## Translation defaults
 

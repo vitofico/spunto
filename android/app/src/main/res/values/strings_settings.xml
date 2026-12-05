@@ -564,4 +564,12 @@
     <string name="settings_account_server">Server: %1$s</string>
     <string name="settings_manage_account">Manage account</string>
     <string name="settings_signed_in">Signed in</string>
+    <string name="settings_label_change_remove">Remove #%1$s</string>
+    <string name="settings_label_change_counting">Counting affected notes…</string>
+    <string name="settings_label_change_count_failed">The affected notes could not be counted. Try again.</string>
+    <string name="settings_label_change_applies_latest">The change is applied to your latest notes. Their words stay.</string>
+    <plurals name="settings_label_change_count_nested">
+        <item quantity="one">%1$d note will change, including nested labels.</item>
+        <item quantity="other">%1$d notes will change, including nested labels.</item>
+    </plurals>
 </resources>

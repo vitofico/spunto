@@ -301,17 +301,20 @@ class NotesRepositoryTest {
   repo.decideSuggestion("dismiss","dismiss");assertNull(repo.dao.get(missing));assertEquals("dismissed",suggestionStatus("dismiss"))
   assertTrue(repo.dao.outbox().map {Json.decodeFromString<OutboxOperation>(it.payload)}.any {it.suggestionId=="dismiss" && it.decision=="dismiss"})
  }
- @Test fun labelAcceptRequiresWebImpactReviewForRenameAndGardenerClusterButDismissStillQueues()=runBlocking {
+ @Test fun labelRenameQueuesForTheServerButClusterStillNeedsWebAndDismissQueues()=runBlocking {
   val id=uuidV7();repo.putNote(Note(id,"Owner #old",serverRev=1));val other=uuidV7();repo.putNote(Note(other,"Unlabelled private words",serverRev=1,privateNote=true))
-  val payloads=listOf(buildJsonObject {put("old","old");put("new","new")},buildJsonObject {put("new","cluster");put("note_ids",buildJsonArray {add(id);add(other)});put("note_versions",buildJsonObject {put(id,1);put(other,1)})})
-  for((index,payload) in payloads.withIndex()) {
-   val proposal="label-"+index;suggestion(proposal,null,"label_change",payload)
-   val notes=repo.dao.all();val outbox=repo.dao.outbox()
-   val failure=runCatching {repo.decideSuggestion(proposal,"accept")}.exceptionOrNull()
-   assertTrue(failure is LocalOperationException);assertEquals(LocalOperationProblem.LabelReviewOnWebRequired,(failure as LocalOperationException).problem);assertTrue(failure.message.orEmpty().contains("web Review"))
-   assertEquals(notes,repo.dao.all());assertEquals(outbox,repo.dao.outbox());assertEquals("pending",suggestionStatus(proposal))
-   repo.decideSuggestion(proposal,"dismiss");assertEquals("dismissed",suggestionStatus(proposal))
-  }
+  suggestion("rename",null,"label_change",buildJsonObject {put("old","old");put("new","new")})
+  val notes=repo.dao.all()
+  repo.decideSuggestion("rename","accept")
+  assertEquals(notes,repo.dao.all());assertEquals("accepted",suggestionStatus("rename"))
+  val queued=Json.decodeFromString<OutboxOperation>(repo.dao.outbox().single().payload)
+  assertEquals("suggestion.decide",queued.type);assertEquals("rename",queued.suggestionId);assertEquals("accept",queued.decision)
+  suggestion("cluster",null,"label_change",buildJsonObject {put("new","cluster");put("note_ids",buildJsonArray {add(id);add(other)});put("note_versions",buildJsonObject {put(id,1);put(other,1)})})
+  val outbox=repo.dao.outbox()
+  val failure=runCatching {repo.decideSuggestion("cluster","accept")}.exceptionOrNull()
+  assertTrue(failure is LocalOperationException);assertEquals(LocalOperationProblem.LabelReviewOnWebRequired,(failure as LocalOperationException).problem)
+  assertEquals(notes,repo.dao.all());assertEquals(outbox,repo.dao.outbox());assertEquals("pending",suggestionStatus("cluster"))
+  repo.decideSuggestion("cluster","dismiss");assertEquals("dismissed",suggestionStatus("cluster"))
  }
  @Test fun mergeValidatesBothReferencesBeforeAnyBodyOrTrashMutation()=runBlocking {
   for(mode in listOf("missing_source","missing_target","private_source","private_target","trashed_source","trashed_target","tombstoned_source","tombstoned_target","same_note","stale_source","stale_target","pending_source")) {

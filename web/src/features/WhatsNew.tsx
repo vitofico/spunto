@@ -5,7 +5,7 @@ import styles from "./Feature.module.css";
 
 const seenKey = "spunto:whats-new-seen";
 // Advance this ID when adding the next group of updates.
-const latestUpdate = "2026-12-pigment-themes";
+const latestUpdate = "2026-12-artwork-choices";
 
 export function useUnreadWhatsNew(isOpen: boolean) {
   const [seen, setSeen] = useState(() => {

@@ -39,7 +39,7 @@ internal fun applyWindowNightMode(context:Context,mode:String) {
 }
 
 /** 05 §8.4 (R24): compact theme cards and "Only on this phone"; mode, pure black and wallpaper colours; the reading face and size. */
-@Composable fun AppearanceScreen(theme:String,mode:String,black:Boolean,wallpaper:Boolean,onTheme:(String)->Unit,onMode:(String)->Unit,onBlack:(Boolean)->Unit,onWallpaper:(Boolean)->Unit,themeOverride:Boolean=true,onUseInstance:(()->Unit)?=null,catalog:ThemeCatalog=ThemeCatalog(builtInThemeCards,false),accent:String?=null,onAccent:((String?)->Unit)?=null,instanceName:String=defaultTheme.name,readingFace:String="serif",readingSize:String="M",onReadingFace:(String)->Unit={},onReadingSize:(String)->Unit={},backgroundStyle:String="artwork",onBackgroundStyle:(String)->Unit={},compactCapture:Boolean=false,onCompactCapture:(Boolean)->Unit={}) {
+@Composable fun AppearanceScreen(theme:String,mode:String,black:Boolean,wallpaper:Boolean,onTheme:(String)->Unit,onMode:(String)->Unit,onBlack:(Boolean)->Unit,onWallpaper:(Boolean)->Unit,themeOverride:Boolean=true,onUseInstance:(()->Unit)?=null,catalog:ThemeCatalog=ThemeCatalog(builtInThemeCards,false),accent:String?=null,onAccent:((String?)->Unit)?=null,instanceName:String=defaultTheme.name,readingFace:String="serif",readingSize:String="M",onReadingFace:(String)->Unit={},onReadingSize:(String)->Unit={},backgroundStyle:String="woodgrain",onBackgroundStyle:(String)->Unit={},compactCapture:Boolean=false,onCompactCapture:(Boolean)->Unit={}) {
  val resources=LocalContext.current.resources
  val dark=mode=="dark" || mode=="system" && isSystemInDarkTheme()
  val selectedCard=catalog.cards.firstOrNull { it.id==theme && it.available }
@@ -50,12 +50,14 @@ internal fun applyWindowNightMode(context:Context,mode:String) {
   item {
    SettingsSection(resources.getString(R.string.settings_background_style))
    AppearanceGroup {
-    Row(Modifier.fillMaxWidth().padding(SpuntoSpacing.s12).selectableGroup(),horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s12)) {
-     listOf("plain" to resources.getString(R.string.settings_background_plain),"artwork" to resources.getString(R.string.settings_background_artwork)).forEach { (value,label) ->
+    Row(Modifier.fillMaxWidth().padding(SpuntoSpacing.s12).selectableGroup(),horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
+     listOf("plain" to R.string.settings_background_plain,"woodgrain" to R.string.settings_background_woodgrain,"engraved-edge" to R.string.settings_background_engraved_edge).forEach { (value,label) ->
       val selected=normalizedBackgroundStyle(backgroundStyle)==value
       Column(Modifier.weight(1f).clip(MaterialTheme.shapes.small).selectable(selected,role=Role.RadioButton,onClick={onBackgroundStyle(value)}).border(if(selected) 2.dp else 1.dp,if(selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,MaterialTheme.shapes.small)) {
-       Box(Modifier.fillMaxWidth().height(96.dp).spuntoBackground(style=value).clearAndSetSemantics {})
-       Text(label,Modifier.padding(SpuntoSpacing.s12),style=MaterialTheme.typography.labelLarge)
+       Box(Modifier.fillMaxWidth().height(72.dp).spuntoBackground(style=value).clearAndSetSemantics {}) {
+        if(selected) SelectionMark()
+       }
+       Text(resources.getString(label),Modifier.padding(SpuntoSpacing.s8),style=MaterialTheme.typography.labelMedium)
       }
      }
     }
@@ -83,7 +85,7 @@ internal fun applyWindowNightMode(context:Context,mode:String) {
     // Three cards across at ordinary phone widths; narrow windows retain readable names.
     val gap=SpuntoSpacing.s8;val columns=if(maxWidth<300.dp) 2 else 3;val width=(maxWidth-gap*(columns-1))/columns-1.dp
     FlowRow(Modifier.selectableGroup(),horizontalArrangement=Arrangement.spacedBy(gap),verticalArrangement=Arrangement.spacedBy(gap),maxItemsInEachRow=columns) {
-     catalog.offered(theme).forEach { card -> ThemeChoiceCard(card,theme==card.id && card.available,if(card.available) resolveThemeSelection(card.id,if(theme==card.id) accent else null,catalog).mode(dark) else null,Modifier.width(width)) { onTheme(card.id) } }
+     catalog.offered(theme).forEach { card -> ThemeChoiceCard(card,theme==card.id && card.available,if(card.available) resolveThemeSelection(card.id,if(theme==card.id) accent else null,catalog).mode(dark) else null,Modifier.width(width),backgroundStyle) { onTheme(card.id) } }
     }
    }
    if(onUseInstance!=null || themeOverride || accentChoices.isNotEmpty() && onAccent!=null) AppearanceGroup(Modifier.padding(top=SpuntoSpacing.s8)) {
@@ -135,7 +137,7 @@ internal fun applyWindowNightMode(context:Context,mode:String) {
  }
 }
 /** Each miniature uses its own paper, ink and accent; the active accent frames the selected choice. */
-@Composable private fun ThemeChoiceCard(card:ThemeCard,chosen:Boolean,palette:Map<String,String>?,modifier:Modifier,onClick:()->Unit) {
+@Composable private fun ThemeChoiceCard(card:ThemeCard,chosen:Boolean,palette:Map<String,String>?,modifier:Modifier,backgroundStyle:String,onClick:()->Unit) {
  val resources=LocalContext.current.resources
  val shape=RoundedCornerShape(SpuntoRadius.r12)
  val paper=palette?.let {tokenColor(it.getValue("paper"))} ?: MaterialTheme.colorScheme.surfaceVariant
@@ -145,15 +147,19 @@ internal fun applyWindowNightMode(context:Context,mode:String) {
  Column(modifier.clip(shape).background(paper).then(choice).border(if(chosen) 2.dp else 1.dp,if(chosen) MaterialTheme.colorScheme.primary else rule,shape)) {
   if(palette!=null) {
    val accentColor=tokenColor(palette.getValue("accent"))
-   Box(Modifier.fillMaxWidth().height(76.dp).spuntoBackground(style="artwork",paper=paper,accent=accentColor,theme=card.id).clearAndSetSemantics {}) {
+   Box(Modifier.fillMaxWidth().height(76.dp).spuntoBackground(style=backgroundStyle,paper=paper,accent=accentColor).clearAndSetSemantics {}) {
     Text(resources.getString(R.string.settings_a_loose_idea),Modifier.align(Alignment.BottomStart).padding(start=SpuntoSpacing.s12,end=SpuntoSpacing.s8,bottom=SpuntoSpacing.s4),style=SpuntoType.readingSmall,color=ink,maxLines=1,overflow=TextOverflow.Ellipsis)
-    if(chosen) Box(Modifier.align(Alignment.TopEnd).padding(SpuntoSpacing.s8).size(22.dp).background(MaterialTheme.colorScheme.primary,CircleShape),contentAlignment=Alignment.Center) {
-     Text("✓",color=MaterialTheme.colorScheme.onPrimary,style=MaterialTheme.typography.labelMedium)
-    }
+    if(chosen) SelectionMark()
    }
   } else Box(Modifier.fillMaxWidth().heightIn(min=76.dp).padding(SpuntoSpacing.s12)) {
    Text(resources.getString(R.string.settings_unavailable ,boundedThemeText(if(card.localProblem!=null) resources.getString(R.string.settings_invalid_colour_pack) else card.reason ?: resources.getString(R.string.settings_colour_pack_is_unavailable))),style=MaterialTheme.typography.bodySmall,color=ink,maxLines=4,overflow=TextOverflow.Ellipsis)
   }
   Text(card.name.ifBlank {resources.getString(R.string.settings_unavailable_colour_pack)},Modifier.fillMaxWidth().padding(horizontal=SpuntoSpacing.s12,vertical=SpuntoSpacing.s8),style=MaterialTheme.typography.labelLarge,color=ink,maxLines=1,overflow=TextOverflow.Ellipsis)
+ }
+}
+
+@Composable private fun BoxScope.SelectionMark() {
+ Box(Modifier.align(Alignment.TopEnd).padding(SpuntoSpacing.s8).size(22.dp).background(MaterialTheme.colorScheme.primary,CircleShape),contentAlignment=Alignment.Center) {
+  Text("✓",color=MaterialTheme.colorScheme.onPrimary,style=MaterialTheme.typography.labelMedium)
  }
 }

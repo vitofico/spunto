@@ -29,7 +29,14 @@ export function AppearancePanel() {
   const query = useQuery({ queryKey: ["settings"], queryFn: api.settings });
   const manifest = useQuery({ queryKey: ["manifest"], queryFn: api.manifest });
   const client = useQueryClient();
-  const [background, setBackground] = useState(readBackgroundStyle);
+  const [background, setBackground] = useState(() => {
+    const active = document.documentElement.dataset.background;
+    return active === "plain" ||
+      active === "woodgrain" ||
+      active === "engraved-edge"
+      ? active
+      : readBackgroundStyle();
+  });
   useEffect(() => {
     const changed = (event: StorageEvent) => {
       if (event.key === backgroundStyleKey || event.key === null)
@@ -152,24 +159,29 @@ export function AppearancePanel() {
         role="group"
         aria-label={t("appearance.background_style")}
       >
-        {(["plain", "artwork"] as const).map((style: BackgroundStyle) => (
-          <button
-            type="button"
-            key={style}
-            aria-pressed={background === style}
-            className="background-choice"
-            onClick={() => {
-              setBackground(style);
-              saveBackgroundStyle(style);
-            }}
-          >
-            <span
-              aria-hidden="true"
-              className={`background-preview ${style}`}
-            />
-            {t(`appearance.background_${style}`)}
-          </button>
-        ))}
+        {(["plain", "woodgrain", "engraved-edge"] as const).map(
+          (style: BackgroundStyle) => (
+            <button
+              type="button"
+              key={style}
+              aria-pressed={background === style}
+              className="background-choice"
+              onClick={() => {
+                setBackground(style);
+                saveBackgroundStyle(style);
+              }}
+            >
+              <span
+                aria-hidden="true"
+                className={`background-preview ${style}`}
+              />
+              <span className="background-choice-label">
+                {t(`appearance.background_${style}`)}
+                {background === style && <span aria-hidden="true">✓</span>}
+              </span>
+            </button>
+          ),
+        )}
       </div>
       <h2>{t("appearance.colour_theme")}</h2>
       <div className={styles.themes}>

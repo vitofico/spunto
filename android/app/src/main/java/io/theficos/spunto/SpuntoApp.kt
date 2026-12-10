@@ -55,7 +55,7 @@ import kotlinx.serialization.json.*
  var accent by remember { mutableStateOf(model.container.preferences.getString("theme-accent",null)) }
  var mode by remember { mutableStateOf(model.container.preferences.getString("mode","system")!!) }
  var black by remember { mutableStateOf(model.container.preferences.getBoolean("black",false)) }
- var backgroundStyle by remember { mutableStateOf(normalizedBackgroundStyle(model.container.preferences.getString("background-style","artwork"))) }
+ var backgroundStyle by remember { mutableStateOf(normalizedBackgroundStyle(model.container.preferences.getString("background-style",null))) }
  var compactCapture by remember { mutableStateOf(model.container.preferences.getBoolean("quick-capture-compact",false)) }
  var wallpaper by remember { mutableStateOf(model.container.preferences.getBoolean("wallpaper",false)) }
  var readingFace by remember { mutableStateOf(normalizedReadingFace(model.container.preferences.getString("reading-face","serif").orEmpty())) }
@@ -166,7 +166,6 @@ import kotlinx.serialization.json.*
   var createdFrom by rememberSaveable { mutableStateOf("") }
   var createdTo by rememberSaveable { mutableStateOf("") }
   val brandedHeader=route=="timeline" && !editingCapture && !WindowInsets.isImeVisible
-  val ochreTimeline=route=="timeline" && usesOchrePrint(activeSelection.id,backgroundStyle)
   val headerActions:@Composable RowScope.()->Unit={
    if(route=="timeline" && canAsk) AskNotesButton {nav.open("ask")}
    if(isLabelsNavigationRoute(route)) IconButton(onClick={nav.open("search")}) {Icon(painterResource(R.drawable.ic_search),contentDescription=context.getString(R.string.core_search),modifier=Modifier.size(24.dp))}
@@ -182,7 +181,7 @@ import kotlinx.serialization.json.*
    if(isLabelsNavigationRoute(route)) TextButton(onClick={navigationOpen=true},modifier=modifier.semantics {contentDescription=navigationLabel}) {Text("${navigationTitle(context,route,navigationLabels,manifest,catalog)} ▾",style=if(compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.onSurface,maxLines=1,overflow=TextOverflow.Ellipsis)}
    else routeTitle(context,route)?.let { Text(it,modifier=modifier,style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis) }
   }
-  Scaffold(modifier=Modifier.spuntoBackground(enabled=!ochreTimeline && (filterable && !editingCapture || route in setOf("settings","appearance","plugins","status",WorkspaceModelsRoute,WhatsNewRoute))),containerColor=androidx.compose.ui.graphics.Color.Transparent,contentColor=MaterialTheme.colorScheme.onSurface,topBar={
+  Scaffold(modifier=Modifier.spuntoBackground(enabled=filterable && !editingCapture || route in setOf("settings","appearance","plugins","status",WorkspaceModelsRoute,WhatsNewRoute)),containerColor=androidx.compose.ui.graphics.Color.Transparent,contentColor=MaterialTheme.colorScheme.onSurface,topBar={
    if(editingCapture) TopAppBar(
     title={ Text(context.getString(R.string.new_note),maxLines=1,overflow=TextOverflow.Ellipsis) },
     actions={topBar.actions?.invoke(this)},
@@ -220,16 +219,9 @@ import kotlinx.serialization.json.*
       }
      }
      Row(Modifier.fillMaxWidth().padding(start=20.dp,end=12.dp),verticalAlignment=Alignment.CenterVertically) {
-      val title=navigationTitle(context,route,navigationLabels,manifest,catalog)
-      val titleStyle=SpuntoType.reading.copy(fontSize=25.sp,lineHeight=31.sp,fontWeight=FontWeight.SemiBold)
-      BoxWithConstraints(Modifier.weight(1f)) {
-       if(ochreTimeline) {
-        val titleWidth=with(density) {textMeasurer.measure(title,style=titleStyle,maxLines=1).size.width.toDp()}
-        val printWidth=minOf(120.dp,maxWidth-titleWidth-44.dp)
-        if(printWidth>=72.dp) SpuntoOchrePrint(Modifier.align(Alignment.CenterEnd).padding(end=12.dp).width(printWidth))
-       }
+      Box(Modifier.weight(1f)) {
        TextButton(onClick={navigationOpen=true},contentPadding=PaddingValues(0.dp),modifier=Modifier.heightIn(min=48.dp).semantics {contentDescription=navigationLabel}) {
-        Text(title,style=titleStyle,color=MaterialTheme.colorScheme.onSurface,maxLines=2,overflow=TextOverflow.Ellipsis)
+        Text(navigationTitle(context,route,navigationLabels,manifest,catalog),style=SpuntoType.reading.copy(fontSize=25.sp,lineHeight=31.sp,fontWeight=FontWeight.SemiBold),color=MaterialTheme.colorScheme.onSurface,maxLines=2,overflow=TextOverflow.Ellipsis)
         Spacer(Modifier.width(6.dp))
         Icon(painterResource(R.drawable.ic_expand),contentDescription=null,modifier=Modifier.size(16.dp))
        }

@@ -71,13 +71,18 @@ class AppearanceTest {
      }
     }
    }
-   compose.onNodeWithText("Artwork").assertIsSelected()
-   compose.onNodeWithText("Plain").performClick().assertIsSelected()
-   compose.runOnIdle { assertEquals("plain",preferences.getString("background-style",null));theme.value="elettrica";mode.value="dark";revision.value++ }
-   compose.onNodeWithText("Plain").assertIsSelected()
-   compose.runOnIdle { assertEquals("elettrica",theme.value);assertEquals("dark",mode.value) }
-   compose.onNodeWithText("Artwork").performClick().assertIsSelected()
+   compose.onNodeWithText("Woodgrain").assertIsSelected()
+   compose.runOnIdle { assertNull(preferences.getString("background-style",null));preferences.edit().putString("background-style","artwork").commit();revision.value++ }
+   compose.onNodeWithText("Woodgrain").assertIsSelected()
    compose.runOnIdle { assertEquals("artwork",preferences.getString("background-style",null)) }
+   compose.onNodeWithText("Engraved edge").performClick().assertIsSelected()
+   compose.onNode(hasScrollAction()).performScrollToNode(hasText("Prugna"))
+   compose.onNodeWithText("Prugna").performClick()
+   compose.runOnIdle { assertEquals("engraved-edge",preferences.getString("background-style",null));mode.value="dark";revision.value++ }
+   compose.onNodeWithText("Engraved edge").assertIsSelected()
+   compose.runOnIdle { assertEquals("spunto-prugna",theme.value);assertEquals("dark",mode.value) }
+   compose.onNodeWithText("Plain").performClick().assertIsSelected()
+   compose.runOnIdle { assertEquals("plain",preferences.getString("background-style",null)) }
   } finally { preferences.edit().clear().commit() }
  }
 

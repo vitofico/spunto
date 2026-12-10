@@ -2,8 +2,9 @@
  <string name="new_note">Nouvelle note</string>
  <string name="settings_background_style">Style du fond</string>
  <string name="settings_background_plain">Uni</string>
- <string name="settings_background_artwork">Illustré</string>
- <string name="settings_background_help">Choisissez un papier uni ou l’illustration de votre palette. Ce choix reste sur ce téléphone.</string>
+ <string name="settings_background_woodgrain">Veinage du bois</string>
+ <string name="settings_background_engraved_edge">Lisière gravée</string>
+ <string name="settings_background_help">Choisissez un fond pour chaque thème de couleurs. Le choix reste sur ce téléphone.</string>
   <string name="settings_plugin_thinking_desk_name">Atelier des idées</string>
   <string name="settings_plugin_thinking_desk_description">Suivez votre réflexion et combinez des notes choisies pour créer des idées.</string>
   <string name="settings_thinking_desk_command">Atelier des idées</string>

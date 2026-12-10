@@ -22,7 +22,7 @@ it("lists all built-in themes and preserves the original palette values", () => 
   expect(Object.keys(source.themes)).toEqual(Object.keys(source.catalog));
   expect(
     themeCatalog.filter(({ retired }) => !retired).map(({ id }) => id),
-  ).toEqual(["spunto-red-ochre", "ardesia", "salvia"]);
+  ).toEqual(["spunto-red-ochre", "ardesia", "salvia", "spunto-prugna"]);
   expect(source.themes["spunto-red-ochre"].light).toMatchObject({
     paper: "#F6F1E7",
     ink: "#292621",

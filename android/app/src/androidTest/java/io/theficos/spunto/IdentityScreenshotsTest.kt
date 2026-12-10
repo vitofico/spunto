@@ -139,7 +139,7 @@ class IdentityScreenshotsTest {
    compose.onNodeWithContentDescription(context.getString(R.string.core_settings)).performClick()
    compose.onNode(hasScrollAction()).performScrollToNode(hasText(context.getString(R.string.settings_appearance)) and hasClickAction())
    compose.onNodeWithText(context.getString(R.string.settings_appearance)).performClick()
-   compose.onNodeWithText("Artwork").assertIsSelected()
+   compose.onNodeWithText("Woodgrain").assertIsSelected()
    capture("spunto-carta-appearance.png")
    compose.onNodeWithText("Plain").performClick().assertIsSelected()
    repeat(2) {compose.onNodeWithContentDescription(context.getString(R.string.core_back)).performClick()}

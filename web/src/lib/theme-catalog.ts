@@ -33,7 +33,7 @@ export const themeCatalog = [
   {
     "id": "spunto-prugna",
     "name": "Prugna",
-    "retired": true
+    "retired": false
   }
 ] as const;
 export const defaultTheme = themeCatalog[0];

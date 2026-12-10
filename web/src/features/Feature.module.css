@@ -382,7 +382,7 @@
   color: var(--accent);
   overflow: hidden;
 }
-.preview::before {
+:root:not([data-background="plain"]) .preview::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -391,11 +391,8 @@
   opacity: 0.32;
   pointer-events: none;
 }
-.preview[data-theme-preview="spunto-red-ochre"]::before {
-  inset: 14% 0 auto auto;
-  width: min(82%, 160px);
-  aspect-ratio: 560 / 212;
-  mask: var(--ochre-print-mask);
+:root[data-background="engraved-edge"] .preview::before {
+  mask: var(--engraved-edge-mask);
   opacity: 1;
 }
 .themeName {

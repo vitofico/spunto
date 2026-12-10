@@ -1,13 +1,15 @@
-export type BackgroundStyle = "plain" | "artwork";
+export type BackgroundStyle = "plain" | "woodgrain" | "engraved-edge";
 export const backgroundStyleKey = "spunto:background-style";
 export function readBackgroundStyle(): BackgroundStyle {
   try {
-    return localStorage.getItem(backgroundStyleKey) === "plain"
-      ? "plain"
-      : "artwork";
+    const stored = localStorage.getItem(backgroundStyleKey);
+    if (stored === "plain") return stored;
+    if (stored === "engraved-edge" || stored === "cut-letter")
+      return "engraved-edge";
   } catch {
-    return "artwork";
+    // The original artwork also applies when device storage is unavailable.
   }
+  return "woodgrain";
 }
 export function applyBackgroundStyle(style: BackgroundStyle) {
   document.documentElement.dataset.background = style;

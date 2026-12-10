@@ -152,6 +152,7 @@ import kotlinx.serialization.json.*
   refused[id]?.let {code -> item {RefusedChangeNotice(model,id,code,decision=isJournalNote(value,outputs),onEdit=if(!editing && !restoring && !value.trashed) ({caret=null;editing=true}) else null)}}
   item {
    if(editing && writable) Composer(model,id,value.body,caret=caret,onFinishReady={finishEditor=it},onRecordingSaved={editing=false},showSaveAction=false,
+    allowNoteWriting=!finishing && !restoring && value.canUseDraftWriting(),
     trailing=if(doneInTopBar) null else ({NoteDoneAction(finishing,!finishing && !restoring && finishEditor!=null,::finishEditing)}),onSave={editing=false})
    // Tapping the text edits it in place with the caret where the finger landed (A5); links, labels and checkboxes keep their own taps.
    // Each touch first forgets the last place, so a tap beside the text opens the editor at the end.

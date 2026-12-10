@@ -124,10 +124,17 @@ export function askNoteActionOptions(
     : {};
 }
 
-export function supportsConversationalAsk(version: string | undefined) {
-  const parts = version?.match(/^(\d+)\.(\d+)\.\d+(?:\+[\w.-]+)?$/);
+export function supportsConversationalAsk(
+  version: string | undefined,
+  minMinor = 2,
+  minPatch = 0,
+) {
+  const parts = version?.match(/^(\d+)\.(\d+)\.(\d+)(?:\+[\w.-]+)?$/);
   return (
     parts &&
-    (Number(parts[1]) > 1 || (Number(parts[1]) === 1 && Number(parts[2]) >= 2))
+    (Number(parts[1]) > 1 ||
+      (Number(parts[1]) === 1 &&
+        (Number(parts[2]) > minMinor ||
+          (Number(parts[2]) === minMinor && Number(parts[3]) >= minPatch))))
   );
 }

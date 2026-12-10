@@ -2,10 +2,39 @@ package io.theficos.spunto
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import io.theficos.spunto.core.model.Note
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
 import org.junit.Test
 
 class DraftWritingTest {
+    @Test
+    fun existingNotesRequireABundledAskThatValidatesNoteIds() {
+        fun manifest(version: String, origin: String = "bundled") = Json.parseToJsonElement(
+            """{"plugins":[{"id":"ask","version":"$version","origin":"$origin","state":"enabled","contributes":{"commands":[{"id":"ask"},{"id":"clear-conversation"}]}}]}""",
+        ).jsonObject
+
+        assertTrue(supportsDraftWriting(manifest("1.3.0")))
+        assertFalse(supportsDraftWriting(manifest("1.3.0"), existingNote = true))
+        assertTrue(supportsDraftWriting(manifest("1.3.1"), existingNote = true))
+        assertTrue(supportsDraftWriting(manifest("1.4.0"), existingNote = true))
+        assertFalse(supportsDraftWriting(manifest("1.3.1", "operator"), existingNote = true))
+    }
+
+    @Test
+    fun quickEditWritingRequiresASyncedEligibleNote() {
+        val note = Note("fixture", "A draft.", serverRev = 1)
+
+        assertTrue(note.canUseDraftWriting())
+        assertTrue(note.copy(pending = true).canUseDraftWriting())
+        assertFalse(note.copy(serverRev = 0).canUseDraftWriting())
+        assertFalse(note.copy(privateNote = true).canUseDraftWriting())
+        assertFalse(note.copy(machine = true).canUseDraftWriting())
+        assertFalse(note.copy(trashed = true).canUseDraftWriting())
+        assertFalse(note.copy(conflictOf = "original").canUseDraftWriting())
+    }
+
     @Test
     fun revisionUsesSelectedPassageOrWholeDraft() {
         val selected = TextFieldValue("First part. Second part.", TextRange(23, 12))

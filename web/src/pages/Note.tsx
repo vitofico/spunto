@@ -480,6 +480,11 @@ function NoteEditor({ note }: { note: NoteDetail }) {
           upload={draft.uploadAttachment}
           busy={draft.state === "saving"}
           saveDisabled={!!draft.conflict}
+          writingScope={
+            !draft.conflict && !trashed && !note.private && !note.machine
+              ? { key: note.id, noteId: note.id }
+              : undefined
+          }
           caret={caret}
           autoFocus
         />

@@ -21,22 +21,23 @@ internal fun supportsAskConversation(manifest:JsonObject):Boolean = manifest.obj
 internal fun supportsConversationalAsk(manifest:JsonObject):Boolean =
  supportsAskVersion(manifest,2)
 
-internal fun supportsDraftWriting(manifest:JsonObject):Boolean =
- supportsAskVersion(manifest,3) && libraryCommandAvailable(manifest,"ask","ask")
+internal fun supportsDraftWriting(manifest:JsonObject,existingNote:Boolean=false):Boolean =
+ supportsAskVersion(manifest,3,minPatch=if(existingNote) 1 else 0) && libraryCommandAvailable(manifest,"ask","ask")
 
 /** Only a released manifest that advertises reviewed writes may receive the opt-in argument. */
 internal fun supportsAskNoteActions(manifest:JsonObject,workspaceRole:String?=null):Boolean {
  return workspaceRole in setOf(null,"owner","editor") && supportsAskVersion(manifest,1)
 }
 
-private fun supportsAskVersion(manifest:JsonObject,minMinor:Int):Boolean {
+private fun supportsAskVersion(manifest:JsonObject,minMinor:Int,minPatch:Int=0):Boolean {
  if(!supportsAskConversation(manifest)) return false
  val plugin=manifest.objects("plugins").firstOrNull {it.string("id")=="ask"} ?: return false
  if(!plugin.bool("enabled",true) || plugin.string("state") !in setOf("","enabled")) return false
  val version=Regex("""^(\d+)\.(\d+)\.(\d+)(?:\+[\w.-]+)?$""").matchEntire(plugin.string("version")) ?: return false
  val major=version.groupValues[1].toIntOrNull() ?: return false
  val minor=version.groupValues[2].toIntOrNull() ?: return false
- return major>1 || major==1 && minor>=minMinor
+ val patch=version.groupValues[3].toIntOrNull() ?: return false
+ return major>1 || major==1 && (minor>minMinor || minor==minMinor && patch>=minPatch)
 }
 
 /** Allocate a handle before inference so even the first pending turn can be cleared. */

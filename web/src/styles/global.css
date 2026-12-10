@@ -452,6 +452,9 @@ kbd {
 .composer-tools button {
   min-width: 36px;
 }
+.writing-anchor:empty {
+  display: none;
+}
 .composer-tools .primary {
   min-width: 68px;
 }

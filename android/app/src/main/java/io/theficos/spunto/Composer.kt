@@ -62,7 +62,7 @@ import kotlinx.coroutines.flow.flowOf
 @Composable fun Composer(model:SpuntoViewModel,id:String="capture",initial:String="",draftId:String=id,autoFocus:Boolean=true,autoDictate:Boolean=false,canSaveEmpty:Boolean=false,onTextChanged:(String)->Unit={},onFinishReady:((suspend ()->Unit)?)->Unit={},allowVoiceCapture:Boolean=draftId=="capture" || id!="capture",onPlainCaptureSaved:((String)->Unit)?=null,onRecordingSaved:suspend (String)->Unit={},startNewParagraph:Boolean=false,showSaveAction:Boolean=true,boxed:Boolean=id=="capture",tools:Boolean=true,compact:Boolean=false,placeholder:String?=null,trailing:(@Composable ()->Unit)?=null,caret:Int?=null,focusCapture:Boolean=false,onCaptureFocused:()->Unit={},onExpandCapture:(()->Unit)?=null,captureExpanded:Boolean=false,
  captureMinimized:Boolean=false,onMinimizeCapture:(()->Unit)?=null,onOpenCapture:()->Unit={},
  captureProgress:State<Float>?=null,openDockHeight:Dp=0.dp,onOpenDockHeightChanged:(Dp)->Unit={},onCaptureEngagementChanged:(Boolean)->Unit={},
- modifier:Modifier=Modifier,onSave:suspend (String)->Unit) {
+ modifier:Modifier=Modifier,allowNoteWriting:Boolean=false,onSave:suspend (String)->Unit) {
  val captureDock=onExpandCapture!=null
  val collapsedDock=captureDock && !captureExpanded
  val dockProgress=if(collapsedDock) captureProgress ?: rememberQuickCaptureProgress(captureMinimized) else null
@@ -526,6 +526,16 @@ import kotlinx.coroutines.flow.flowOf
    if(showSaveAction && (!compact || focused && value.text.count {it=='\n'}>=3)) ComposerSaveAction(enabled=canSave,saving=saving,startingVoice=startingVoice) {saveNow()} else trailing?.invoke()
   })
  }
+ val writingToolbar:@Composable (String?,Dp)->Unit={ noteId,trayHeight ->
+  key(editorLease,captureGeneration,noteId) {
+   DraftWritingControls(model,canWrite && ready && !closing && !saving && !startingVoice && !listening && !voice.hasSession,
+    noteId=noteId,editor={value},ownsEditor={
+     lease===editorLease && model.repository.ownsEditor(editorLease) && !saving && !closing &&
+      (noteId==null || editorLease.noteId==noteId)
+    },resumeWriting={focus.requestFocus()},onApply={text,start,end -> ownerValue(value.applyWritingSuggestion(text,start,end))},
+    trayHeight=trayHeight,toolbar=toolbar)
+  }
+ }
  if(captureDock) {
   val dockContent:@Composable (Dp)->Unit={ trayHeight ->
    Column(Modifier.padding(horizontal=if(collapsedDock) 12.dp else 0.dp)) {
@@ -551,12 +561,7 @@ import kotlinx.coroutines.flow.flowOf
      attachmentsAndVoice()
     }
     HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
-    if(captureExpanded && plainCapture && tools) key(editorLease,captureGeneration) {
-     DraftWritingControls(model,canWrite && ready && !closing && !saving && !startingVoice && !listening && !voice.hasSession,
-      editor={value},ownsEditor={lease===editorLease && model.repository.ownsEditor(editorLease) && !saving && !closing},
-      resumeWriting={focus.requestFocus()},onApply={text,start,end -> ownerValue(value.applyWritingSuggestion(text,start,end))},
-      trayHeight=trayHeight,toolbar=toolbar)
-    } else toolbar(null)
+    if(captureExpanded && plainCapture && tools) writingToolbar(null,trayHeight) else toolbar(null)
    }
   }
   if(dockProgress!=null) {
@@ -579,7 +584,14 @@ import kotlinx.coroutines.flow.flowOf
    }
    attachmentsAndVoice()
   }
-  if(docked && (!compact || focused || listening || recordingActive(recording.phase) || pendingRecording!=null)) BottomBar {toolbar(null)}
+  if(docked && (!compact || focused || listening || recordingActive(recording.phase) || pendingRecording!=null)) BottomBar {
+   if(allowNoteWriting && tools && !copyNoticed && editorLease.noteId==id) {
+    BoxWithConstraints {
+     val trayHeight=minOf(156.dp,maxHeight*.4f)
+     Column {writingToolbar(id,trayHeight)}
+    }
+   } else toolbar(null)
+  }
  }
 }
 

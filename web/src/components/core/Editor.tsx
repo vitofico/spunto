@@ -1,5 +1,7 @@
 import { t, useLanguage } from "../../lib/i18n";
 import {
+  lazy,
+  Suspense,
   useEffect,
   useId,
   useLayoutEffect,
@@ -11,6 +13,9 @@ import { api, useLabels } from "../../lib";
 import { formatShortcut } from "../../lib/platform";
 import { Icon } from "./Icon";
 import { SlashCommands } from "../../features/Slots";
+import type { WritingScope } from "./WritingTray";
+
+const DraftWriting = lazy(() => import("./WritingTray"));
 export function activeLabel(body: string, caret: number) {
   return (
     /(?:^|\s)#([\p{L}\p{N}_/-]*)$/u.exec(body.slice(0, caret))?.[1] ?? null
@@ -98,6 +103,7 @@ interface Props {
   onRecordDecision?: () => void;
   error?: string | null;
   id?: string;
+  writingScope?: WritingScope;
 }
 export function Editor({
   body,
@@ -115,6 +121,7 @@ export function Editor({
   onRecordDecision,
   error,
   id = "composer",
+  writingScope,
 }: Props) {
   useLanguage();
   const input = useRef<HTMLTextAreaElement>(null);
@@ -122,6 +129,9 @@ export function Editor({
   const listId = useId();
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [caret, setCaret] = useState(body.length);
+  const [writingAnchor, setWritingAnchor] = useState<HTMLSpanElement | null>(
+    null,
+  );
   const [selected, setSelected] = useState(0);
   // Autocomplete waits for typing, so opening a note that ends in a label shows no popup.
   const [dismissed, setDismissed] = useState(true);
@@ -200,6 +210,99 @@ export function Editor({
       start + path.length + 2,
     );
   }
+  const writingButton = writingScope && (
+    <span className="writing-anchor" ref={setWritingAnchor} />
+  );
+  const toolbar = (
+    <div className="composer-tools">
+      {/* Tools act on the text without taking focus from it, so the caret and the phone keyboard stay. */}
+      <div className="row" onMouseDown={(e) => e.preventDefault()}>
+        {!compact && writingButton}
+        <button
+          className="button"
+          aria-label={t("editor.add_label")}
+          onClick={() => {
+            setDismissed(false);
+            setSelected(0);
+            insert((before) => (/(^|\s)$/.test(before) ? "#" : " #"));
+          }}
+        >
+          <Icon name="hash" />
+        </button>
+        <button
+          className="button"
+          aria-label={t("editor.add_checklist")}
+          onClick={() =>
+            insert((before) =>
+              before.slice(before.lastIndexOf("\n") + 1).trim()
+                ? "\n- [ ] "
+                : "- [ ] ",
+            )
+          }
+        >
+          <Icon name="cbox" />
+        </button>
+        {upload && (
+          <>
+            <button
+              className="button"
+              aria-label={t("editor.attach_image")}
+              onClick={() => file.current?.click()}
+            >
+              <Icon name="image" />
+            </button>
+            <input
+              ref={file}
+              hidden
+              type="file"
+              accept="image/png,image/jpeg,image/gif,image/webp"
+              onChange={(e) => {
+                const value = e.target.files?.[0];
+                if (value) {
+                  setUploadError(null);
+                  void upload(value)
+                    .then((attachment) =>
+                      insert((before, after) => {
+                        const lead = before && !before.endsWith("\n");
+                        const tail = after && !after.startsWith("\n");
+                        return (
+                          (lead ? "\n" : "") +
+                          attachment.snippet +
+                          (tail ? "\n" : "")
+                        );
+                      }),
+                    )
+                    .catch((error) =>
+                      setUploadError(
+                        error instanceof Error
+                          ? error.message
+                          : t("editor.could_not_attach_the_image_try_again"),
+                      ),
+                    );
+                }
+                e.currentTarget.value = "";
+              }}
+            />
+          </>
+        )}
+      </div>
+      <div className="row">
+        {compact && writingButton}
+        <span className="composer-hint">{formatShortcut("mod+enter")}</span>
+        <button
+          className="button primary"
+          disabled={saving || saveDisabled || !body.trim()}
+          onClick={onSave}
+        >
+          {saving
+            ? t("app.saving")
+            : note
+              ? t("collaboration.done")
+              : t("sharednotes.save")}
+        </button>
+      </div>
+    </div>
+  );
   return (
     <div
       className={
@@ -282,92 +385,23 @@ export function Editor({
           }}
         />
       </div>
-      <div className="composer-tools">
-        {/* Tools act on the text without taking focus from it, so the caret and the phone keyboard stay. */}
-        <div className="row" onMouseDown={(e) => e.preventDefault()}>
-          <button
-            className="button"
-            aria-label={t("editor.add_label")}
-            onClick={() => {
-              setDismissed(false);
-              setSelected(0);
-              insert((before) => (/(^|\s)$/.test(before) ? "#" : " #"));
+      {toolbar}
+      {writingScope && writingAnchor && (
+        <Suspense fallback={null}>
+          <DraftWriting
+            scope={writingScope}
+            editor={input}
+            body={body}
+            enabled={!busy && !saveDisabled}
+            onApply={(text, caret) => {
+              setDismissed(true);
+              setBody(text);
+              setCaret(caret);
             }}
-          >
-            <Icon name="hash" />
-          </button>
-          <button
-            className="button"
-            aria-label={t("editor.add_checklist")}
-            onClick={() =>
-              insert((before) =>
-                before.slice(before.lastIndexOf("\n") + 1).trim()
-                  ? "\n- [ ] "
-                  : "- [ ] ",
-              )
-            }
-          >
-            <Icon name="cbox" />
-          </button>
-          {upload && (
-            <>
-              <button
-                className="button"
-                aria-label={t("editor.attach_image")}
-                onClick={() => file.current?.click()}
-              >
-                <Icon name="image" />
-              </button>
-              <input
-                ref={file}
-                hidden
-                type="file"
-                accept="image/png,image/jpeg,image/gif,image/webp"
-                onChange={(e) => {
-                  const value = e.target.files?.[0];
-                  if (value) {
-                    setUploadError(null);
-                    void upload(value)
-                      .then((attachment) =>
-                        insert((before, after) => {
-                          const lead = before && !before.endsWith("\n");
-                          const tail = after && !after.startsWith("\n");
-                          return (
-                            (lead ? "\n" : "") +
-                            attachment.snippet +
-                            (tail ? "\n" : "")
-                          );
-                        }),
-                      )
-                      .catch((error) =>
-                        setUploadError(
-                          error instanceof Error
-                            ? error.message
-                            : t("editor.could_not_attach_the_image_try_again"),
-                        ),
-                      );
-                  }
-                  e.currentTarget.value = "";
-                }}
-              />
-            </>
-          )}
-        </div>
-        <div className="row">
-          <span className="composer-hint">{formatShortcut("mod+enter")}</span>
-          <button
-            className="button primary"
-            disabled={saving || saveDisabled || !body.trim()}
-            onClick={onSave}
-          >
-            {saving
-              ? t("app.saving")
-              : note
-                ? t("collaboration.done")
-                : t("sharednotes.save")}
-          </button>
-        </div>
-      </div>
+            anchor={writingAnchor}
+          />
+        </Suspense>
+      )}
       {captureOptions}
       {(error || uploadError) && (
         <p className="error" role="alert">

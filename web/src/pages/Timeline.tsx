@@ -116,6 +116,7 @@ export default function Timeline({
     draftKey: label ? "composer:" + label : "composer",
     enabled: canEdit,
   });
+  const [writingDraft, setWritingDraft] = useState(0);
   const { online } = useSyncState();
   const [addLabel, setAddLabel] = useState(true);
   const labels = useLabels();
@@ -175,6 +176,7 @@ export default function Timeline({
       !labelTokens(draft.body).some((token) => fold(token.path) === fold(label))
     )
       draft.setBody(draft.body.trimEnd() + " #" + label);
+    setWritingDraft((draft) => draft + 1);
     await draft.save();
     setAddLabel(true);
     document.getElementById("composer")?.focus();
@@ -318,6 +320,11 @@ export default function Timeline({
             upload={draft.uploadAttachment}
             autoFocus={false}
             compact
+            writingScope={
+              draft.decision
+                ? undefined
+                : { key: JSON.stringify([label, writingDraft]) }
+            }
             saveDisabled={!!draft.decision && !decisionCapture}
             onRecordDecision={
               decisionCapture
@@ -395,7 +402,13 @@ export default function Timeline({
             </p>
           )}
           {draft.hasNextDraft && (
-            <button className="button" onClick={draft.switchDraft}>
+            <button
+              className="button"
+              onClick={() => {
+                setWritingDraft((draft) => draft + 1);
+                draft.switchDraft();
+              }}
+            >
               {t("decisions.switch_draft")}
             </button>
           )}

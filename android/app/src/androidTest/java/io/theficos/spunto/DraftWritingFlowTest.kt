@@ -70,7 +70,16 @@ class DraftWritingFlowTest {
         field.performTextInputSelection(TextRange(original.length))
         compose.onNodeWithContentDescription("Writing tools").performClick()
         field.assertIsFocused()
-        compose.onNodeWithText("Polish").performClick()
+        val actions = listOf("Polish", "Develop", "Help write", "Translate")
+            .map { compose.onNodeWithContentDescription(it).assertIsDisplayed() }
+        val top = actions.first().fetchSemanticsNode().boundsInRoot.top
+        actions.forEach { action ->
+            assertEquals(top, action.fetchSemanticsNode().boundsInRoot.top)
+        }
+        compose.onNodeWithContentDescription("Help write").performTouchInput { longClick() }
+        compose.onNodeWithText("Help write").assertIsDisplayed()
+        field.assertIsFocused()
+        actions.first().performClick()
         compose.waitUntil(5_000) { request.isCompleted }
         field.assertIsFocused().performTextInput(" New sentence.")
         compose.onNodeWithText("Save").assertIsDisplayed()

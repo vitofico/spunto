@@ -662,7 +662,14 @@ class DraftResult(Output):
     body: str = Field(min_length=1, max_length=4000)
 
 
-async def draft_writing(ctx: Ctx, action: str, draft: str = "", instruction: str = "") -> dict:
+async def draft_writing(
+    ctx: Ctx,
+    action: str,
+    draft: str = "",
+    instruction: str = "",
+    *,
+    note_id: str | None = None,
+) -> dict:
     ctx.check_write()
     if (
         not isinstance(action, str)
@@ -671,6 +678,7 @@ async def draft_writing(ctx: Ctx, action: str, draft: str = "", instruction: str
         or len(draft) > 2500
         or not isinstance(instruction, str)
         or len(instruction) > 500
+        or (note_id is not None and (not isinstance(note_id, str) or not note_id))
     ):
         raise ValueError("Invalid writing action or input.")
     if action != "write" and not draft.strip():
@@ -684,6 +692,14 @@ async def draft_writing(ctx: Ctx, action: str, draft: str = "", instruction: str
         ensure_ascii=False,
     ).replace("<", r"\u003c")
     data = data.encode("utf-8", "backslashreplace").decode()
+
+    async def check_note():
+        if note_id is not None:
+            # The scoped reader hides private, trashed and inaccessible notes.
+            note = await ctx.notes.get(note_id)
+            if note is None or note["machine"]:
+                raise AIError("refused", "ai_note_refused")
+
     result = await ctx.ai.chat(
         DraftResult,
         prompt=(
@@ -694,7 +710,9 @@ async def draft_writing(ctx: Ctx, action: str, draft: str = "", instruction: str
             f"<draft-data>{data}</draft-data>"
         ),
         purpose="draft-writing",
+        **({"ask_evidence": (check_note, {}, None)} if note_id is not None else {}),
     )
+    await check_note()
     if not result.body.strip() or (
         action != "write"
         and (

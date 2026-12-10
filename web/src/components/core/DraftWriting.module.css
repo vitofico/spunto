@@ -1,0 +1,100 @@
+.tray {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin: 0 var(--s-12) var(--s-8);
+  padding: var(--s-8) var(--s-12);
+  background: var(--sunken);
+  border-radius: var(--r-12);
+  font-size: var(--t-meta-size);
+  overflow-wrap: anywhere;
+}
+.tray p {
+  margin: 0;
+}
+.actions,
+.buttons {
+  display: flex;
+  align-items: center;
+}
+.buttons {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.buttons p {
+  margin-inline-end: auto;
+}
+.trigger,
+.action {
+  position: relative;
+  flex: none;
+  padding: 0;
+}
+.trigger,
+.action {
+  inline-size: 44px;
+  min-block-size: 44px;
+}
+.tooltip {
+  position: absolute;
+  z-index: 3;
+  inset-block-end: 100%;
+  inset-inline-start: 0;
+  width: max-content;
+  max-width: 12rem;
+  padding: var(--s-4) var(--s-8);
+  border-radius: var(--r-8);
+  background: var(--ink);
+  color: var(--paper);
+  pointer-events: none;
+  visibility: hidden;
+}
+.action:focus-visible .tooltip {
+  visibility: visible;
+}
+@media (hover: hover) {
+  .action:hover .tooltip {
+    visibility: visible;
+  }
+}
+.dot,
+.progress {
+  position: absolute;
+  pointer-events: none;
+}
+.dot {
+  inset-block-start: 8px;
+  inset-inline-end: 8px;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.errorDot {
+  background: var(--danger);
+}
+.progress {
+  inset: 6px;
+  border: 1.5px solid var(--rule);
+  border-block-start-color: var(--accent);
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .progress {
+    animation: spin 0.9s linear infinite;
+  }
+}
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+.preview {
+  max-block-size: min(10rem, 27vh);
+  overflow: auto;
+  white-space: pre-wrap;
+  color: var(--ink);
+}
+.prompt {
+  display: grid;
+  gap: var(--s-4);
+}

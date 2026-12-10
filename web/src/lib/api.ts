@@ -529,10 +529,16 @@ export const api = {
     }),
   deletePluginData: (id: string) =>
     request<void>(`/api/v1/plugins/${segment(id)}/data`, { method: "DELETE" }),
-  command: (id: string, command: string, body: Args = {}) =>
+  command: (
+    id: string,
+    command: string,
+    body: Args = {},
+    signal?: AbortSignal,
+  ) =>
     request(`/api/v1/plugins/${segment(id)}/commands/${segment(command)}`, {
       method: "POST",
       body,
+      signal,
     }),
   pluginRoute: (
     id: string,

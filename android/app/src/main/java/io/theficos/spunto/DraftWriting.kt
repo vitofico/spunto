@@ -3,6 +3,7 @@
 package io.theficos.spunto
 
 import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,13 +20,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +48,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.theficos.spunto.core.model.Note
 import io.theficos.spunto.core.plugins.objects
 import io.theficos.spunto.core.plugins.string
 import io.theficos.spunto.data.sync.ApiException
@@ -52,16 +59,20 @@ import kotlinx.serialization.json.*
 
 private const val WritingSourceLimit = 2500
 
+internal fun Note.canUseDraftWriting(): Boolean =
+    serverRev > 0 && !privateNote && !machine && !trashed && conflictOf == null
+
 internal enum class DraftWritingAction(
     val wire: String,
     @StringRes val title: Int,
+    @DrawableRes val icon: Int,
     @StringRes val input: Int? = null,
     val inputLimit: Int = 0,
 ) {
-    Polish("polish", R.string.writing_polish),
-    Develop("develop", R.string.writing_develop),
-    Write("write", R.string.writing_help, R.string.writing_brief, 500),
-    Translate("translate", R.string.writing_translate, R.string.writing_language, 80),
+    Polish("polish", R.string.writing_polish, R.drawable.ic_writing_polish),
+    Develop("develop", R.string.writing_develop, R.drawable.ic_writing_develop),
+    Write("write", R.string.writing_help, R.drawable.ic_quick_capture_pencil, R.string.writing_brief, 500),
+    Translate("translate", R.string.writing_translate, R.drawable.ic_language, R.string.writing_language, 80),
 }
 
 internal data class DraftWritingTarget(val original: String, val start: Int, val end: Int) {
@@ -133,6 +144,7 @@ internal sealed interface DraftWritingStage {
 internal fun DraftWritingControls(
     model: SpuntoViewModel,
     enabled: Boolean,
+    noteId: String?,
     editor: () -> TextFieldValue,
     ownsEditor: () -> Boolean,
     resumeWriting: () -> Unit,
@@ -143,7 +155,8 @@ internal fun DraftWritingControls(
     val auth by model.auth.collectAsState()
     val manifest by model.manifest.collectAsState()
     val config = auth
-    if (config == null || !supportsDraftWriting(manifest)) {
+    val existingNote = noteId != null
+    if (config == null || !supportsDraftWriting(manifest, existingNote)) {
         toolbar(null)
         return
     }
@@ -153,16 +166,19 @@ internal fun DraftWritingControls(
     val online by model.online.collectAsState()
     val resources = LocalContext.current.resources
 
-    suspend fun authorized() = model.container.auth.config.first() == config && model.canWriteWorkspace() &&
-        model.auth.value == config && model.pluginReplicaEpoch == epoch &&
-        supportsDraftWriting(model.manifest.value) && ownsEditor()
+    suspend fun authorized(): Boolean {
+        if (noteId != null && model.repository.observe(noteId).first()?.canUseDraftWriting() != true) return false
+        return model.container.auth.config.first() == config && model.canWriteWorkspace() &&
+            model.auth.value == config && model.pluginReplicaEpoch == epoch &&
+            supportsDraftWriting(model.manifest.value, existingNote) && ownsEditor()
+    }
 
     val ask = catalog.objects("plugins").firstOrNull { it.string("id") == "ask" }
     val destinations = ask?.get("ai_destinations") as? JsonObject
     val host = (destinations?.get("chat") as? JsonObject)?.string("host").orEmpty()
     val disclosure = if (host.isBlank()) stringResource(R.string.writing_disclosure)
         else stringResource(R.string.writing_disclosure_host, host)
-    key(config, epoch) {
+    key(config, epoch, noteId) {
         DraftWritingFooter(
             enabled, online, disclosure, trayHeight, editor, resumeWriting, onApply,
             authorized = { authorized() },
@@ -174,6 +190,7 @@ internal fun DraftWritingControls(
                             put("writing", buildJsonObject {
                                 put("action", pending.action.wire)
                                 put("draft", pending.target.source)
+                                if (noteId != null) put("note_id", noteId)
                                 if (pending.action.input != null) put("instruction", pending.input)
                             })
                         },
@@ -198,6 +215,7 @@ internal fun DraftWritingControls(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DraftWritingFooter(
     enabled: Boolean,
@@ -257,19 +275,28 @@ internal fun DraftWritingFooter(
                 DraftWritingStage.Actions -> if (online) {
                     val snapshot = editor()
                     Text(disclosure, style = MaterialTheme.typography.bodySmall)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row {
                         DraftWritingAction.entries.forEach { action ->
+                            val label = stringResource(action.title)
                             val target = DraftWritingTarget.from(snapshot, action)
-                            TextButton(
-                                enabled = enabled && target.accepts(action),
-                                onClick = {
-                                    val selected = DraftWritingTarget.from(editor(), action)
-                                    if (selected.accepts(action)) {
-                                        if (action.input == null) start(DraftWritingStage.Pending(action, selected, ""))
-                                        else stage = DraftWritingStage.Prompt(action, selected)
-                                    }
-                                },
-                            ) { Text(stringResource(action.title)) }
+                            TooltipBox(
+                                positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                                tooltip = { PlainTooltip { Text(label) } },
+                                state = rememberTooltipState(),
+                                focusable = false,
+                            ) {
+                                IconButton(
+                                    modifier = Modifier.size(48.dp),
+                                    enabled = enabled && target.accepts(action),
+                                    onClick = {
+                                        val selected = DraftWritingTarget.from(editor(), action)
+                                        if (selected.accepts(action)) {
+                                            if (action.input == null) start(DraftWritingStage.Pending(action, selected, ""))
+                                            else stage = DraftWritingStage.Prompt(action, selected)
+                                        }
+                                    },
+                                ) { Icon(painterResource(action.icon), contentDescription = label) }
+                            }
                         }
                     }
                     val selected = DraftWritingTarget.from(snapshot, DraftWritingAction.Polish).source

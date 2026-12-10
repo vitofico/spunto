@@ -1,5 +1,4 @@
 <resources>
-    <string name="writing_ai">AI</string>
     <string name="writing_tools">Writing tools</string>
     <string name="writing_polish">Polish</string>
     <string name="writing_develop">Develop</string>
@@ -8,12 +7,17 @@
     <string name="writing_brief">What would you like to write?</string>
     <string name="writing_language">Target language</string>
     <string name="writing_preview">Generate preview</string>
-    <string name="writing_insert">Insert text</string>
+    <string name="writing_insert">Insert at cursor</string>
     <string name="writing_disclosure">This sends the selected text or draft for this action to your AI model.</string>
     <string name="writing_disclosure_host">This sends the text for this action to %1$s.</string>
     <string name="writing_select_shorter">Select a passage of up to 2,500 characters.</string>
-    <string name="writing_draft_changed">The draft changed. Reopen writing tools to continue.</string>
     <string name="writing_failed">Couldn’t generate a preview. Try again.</string>
-    <string name="writing_replace_draft">Replace draft</string>
-    <string name="writing_replace_selection">Replace selection</string>
+    <string name="writing_generating">Preparing suggestion…</string>
+    <string name="writing_ready">Writing suggestion ready</string>
+    <string name="writing_attention">Writing tools need attention</string>
+    <string name="writing_apply">Use suggestion</string>
+    <string name="writing_discard">Discard</string>
+    <string name="writing_try_again">Try again</string>
+    <string name="writing_source_changed">The original passage changed. You can insert the suggestion at the cursor.</string>
+    <string name="writing_reselect">The original passage changed. Select it again to continue.</string>
 </resources>

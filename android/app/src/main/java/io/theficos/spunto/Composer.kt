@@ -501,8 +501,8 @@ import kotlinx.coroutines.flow.flowOf
  // A label already typed in full offers nothing to complete, so the tools stay.
  val suggestions=prefix?.let {labelCounts.filter {label -> label.key.startsWith(it,true) && !label.path.equals(it,true)}.sortedByDescending {it.count}.take(5)}.orEmpty()
  val newLabel=prefix?.takeIf {it.isNotEmpty() && labelCounts.none {label -> label.path.equals(it,true)}}
- val toolbar:@Composable ()->Unit={
-  ComposerToolbar(tools={
+ val toolbar:@Composable ((@Composable ()->Unit)?)->Unit={ writingButton ->
+  ComposerToolbar(leading=writingButton,tools={
    if(prefix!=null && (suggestions.isNotEmpty() || newLabel!=null)) {
     suggestions.forEach {label -> SuggestionChip(onClick={val caret=value.selection.start;insertAtCaret(label.path+" ",caret-prefix.length,caret)},label={Text("#${label.path}")})}
     if(newLabel!=null) Text(context.getString(R.string.core_new_label,newLabel),Modifier.padding(horizontal=SpuntoSpacing.s8),style=MaterialTheme.typography.labelMedium,color=SpuntoColors.ink3)
@@ -513,11 +513,6 @@ import kotlinx.coroutines.flow.flowOf
    } else if(tools) {
     val recordAvailable=allowVoiceCapture && voiceFacts.captureAllowed && android.os.Build.VERSION.SDK_INT>=33
     val recordEnabled=ready && !closing && !saving && !startingVoice && !listening && !recordingActive(recording.phase) && pendingRecording==null && recoveries.isEmpty()
-    if(captureExpanded && plainCapture) key(editorLease,captureGeneration) {
-     DraftWritingButton(model,canWrite && ready && !closing && !saving && !startingVoice && !voice.hasSession,
-      editor={value},ownsEditor={lease===editorLease && model.repository.ownsEditor(editorLease) && !saving && !closing},
-      onApply={text,start,end -> insertAtCaret(text,start,end)})
-    }
     if(captureDock) CaptureInsertMenu(ready && !closing,recordAvailable,recordEnabled,::insertLabel,::insertTask,::recordTap)
     else {
      IconButton(onClick={insertLabel()},enabled=ready && !closing) {Text("#",style=MaterialTheme.typography.titleLarge.copy(fontFamily=uiFont()),modifier=Modifier.semantics {contentDescription=context.getString(R.string.core_add_label)})}
@@ -532,7 +527,7 @@ import kotlinx.coroutines.flow.flowOf
   })
  }
  if(captureDock) {
-  val dockContent:@Composable ()->Unit={
+  val dockContent:@Composable (Dp)->Unit={ trayHeight ->
    Column(Modifier.padding(horizontal=if(collapsedDock) 12.dp else 0.dp)) {
     if(collapsedDock) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
      Text(context.getString(R.string.settings_plugin_quick_capture_name).uppercase(LocalConfiguration.current.locales[0]),
@@ -556,16 +551,23 @@ import kotlinx.coroutines.flow.flowOf
      attachmentsAndVoice()
     }
     HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
-    toolbar()
+    if(captureExpanded && plainCapture && tools) key(editorLease,captureGeneration) {
+     DraftWritingControls(model,canWrite && ready && !closing && !saving && !startingVoice && !listening && !voice.hasSession,
+      editor={value},ownsEditor={lease===editorLease && model.repository.ownsEditor(editorLease) && !saving && !closing},
+      resumeWriting={focus.requestFocus()},onApply={text,start,end -> ownerValue(value.applyWritingSuggestion(text,start,end))},
+      trayHeight=trayHeight,toolbar=toolbar)
+    } else toolbar(null)
    }
   }
   if(dockProgress!=null) {
    val hasDraft=value.text.isNotBlank() || imageCount>0 || decision!=null || pendingRecording!=null || recoveries.isNotEmpty()
    QuickCaptureMorph(captureMinimized,dockProgress,openDockHeight,dockInteractive,hasDraft,onOpenCapture,
-    onOpenDockHeightChanged,modifier,dockContent)
+    onOpenDockHeightChanged,modifier) {dockContent(0.dp)}
   } else {
    // The expanded field starts at the surface edge, where a rounded clip can cut off its first glyph.
-   Surface(modifier=modifier.fillMaxWidth(),shape=RectangleShape,color=MaterialTheme.colorScheme.background,content=dockContent)
+   Surface(modifier=modifier.fillMaxWidth(),shape=RectangleShape,color=MaterialTheme.colorScheme.background) {
+    BoxWithConstraints {dockContent(minOf(156.dp,maxHeight*.48f))}
+   }
   }
  } else {
   Column(modifier,verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
@@ -577,7 +579,7 @@ import kotlinx.coroutines.flow.flowOf
    }
    attachmentsAndVoice()
   }
-  if(docked && (!compact || focused || listening || recordingActive(recording.phase) || pendingRecording!=null)) BottomBar(toolbar)
+  if(docked && (!compact || focused || listening || recordingActive(recording.phase) || pendingRecording!=null)) BottomBar {toolbar(null)}
  }
 }
 
@@ -605,8 +607,9 @@ private fun languageName(context:Context,tag:String)=when(tag) {"it-IT" -> conte
 }
 
 /** Keep the primary action visible while optional capture tools can scroll. */
-@Composable internal fun ComposerToolbar(tools:@Composable RowScope.()->Unit,save:@Composable ()->Unit) {
+@Composable internal fun ComposerToolbar(leading:(@Composable ()->Unit)?=null,tools:@Composable RowScope.()->Unit,save:@Composable ()->Unit) {
  Row(Modifier.fillMaxWidth().padding(start=SpuntoSpacing.s4,end=SpuntoSpacing.s8,bottom=SpuntoSpacing.s8),horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8),verticalAlignment=Alignment.CenterVertically) {
+  leading?.invoke()
   Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,content=tools)
   save()
  }

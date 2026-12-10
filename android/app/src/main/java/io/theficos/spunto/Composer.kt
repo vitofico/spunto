@@ -23,6 +23,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -121,6 +122,21 @@ import kotlinx.coroutines.flow.flowOf
  val decisionAvailable=plainCapture && workspaceOwner && supportsDecisionCapture(manifest)
  var decision by remember(id,draftId) {mutableStateOf<DecisionJournal?>(null)}
  var captureGeneration by remember(id,draftId) {mutableIntStateOf(0)}
+ var previousDecision by remember(id,draftId,captureGeneration) {mutableStateOf(DecisionJournal())}
+ val canEditDecision=ready && canWrite && !saving && !closing
+ fun updateDecision(changed:DecisionJournal?) {
+  saved=false;ownerRevision++;lease.decisionJournal=changed;decision=changed
+ }
+ val decisionToggle:@Composable ()->Unit={
+  DecisionCaptureToggle(decision,decisionAvailable,canEditDecision) {
+   val selected=decision
+   if(selected==null) updateDecision(previousDecision)
+   else {previousDecision=selected;updateDecision(null)}
+  }
+ }
+ if(captureExpanded && plainCapture && (decisionAvailable || decision!=null) && LocalTopBar.current!=null) {
+  TopBarActions { decisionToggle();Spacer(Modifier.width(8.dp)) }
+ }
  val decisionValid=decision?.let {decisionAvailable && validDecisionDate(it.reviewOn)} ?: true
  val voiceFacts=remember(manifest,catalog) {recordingPluginFacts(manifest.toString(),catalog.toString())}
  SideEffect {voice.policy(voiceFacts)}
@@ -433,16 +449,15 @@ import kotlinx.coroutines.flow.flowOf
      Box(Modifier.weight(1f).heightIn(min=fieldHeight),contentAlignment=if(compact) Alignment.CenterStart else Alignment.TopStart) {
       val fieldStyle=when { collapsedDock -> SpuntoType.reading.copy(fontSize=20.sp,lineHeight=27.sp);compact -> SpuntoType.reading.copy(fontSize=16.sp,lineHeight=23.sp);else -> SpuntoType.reading }
       if(value.text.isEmpty()) Text(placeholder ?: context.getString(R.string.core_placeholder),color=SpuntoColors.ink3,style=when { captureDock || compact -> fieldStyle;boxed -> MaterialTheme.typography.bodyLarge;else -> fieldStyle.copy(fontStyle=FontStyle.Italic) })
-      BasicTextField(value=value,maxLines=if(collapsedDock || compact && !focused) 2 else Int.MAX_VALUE,enabled=ready && !closing && (id=="capture" || !saving),onValueChange={ownerValue(it)},textStyle=fieldStyle.copy(color=MaterialTheme.colorScheme.onSurface),cursorBrush=SolidColor(MaterialTheme.colorScheme.primary),modifier=Modifier.fillMaxWidth().heightIn(min=if(captureDock) fieldHeight else 0.dp).focusRequester(focus).onFocusChanged { focused=it.isFocused }.semantics { contentDescription=context.getString(R.string.core_note_text) },visualTransformation=MarkdownEditorHighlight(MaterialTheme.colorScheme.primary,MaterialTheme.colorScheme.surfaceContainer,if(voice.hasSession) recording.partialSpan else dictation.partialSpan,MaterialTheme.colorScheme.onSurfaceVariant))
+      BasicTextField(value=value,maxLines=if(collapsedDock || compact && !focused) 2 else Int.MAX_VALUE,enabled=ready && !closing && (id=="capture" || !saving),onValueChange={ownerValue(it)},keyboardOptions=KeyboardOptions(capitalization=KeyboardCapitalization.Sentences),textStyle=fieldStyle.copy(color=MaterialTheme.colorScheme.onSurface),cursorBrush=SolidColor(MaterialTheme.colorScheme.primary),modifier=Modifier.fillMaxWidth().heightIn(min=if(captureDock) fieldHeight else 0.dp).focusRequester(focus).onFocusChanged { focused=it.isFocused }.semantics { contentDescription=context.getString(R.string.core_note_text) },visualTransformation=MarkdownEditorHighlight(MaterialTheme.colorScheme.primary,MaterialTheme.colorScheme.surfaceContainer,if(voice.hasSession) recording.partialSpan else dictation.partialSpan,MaterialTheme.colorScheme.onSurfaceVariant))
      }
      if(compact && showSaveAction && (!focused || value.text.count {it=='\n'}<3)) Button(onClick={saveNow()},enabled=canSave && !startingVoice,modifier=Modifier.heightIn(min=48.dp),shape=androidx.compose.foundation.shape.RoundedCornerShape(10.dp),contentPadding=PaddingValues(horizontal=16.dp,vertical=10.dp),colors=ButtonDefaults.buttonColors(disabledContainerColor=MaterialTheme.colorScheme.primary.copy(alpha=.8f),disabledContentColor=MaterialTheme.colorScheme.onPrimary)) {
       Text(context.getString(if(saving) R.string.sys_saving else R.string.sys_save),style=SpuntoType.readingSmall.copy(fontSize=15.sp))
      }
     }
-    if(plainCapture && (decisionAvailable || decision!=null)) key(captureGeneration) {
-     DecisionCaptureFields(decision,decisionAvailable,ready && canWrite && !saving && !closing) { changed ->
-      saved=false;ownerRevision++;lease.decisionJournal=changed;decision=changed
-     }
+    if(plainCapture && (decisionAvailable || decision!=null)) {
+     if(!captureExpanded || LocalTopBar.current==null) decisionToggle()
+     decision?.let {DecisionCaptureFields(it,decisionAvailable,canEditDecision,::updateDecision)}
     }
     fun openSettings() {context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:${context.packageName}")))}
     // One message and one way forward per state, inside the card (03 A13).
@@ -498,6 +513,11 @@ import kotlinx.coroutines.flow.flowOf
    } else if(tools) {
     val recordAvailable=allowVoiceCapture && voiceFacts.captureAllowed && android.os.Build.VERSION.SDK_INT>=33
     val recordEnabled=ready && !closing && !saving && !startingVoice && !listening && !recordingActive(recording.phase) && pendingRecording==null && recoveries.isEmpty()
+    if(captureExpanded && plainCapture) key(editorLease,captureGeneration) {
+     DraftWritingButton(model,canWrite && ready && !closing && !saving && !startingVoice && !voice.hasSession,
+      editor={value},ownsEditor={lease===editorLease && model.repository.ownsEditor(editorLease) && !saving && !closing},
+      onApply={text,start,end -> insertAtCaret(text,start,end)})
+    }
     if(captureDock) CaptureInsertMenu(ready && !closing,recordAvailable,recordEnabled,::insertLabel,::insertTask,::recordTap)
     else {
      IconButton(onClick={insertLabel()},enabled=ready && !closing) {Text("#",style=MaterialTheme.typography.titleLarge.copy(fontFamily=uiFont()),modifier=Modifier.semantics {contentDescription=context.getString(R.string.core_add_label)})}

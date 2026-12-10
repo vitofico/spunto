@@ -181,7 +181,8 @@ import kotlinx.serialization.json.*
   }
   Scaffold(modifier=Modifier.spuntoBackground(enabled=filterable && !editingCapture || route in setOf("settings","appearance","plugins","status",WorkspaceModelsRoute,WhatsNewRoute)),containerColor=androidx.compose.ui.graphics.Color.Transparent,contentColor=MaterialTheme.colorScheme.onSurface,topBar={
    if(editingCapture) TopAppBar(
-    title={ Text(context.getString(R.string.new_note)) },
+    title={ Text(context.getString(R.string.new_note),maxLines=1,overflow=TextOverflow.Ellipsis) },
+    actions={topBar.actions?.invoke(this)},
     navigationIcon={ IconButton(onClick=::closeCapture) {
      Icon(painterResource(R.drawable.ic_arrow_back),contentDescription=context.getString(R.string.core_back))
     } },

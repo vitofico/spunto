@@ -1,0 +1,19 @@
+<resources>
+    <string name="writing_ai">AI</string>
+    <string name="writing_tools">Writing tools</string>
+    <string name="writing_polish">Polish</string>
+    <string name="writing_develop">Develop</string>
+    <string name="writing_help">Help write</string>
+    <string name="writing_translate">Translate</string>
+    <string name="writing_brief">What would you like to write?</string>
+    <string name="writing_language">Target language</string>
+    <string name="writing_preview">Generate preview</string>
+    <string name="writing_insert">Insert text</string>
+    <string name="writing_disclosure">This sends the selected text or draft for this action to your AI model.</string>
+    <string name="writing_disclosure_host">This sends the text for this action to %1$s.</string>
+    <string name="writing_select_shorter">Select a passage of up to 2,500 characters.</string>
+    <string name="writing_draft_changed">The draft changed. Reopen writing tools to continue.</string>
+    <string name="writing_failed">Couldn’t generate a preview. Try again.</string>
+    <string name="writing_replace_draft">Replace draft</string>
+    <string name="writing_replace_selection">Replace selection</string>
+</resources>

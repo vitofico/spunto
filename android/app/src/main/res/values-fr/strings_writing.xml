@@ -1,0 +1,19 @@
+<resources>
+    <string name="writing_ai">IA</string>
+    <string name="writing_tools">Outils de rédaction</string>
+    <string name="writing_polish">Peaufiner</string>
+    <string name="writing_develop">Développer</string>
+    <string name="writing_help">Aide à la rédaction</string>
+    <string name="writing_translate">Traduire</string>
+    <string name="writing_brief">Que souhaitez-vous écrire ?</string>
+    <string name="writing_language">Langue cible</string>
+    <string name="writing_preview">Générer un aperçu</string>
+    <string name="writing_insert">Insérer le texte</string>
+    <string name="writing_disclosure">Le texte utilisé pour cette action sera envoyé à votre modèle d’IA.</string>
+    <string name="writing_disclosure_host">Le texte utilisé pour cette action sera envoyé à %1$s.</string>
+    <string name="writing_select_shorter">Sélectionnez un passage de 2 500 caractères maximum.</string>
+    <string name="writing_draft_changed">Le brouillon a changé. Rouvrez les outils de rédaction pour continuer.</string>
+    <string name="writing_failed">Impossible de générer un aperçu. Réessayez.</string>
+    <string name="writing_replace_draft">Remplacer le brouillon</string>
+    <string name="writing_replace_selection">Remplacer la sélection</string>
+</resources>

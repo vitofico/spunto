@@ -1,9 +1,13 @@
 package io.theficos.spunto
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -38,6 +42,39 @@ class ComposerSaveTest {
   compose.runOnIdle { gate.complete(Unit) }
   compose.waitUntil(10_000) { compose.onAllNodesWithText("Saving…").fetchSemanticsNodes().isEmpty() }
   compose.onNodeWithContentDescription("Note text").assertTextEquals("")
+ }
+ @Test fun expandedDecisionToggleLivesInTheHeader() {
+  val model=SpuntoViewModel(app)
+  val authority=runBlocking {LocalFixtureAuthority.require(model.container)}
+  val draftId="test-expanded-decision:${System.nanoTime()}"
+  val mounted=mutableStateOf(true)
+  val topBar=TopBarSlot()
+  try {
+   compose.setContent {
+    CompositionLocalProvider(LocalTopBar provides topBar) {
+     SpuntoTheme { Column(Modifier.fillMaxSize()) {
+      Row(Modifier.testTag("new-note-header")) {topBar.actions?.invoke(this)}
+      if(mounted.value) Composer(model,draftId=draftId,autoFocus=false,onPlainCaptureSaved={},
+       onExpandCapture={},captureExpanded=true,modifier=Modifier.weight(1f),onSave={})
+     } }
+    }
+   }
+   compose.waitUntil(10_000) {compose.onAllNodes(hasContentDescription("Note text") and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
+   compose.runOnIdle {model.manifest.value=payload("""{"plugins":[{"id":"decision-journal","version":"1.2.0","enabled":true}]}""")}
+   val decision=compose.onNode(hasText("Decision") and hasAnyAncestor(hasTestTag("new-note-header")))
+   decision.assertIsEnabled().performClick()
+   decision.assertIsSelected()
+   compose.onNodeWithText("Why this choice? (optional)").assertExists()
+   decision.performClick().assertIsNotSelected()
+   compose.onNodeWithText("Why this choice? (optional)").assertDoesNotExist()
+  } finally {
+   val cleanup=model.repository.beginEditor(null,draftId)
+   compose.runOnIdle {mounted.value=false}
+   compose.waitForIdle()
+   runBlocking {authority.requireCurrent();model.repository.clearDraft(draftId,"")}
+   model.repository.abandonEditor(cleanup)
+   model.retire()
+  }
  }
  @Test fun decisionSurvivesReopeningAndSavesOnceWithTheOriginalBody() {
   val model=SpuntoViewModel(app)

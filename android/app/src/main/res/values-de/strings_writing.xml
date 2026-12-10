@@ -1,0 +1,19 @@
+<resources>
+    <string name="writing_ai">KI</string>
+    <string name="writing_tools">Schreibwerkzeuge</string>
+    <string name="writing_polish">Überarbeiten</string>
+    <string name="writing_develop">Ausarbeiten</string>
+    <string name="writing_help">Schreibhilfe</string>
+    <string name="writing_translate">Übersetzen</string>
+    <string name="writing_brief">Was möchtest du schreiben?</string>
+    <string name="writing_language">Zielsprache</string>
+    <string name="writing_preview">Vorschau erstellen</string>
+    <string name="writing_insert">Text einfügen</string>
+    <string name="writing_disclosure">Der Text für diese Aktion wird an dein KI-Modell gesendet.</string>
+    <string name="writing_disclosure_host">Der Text für diese Aktion wird an %1$s gesendet.</string>
+    <string name="writing_select_shorter">Wähle einen Abschnitt mit höchstens 2.500 Zeichen aus.</string>
+    <string name="writing_draft_changed">Der Entwurf wurde geändert. Öffne die Schreibwerkzeuge erneut.</string>
+    <string name="writing_failed">Die Vorschau konnte nicht erstellt werden. Versuche es erneut.</string>
+    <string name="writing_replace_draft">Entwurf ersetzen</string>
+    <string name="writing_replace_selection">Auswahl ersetzen</string>
+</resources>

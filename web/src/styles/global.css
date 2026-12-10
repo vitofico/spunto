@@ -1810,7 +1810,17 @@ mark[data-match] {
   transition: none;
 }
 
-/* Ambient ink stays in the margins; content retains an opaque paper surface. */
+:root {
+  --ochre-print-mask: url("/spunto-ochre-print.webp") center / contain no-repeat;
+  --ochre-print-width: min(48vw, 230px);
+  --ochre-print-top: 62%;
+}
+@media (min-width: 1024px) {
+  :root {
+    --ochre-print-width: min(22vw, 350px);
+    --ochre-print-top: clamp(72px, 18vh, 185px);
+  }
+}
 .app,
 .auth {
   position: relative;
@@ -1828,6 +1838,35 @@ mark[data-match] {
   opacity: 0.32;
   pointer-events: none;
   z-index: -1;
+}
+:root[data-theme="spunto-red-ochre"]:not([data-background="plain"])
+  .app[data-artwork-surface="true"]::before,
+:root[data-theme="spunto-red-ochre"]:not([data-background="plain"])
+  .auth::after {
+  inset: var(--ochre-print-top) 0 auto auto;
+  width: var(--ochre-print-width);
+  height: auto;
+  aspect-ratio: 560 / 212;
+  mask: var(--ochre-print-mask);
+  opacity: 1;
+}
+@media (max-width: 1023px) {
+  :root[data-theme="spunto-red-ochre"]:not([data-background="plain"])
+    .app[data-home="true"]:has(.composer.compact)::before {
+    content: none;
+  }
+  :root[data-theme="spunto-red-ochre"]:not([data-background="plain"])
+    .app[data-home="true"]
+    .composer.compact::after {
+    content: "";
+    position: absolute;
+    inset: calc(100% + 6px) -12px auto auto;
+    width: min(41vw, 140px);
+    aspect-ratio: 560 / 212;
+    background: var(--accent);
+    mask: var(--ochre-print-mask);
+    pointer-events: none;
+  }
 }
 :root:not([data-background="plain"]) .entry,
 :root:not([data-background="plain"]) .auth form,
@@ -1872,6 +1911,13 @@ mark[data-match] {
   background: var(--accent);
   mask: url("/spunto-woodgrain-mask.svg") right center / 100% 100% no-repeat;
   opacity: 0.32;
+}
+:root[data-theme="spunto-red-ochre"] .background-preview.artwork::before {
+  inset: 14% 0 auto auto;
+  width: min(82%, 160px);
+  aspect-ratio: 560 / 212;
+  mask: var(--ochre-print-mask);
+  opacity: 1;
 }
 
 :root:not([data-background="plain"]) .empty {

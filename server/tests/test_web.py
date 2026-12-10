@@ -44,7 +44,7 @@ async def test_spa_theme_assets_and_api_boundaries(server, tmp_path):
     for path in ("/", "/n/any-id", "/settings/plugins", "/index.html"):
         result = await server.client.get(path)
         assert result.status_code == 200
-        assert 'data-theme="carta"' in result.text
+        assert 'data-theme="spunto-red-ochre"' in result.text
         assert 'data-mode="system"' in result.text
         assert result.headers["cache-control"] == "no-store"
         assert result.headers["vary"] == "Cookie"

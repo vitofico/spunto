@@ -50,7 +50,7 @@ import kotlinx.serialization.json.*
  val keyboard=LocalSoftwareKeyboardController.current
  var focusCapture by rememberSaveable { mutableStateOf(false) }
  var captureExpanded by rememberSaveable { mutableStateOf(false) }
- var theme by remember { mutableStateOf(model.container.preferences.getString("theme","carta")!!) }
+ var theme by remember { mutableStateOf(model.container.preferences.getString("theme",defaultTheme.id)!!) }
  var themeOverride by remember { mutableStateOf(model.container.preferences.contains("theme")) }
  var accent by remember { mutableStateOf(model.container.preferences.getString("theme-accent",null)) }
  var mode by remember { mutableStateOf(model.container.preferences.getString("mode","system")!!) }
@@ -132,9 +132,11 @@ import kotlinx.serialization.json.*
  LaunchedEffect(mode) { applyWindowNightMode(model.container.context,mode) }
  val dark=mode=="dark" || mode=="system" && isSystemInDarkTheme()
  val instance=manifest["theme"] as? JsonObject
- val requestedTheme=if(themeOverride) theme else appearanceManifest?.instance?.id ?: instance?.string("id")?.takeIf { it.isNotBlank() } ?: "carta"
+ val requestedTheme=if(themeOverride) theme else appearanceManifest?.instance?.id ?: instance?.string("id")?.takeIf { it.isNotBlank() } ?: defaultTheme.id
  val requestedAccent=if(themeOverride) accent else appearanceManifest?.instance?.accent ?: instance?.string("accent")?.takeIf { it.isNotBlank() }
- val snapshot=remember(manifestFingerprint,themeOverride,theme,accent) { readSelectedThemeSnapshot(model.container.preferences,manifestFingerprint) }
+ val snapshot=remember(manifestFingerprint,themeOverride,theme,accent) {
+  if(themeOverride || instance!=null) readSelectedThemeSnapshot(model.container.preferences,manifestFingerprint) else null
+ }
  val activeSelection=if(appearanceManifest!=null) {
   if(themeOverride) resolveThemeSelection(theme,accent,appearanceManifest.catalog) else appearanceManifest.instance
  } else snapshot ?: resolveThemeSelection(requestedTheme,requestedAccent)
@@ -164,6 +166,7 @@ import kotlinx.serialization.json.*
   var createdFrom by rememberSaveable { mutableStateOf("") }
   var createdTo by rememberSaveable { mutableStateOf("") }
   val brandedHeader=route=="timeline" && !editingCapture && !WindowInsets.isImeVisible
+  val ochreTimeline=route=="timeline" && usesOchrePrint(activeSelection.id,backgroundStyle)
   val headerActions:@Composable RowScope.()->Unit={
    if(route=="timeline" && canAsk) AskNotesButton {nav.open("ask")}
    if(isLabelsNavigationRoute(route)) IconButton(onClick={nav.open("search")}) {Icon(painterResource(R.drawable.ic_search),contentDescription=context.getString(R.string.core_search),modifier=Modifier.size(24.dp))}
@@ -179,7 +182,7 @@ import kotlinx.serialization.json.*
    if(isLabelsNavigationRoute(route)) TextButton(onClick={navigationOpen=true},modifier=modifier.semantics {contentDescription=navigationLabel}) {Text("${navigationTitle(context,route,navigationLabels,manifest,catalog)} ▾",style=if(compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.onSurface,maxLines=1,overflow=TextOverflow.Ellipsis)}
    else routeTitle(context,route)?.let { Text(it,modifier=modifier,style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis) }
   }
-  Scaffold(modifier=Modifier.spuntoBackground(enabled=filterable && !editingCapture || route in setOf("settings","appearance","plugins","status",WorkspaceModelsRoute,WhatsNewRoute)),containerColor=androidx.compose.ui.graphics.Color.Transparent,contentColor=MaterialTheme.colorScheme.onSurface,topBar={
+  Scaffold(modifier=Modifier.spuntoBackground(enabled=!ochreTimeline && (filterable && !editingCapture || route in setOf("settings","appearance","plugins","status",WorkspaceModelsRoute,WhatsNewRoute))),containerColor=androidx.compose.ui.graphics.Color.Transparent,contentColor=MaterialTheme.colorScheme.onSurface,topBar={
    if(editingCapture) TopAppBar(
     title={ Text(context.getString(R.string.new_note),maxLines=1,overflow=TextOverflow.Ellipsis) },
     actions={topBar.actions?.invoke(this)},
@@ -217,9 +220,16 @@ import kotlinx.serialization.json.*
       }
      }
      Row(Modifier.fillMaxWidth().padding(start=20.dp,end=12.dp),verticalAlignment=Alignment.CenterVertically) {
-      Box(Modifier.weight(1f)) {
+      val title=navigationTitle(context,route,navigationLabels,manifest,catalog)
+      val titleStyle=SpuntoType.reading.copy(fontSize=25.sp,lineHeight=31.sp,fontWeight=FontWeight.SemiBold)
+      BoxWithConstraints(Modifier.weight(1f)) {
+       if(ochreTimeline) {
+        val titleWidth=with(density) {textMeasurer.measure(title,style=titleStyle,maxLines=1).size.width.toDp()}
+        val printWidth=minOf(120.dp,maxWidth-titleWidth-44.dp)
+        if(printWidth>=72.dp) SpuntoOchrePrint(Modifier.align(Alignment.CenterEnd).padding(end=12.dp).width(printWidth))
+       }
        TextButton(onClick={navigationOpen=true},contentPadding=PaddingValues(0.dp),modifier=Modifier.heightIn(min=48.dp).semantics {contentDescription=navigationLabel}) {
-        Text(navigationTitle(context,route,navigationLabels,manifest,catalog),style=SpuntoType.reading.copy(fontSize=25.sp,lineHeight=31.sp,fontWeight=FontWeight.SemiBold),color=MaterialTheme.colorScheme.onSurface,maxLines=2,overflow=TextOverflow.Ellipsis)
+        Text(title,style=titleStyle,color=MaterialTheme.colorScheme.onSurface,maxLines=2,overflow=TextOverflow.Ellipsis)
         Spacer(Modifier.width(6.dp))
         Icon(painterResource(R.drawable.ic_expand),contentDescription=null,modifier=Modifier.size(16.dp))
        }
@@ -275,12 +285,12 @@ import kotlinx.serialization.json.*
       val selected=resolveThemeSelection(choice,null,appearanceManifest?.catalog)
       applyDeviceTheme(model.container.preferences,choice,null,selected,manifestFingerprint,clearWallpaper=true);theme=choice;accent=null;themeOverride=true;wallpaper=false
      },{mode=it;model.container.preferences.edit().putString("mode",it).apply()},{black=it;model.container.preferences.edit().putBoolean("black",it).apply()},{wallpaper=it;model.container.preferences.edit().putBoolean("wallpaper",it).apply()},themeOverride=themeOverride,onUseInstance={
-      val selected=appearanceManifest?.instance ?: resolveThemeSelection(instance?.string("id") ?: "carta",instance?.string("accent")?.takeIf { it.isNotBlank() })
+      val selected=appearanceManifest?.instance ?: resolveThemeSelection(instance?.string("id") ?: defaultTheme.id,instance?.string("accent")?.takeIf { it.isNotBlank() })
       applyDeviceTheme(model.container.preferences,null,null,selected,manifestFingerprint,clearWallpaper=true);themeOverride=false;accent=null;wallpaper=false
      },catalog=appearanceManifest?.catalog ?: ThemeCatalog(builtInThemeCards,false),accent=if(themeOverride) accent else activeSelection.accent,onAccent={ choice ->
       val selected=resolveThemeSelection(requestedTheme,choice,appearanceManifest?.catalog)
       applyDeviceTheme(model.container.preferences,requestedTheme,choice,selected,manifestFingerprint,clearWallpaper=true);theme=requestedTheme;accent=choice;themeOverride=true;wallpaper=false
-     },instanceName=appearanceManifest?.let { value -> value.catalog.cards.firstOrNull { it.id==value.instance.id }?.name } ?: builtInThemes.firstOrNull { it.id==instance?.string("id") }?.name ?: "Carta",readingFace=readingFace,readingSize=readingSize,onReadingFace={readingFace=it;model.container.preferences.edit().putString("reading-face",it).apply()},onReadingSize={readingSize=it;model.container.preferences.edit().putString("reading-size",it).apply()},backgroundStyle=backgroundStyle,onBackgroundStyle={backgroundStyle=it;model.container.preferences.edit().putString("background-style",it).apply()},
+     },instanceName=appearanceManifest?.let { value -> value.catalog.cards.firstOrNull { it.id==value.instance.id }?.name } ?: builtInThemes.firstOrNull { it.id==instance?.string("id") }?.name ?: defaultTheme.name,readingFace=readingFace,readingSize=readingSize,onReadingFace={readingFace=it;model.container.preferences.edit().putString("reading-face",it).apply()},onReadingSize={readingSize=it;model.container.preferences.edit().putString("reading-size",it).apply()},backgroundStyle=backgroundStyle,onBackgroundStyle={backgroundStyle=it;model.container.preferences.edit().putString("background-style",it).apply()},
       compactCapture=compactCapture,onCompactCapture={
        compactCapture=it
        model.container.preferences.edit().putBoolean("quick-capture-compact",it).apply()

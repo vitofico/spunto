@@ -46,15 +46,15 @@ class AppearanceLiveThemeTest {
   fun guarded()=runBlocking {authority.requireCurrent()}
   try {
    guarded()
-   check(preferences.edit().putString("theme","carta").remove("theme-accent").remove("theme-snapshot").putBoolean("wallpaper",true).commit())
+   check(preferences.edit().putString("theme",defaultTheme.id).remove("theme-accent").remove("theme-snapshot").putBoolean("wallpaper",true).commit())
    compose.setContent {if(mounted.value) SpuntoApp(model)}
    attached=true
    compose.runOnIdle {mounted.value=true}
    compose.waitUntil(10_000) {compose.onAllNodesWithContentDescription(context.getString(R.string.core_settings)).fetchSemanticsNodes().isNotEmpty()}
-   for(choice in builtInThemes) {
+   for(choice in builtInThemes.filterNot { it.retired }) {
     guarded();openAppearance()
     val wallpaper=wallpaperRow()
-    // Repeat the original bug trigger for every palette, including the already selected Carta.
+    // Repeat the original bug trigger for every offered palette, including the already selected Red Ochre.
     if(!preferences.getBoolean("wallpaper",false)) wallpaper.assertIsOff().performClick()
     wallpaperRow().assertIsOn()
     compose.onNode(hasScrollAction()).performScrollToNode(hasText(choice.name) and hasClickAction())

@@ -1,16 +1,22 @@
 // Generated from web/tokens.json by android/core/design/generate-tokens.py.
 package io.theficos.spunto.core.design
 import androidx.compose.ui.unit.dp
-data class ThemeChoice(val id:String,val name:String,val description:String)
+data class ThemeChoice(val id:String,val name:String,val description:String,val retired:Boolean=false)
 val builtInThemes = listOf(
- ThemeChoice("carta","Carta","Warm paper, a rust accent."),
+ ThemeChoice("spunto-red-ochre","Red Ochre","Chalk paper and a red earth accent."),
+ ThemeChoice("carta","Carta","Warm paper, a rust accent.",retired=true),
  ThemeChoice("ardesia","Ardesia","Cool slate, a blue accent."),
  ThemeChoice("salvia","Salvia","Sage paper, a green accent."),
- ThemeChoice("corallo","Corallo","Coral and rose, with deep wine ink."),
- ThemeChoice("elettrica","Elettrica","Electric blue and violet, with lavender light."),
- ThemeChoice("spunto-prugna","Prugna","Plum ink and soft peach."),
+ ThemeChoice("corallo","Corallo","Coral and rose, with deep wine ink.",retired=true),
+ ThemeChoice("elettrica","Elettrica","Electric blue and violet, with lavender light.",retired=true),
+ ThemeChoice("spunto-prugna","Prugna","Plum ink and soft peach.",retired=true),
 )
+val defaultTheme = builtInThemes.first()
 val builtInTokens: Map<String, Map<String, Map<String, String>>> = mapOf(
+ "spunto-red-ochre" to mapOf(
+  "light" to mapOf("paper" to "#F6F1E7","raised" to "#FFFCF6","sunken" to "#EEE7DA","ink" to "#292621","ink-2" to "#574D43","ink-3" to "#6C6155","rule" to "#DDD4C5","rule-strong" to "#C7BBA9","field" to "#85786A","accent" to "#A44432","accent-strong" to "#893626","accent-soft" to "#F3DDD1","on-accent" to "#FFFAF1","highlight" to "#F0D8A5","danger" to "#A22A36","warn" to "#9B6226","sh" to "41 38 33","chrome" to "#E7DDD0","chrome-pill" to "#F6F1E7"),
+  "dark" to mapOf("paper" to "#292621","raised" to "#332F2A","sunken" to "#211E1A","ink" to "#F6F1E7","ink-2" to "#D4C8BA","ink-3" to "#B7AA9B","rule" to "#453D34","rule-strong" to "#5D5145","field" to "#8D7D6E","accent" to "#EB947E","accent-strong" to "#FFB39E","accent-soft" to "#4D3029","on-accent" to "#2C1C17","highlight" to "#604726","danger" to "#FA8F94","warn" to "#E7B670","sh" to "0 0 0","chrome" to "#201D19","chrome-pill" to "#332F2A"),
+ ),
  "carta" to mapOf(
   "light" to mapOf("paper" to "#F8F5F0","raised" to "#FEFDFA","sunken" to "#F0EDE6","ink" to "#221D18","ink-2" to "#5B544C","ink-3" to "#6E6860","rule" to "#E3DFD8","rule-strong" to "#CCC7BE","field" to "#8A857E","accent" to "#9F4C2A","accent-strong" to "#883A1D","accent-soft" to "#FAE9DE","on-accent" to "#FEF9F4","highlight" to "#F5E4B0","danger" to "#AF2934","warn" to "#CD9130","sh" to "34 29 24","chrome" to "#E4DFD7","chrome-pill" to "#F8F5F0"),
   "dark" to mapOf("paper" to "#171412","raised" to "#211D1A","sunken" to "#100E0C","ink" to "#EAE5DD","ink-2" to "#BDB6AE","ink-3" to "#9D978F","rule" to "#2D2925","rule-strong" to "#413C37","field" to "#736E67","accent" to "#E7986F","accent-strong" to "#F6B38B","accent-soft" to "#3F271D","on-accent" to "#24140C","highlight" to "#5F4A1A","danger" to "#ED7473","warn" to "#E1AD57","sh" to "0 0 0","chrome" to "#0C0B0A","chrome-pill" to "#1C1916"),

@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 
 from spunto.api.deps import ServicesDep
 from spunto.api.errors import Problem
-from spunto.host.themes import theme_ids
+from spunto.host.themes import DEFAULT_THEME, theme_ids
 
 router = APIRouter(include_in_schema=False)
 SUFFIXES = {
@@ -31,7 +31,7 @@ SUFFIXES = {
 
 
 async def attributes(services, request):
-    theme = "carta"
+    theme = DEFAULT_THEME
     accent = None
     # Public hosted routes have no workspace context, even with a session cookie.
     # Preferences and operator packs hydrate through the authenticated client API.

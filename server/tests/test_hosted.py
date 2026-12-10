@@ -660,18 +660,26 @@ async def test_public_spa_uses_only_builtin_cookie_without_workspace_reads(
         '<!doctype html><html lang="en"><head></head><body>Spunto public shell</body></html>'
     )
     settings.web_dir = root
-    alice, bob, _ = users
+    alice, bob, carol = users
     alice_runtime = await manager.services(
         {**alice["workspace"], "role": "owner"}, alice["account"]["id"]
     )
     registry = alice_runtime.host.themes
     registry.values["alice-paper"] = {**theme_manifest("carta"), "id": "alice-paper"}
     registry.cards["alice-paper"] = {"id": "alice-paper", "accents": []}
-    for user, theme in ((alice, "alice-paper"), (bob, "salvia")):
+    for user, theme in ((alice, "alice-paper"), (bob, "spunto-prugna")):
         response = await client.put(
             "/api/v1/settings", headers=headers(user), json={"theme": theme}
         )
         assert response.status_code == 200, response.text
+    for user, theme in (
+        (alice, "alice-paper"),
+        (bob, "spunto-prugna"),
+        (carol, "spunto-red-ochre"),
+    ):
+        preferences = await client.get("/api/v1/settings", headers=headers(user))
+        assert preferences.status_code == 200
+        assert preferences.json()["theme"] == theme
 
     def forbidden_read():
         raise AssertionError("The public shell must never read an unscoped workspace store")
@@ -681,7 +689,7 @@ async def test_public_spa_uses_only_builtin_cookie_without_workspace_reads(
         for user in (None, alice, bob):
             response = await client.get(route, headers=headers(user) if user else {})
             assert response.status_code == 200, response.text
-            assert 'data-theme="carta"' in response.text
+            assert 'data-theme="spunto-red-ochre"' in response.text
             assert "/api/v1/themes/" not in response.text
             assert response.headers["cache-control"] == "no-store"
             assert response.headers["vary"] == "Cookie"
@@ -710,7 +718,7 @@ async def test_public_spa_uses_only_builtin_cookie_without_workspace_reads(
     ):
         response = await client.get("/", headers={"Cookie": "theme=" + quote(json.dumps(value))})
         assert response.status_code == 200
-        assert 'data-theme="carta"' in response.text and "unsafe" not in response.text
+        assert 'data-theme="spunto-red-ochre"' in response.text and "unsafe" not in response.text
         assert "data-accent=" not in response.text and "/api/v1/themes/" not in response.text
     # Operator styles remain authenticated and scoped after client hydration.
     custom = await client.get("/api/v1/themes/alice-paper.css", headers=headers(alice))

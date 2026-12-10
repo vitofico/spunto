@@ -24,9 +24,9 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-// Carta, until the app hands over its theme.
-private val cartaLight=mapOf("paper" to "#F8F5F0","ink" to "#221D18","ink-2" to "#5B544C","ink-3" to "#6E6860","accent" to "#9F4C2A")
-private val cartaDark=mapOf("paper" to "#171412","ink" to "#EAE5DD","ink-2" to "#BDB6AE","ink-3" to "#9D978F","accent" to "#E7986F")
+// Red Ochre, until the app hands over its theme.
+private val defaultLight=mapOf("paper" to "#F6F1E7","ink" to "#292621","ink-2" to "#574D43","ink-3" to "#6C6155","accent" to "#A44432")
+private val defaultDark=mapOf("paper" to "#292621","ink" to "#F6F1E7","ink-2" to "#D4C8BA","ink-3" to "#B7AA9B","accent" to "#EB947E")
 
 object CaptureSurfaces {
  fun lockedPreviews(context:Context)=context.getSharedPreferences("device-surfaces",Context.MODE_PRIVATE).getBoolean("app-lock-enabled",false)
@@ -43,7 +43,7 @@ object CaptureSurfaces {
  }
  /** The app's theme as the widget draws it; the widget then follows the system's day or night (03 A11). */
  fun palette(context:Context,light:Map<String,String>,dark:Map<String,String>) {
-  fun encode(values:Map<String,String>)=cartaLight.keys.mapNotNull { role -> values[role]?.let {"$role=$it"} }.joinToString(";")
+  fun encode(values:Map<String,String>)=defaultLight.keys.mapNotNull { role -> values[role]?.let {"$role=$it"} }.joinToString(";")
   val prefs=context.getSharedPreferences("device-surfaces",Context.MODE_PRIVATE)
   if(prefs.getString("palette-light",null)==encode(light) && prefs.getString("palette-dark",null)==encode(dark)) return
   prefs.edit().putString("palette-light",encode(light)).putString("palette-dark",encode(dark)).apply()
@@ -52,7 +52,7 @@ object CaptureSurfaces {
  internal fun colors(context:Context):(String)->ColorProvider {
   val prefs=context.getSharedPreferences("device-surfaces",Context.MODE_PRIVATE)
   fun decode(key:String,fallback:Map<String,String>)=fallback+prefs.getString(key,null).orEmpty().split(';').mapNotNull { it.split('=').takeIf { pair -> pair.size==2 && pair[0] in fallback && Regex("#[0-9a-fA-F]{6}").matches(pair[1]) }?.let { (role,hex) -> role to hex } }
-  val light=decode("palette-light",cartaLight);val dark=decode("palette-dark",cartaDark)
+  val light=decode("palette-light",defaultLight);val dark=decode("palette-dark",defaultDark)
   fun color(hex:String)=Color(android.graphics.Color.parseColor(hex))
   return { role -> ColorProvider(day=color(light.getValue(role)),night=color(dark.getValue(role))) }
  }

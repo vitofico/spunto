@@ -3,7 +3,7 @@
  <string name="settings_background_style">Hintergrundstil</string>
  <string name="settings_background_plain">Schlicht</string>
  <string name="settings_background_artwork">Illustration</string>
- <string name="settings_background_help">Wähle eine schlichte Seite oder Tintenwellen. Diese Wahl bleibt auf diesem Telefon und behält dein Farbthema bei.</string>
+ <string name="settings_background_help">Wähle schlichtes Papier oder das Motiv deines Farbschemas. Die Wahl bleibt auf diesem Telefon.</string>
   <string name="settings_plugin_thinking_desk_name">Ideenwerkstatt</string>
   <string name="settings_plugin_thinking_desk_description">Verfolge deine Gedanken über die Zeit und verbinde ausgewählte Notizen zu neuen Ideen.</string>
   <string name="settings_thinking_desk_command">Ideenwerkstatt</string>

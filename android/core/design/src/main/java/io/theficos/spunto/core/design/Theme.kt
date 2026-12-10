@@ -44,9 +44,9 @@ fun decodeThemeManifest(raw:String):ThemeManifest = runCatching {
  val cards=if(rawCatalog is JSONArray) (0 until rawCatalog.length()).map { index -> rawCatalog.optJSONObject(index)?.themeCard() ?: ThemeCard("invalid-theme-$index","",status="failed",reason="Theme card requires an object.",localProblem=ThemeLocalProblem.InvalidPack) } else if(document.has("theme_catalog")) listOf(ThemeCard("invalid-catalog","",status="failed",reason="Theme catalog must be an array.",localProblem=ThemeLocalProblem.InvalidCatalog)) else emptyList()
  val catalog=validatedThemeCatalog(cards,document.has("theme_catalog"))
  val selected=document.optJSONObject("theme")?.themePalette()
- val instance=resolveThemeSelection(selected?.id ?: "carta",selected?.accent,catalog,selected)
+ val instance=resolveThemeSelection(selected?.id ?: defaultTheme.id,selected?.accent,catalog,selected)
  ThemeManifest(catalog,instance)
-}.getOrElse { ThemeManifest(validatedThemeCatalog(listOf(ThemeCard("invalid-catalog","",status="failed",reason="Theme catalog could not be read.",localProblem=ThemeLocalProblem.InvalidCatalog))),resolveThemeSelection("carta",null)) }
+}.getOrElse { ThemeManifest(validatedThemeCatalog(listOf(ThemeCard("invalid-catalog","",status="failed",reason="Theme catalog could not be read.",localProblem=ThemeLocalProblem.InvalidCatalog))),resolveThemeSelection(defaultTheme.id,null)) }
 fun themeManifestFingerprint(raw:String):String = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 data class SelectedThemeSnapshot(val overriding:Boolean,val requestedTheme:String,val requestedAccent:String?,val fingerprint:String,val palette:ThemePalette)
 private fun paletteJson(palette:ThemePalette)=JSONObject().put("id",palette.id).put("accent",palette.accent ?: JSONObject.NULL).put("tokens",palette.tokens).put("light",JSONObject(palette.light)).put("dark",JSONObject(palette.dark))
@@ -59,7 +59,7 @@ fun readSelectedThemeSnapshot(preferences:SharedPreferences,fingerprint:String):
  val palette=saved.optJSONObject("palette")?.themePalette() ?: return null
  val requested=saved.themeString("requestedTheme")
  val requestedAccent=saved.themeString("requestedAccent").takeIf { it.isNotEmpty() }
- if(palette.id!=requested && palette.id!="carta" || palette.accent!=null && palette.accent!=requestedAccent) return null
+ if(palette.id!=requested && palette.id!=defaultTheme.id || palette.accent!=null && palette.accent!=requestedAccent) return null
  if(palette.id in builtInTokens) resolveThemeSelection(palette.id,null) else palette
 }.getOrNull()
 fun storeSelectedThemeSnapshot(preferences:SharedPreferences,snapshot:SelectedThemeSnapshot) {
@@ -93,18 +93,20 @@ fun applyDeviceTheme(preferences:SharedPreferences,theme:String?,accent:String?,
  val accent=preferences.getString("theme-accent",null)
  val key=Triple(fingerprint,theme,accent)
  var resolved by remember(preferences,manifestPreferences) { mutableStateOf<Pair<Triple<String,String?,String?>,ThemePalette>?>(null) }
- val snapshot=remember(preferences,revision,fingerprint) { readSelectedThemeSnapshot(preferences,fingerprint) }
+ val snapshot=remember(preferences,revision,fingerprint) {
+  if(theme!=null || raw!="{}") readSelectedThemeSnapshot(preferences,fingerprint) else null
+ }
  LaunchedEffect(preferences,manifestPreferences,key) {
   val manifest=withContext(Dispatchers.Default) { decodeThemeManifest(raw) }
   val palette=if(theme!=null) resolveThemeSelection(theme,accent,manifest.catalog) else manifest.instance
   resolved=key to palette
   storeSelectedThemeSnapshot(preferences,SelectedThemeSnapshot(theme!=null,theme ?: manifest.instance.id,if(theme!=null) accent else manifest.instance.accent,fingerprint,palette))
  }
- return resolved?.takeIf { it.first==key }?.second ?: snapshot ?: resolveThemeSelection(theme ?: "carta",accent)
+ return resolved?.takeIf { it.first==key }?.second ?: snapshot ?: resolveThemeSelection(theme ?: defaultTheme.id,accent)
 }
 
 fun tokenColor(value: String) = Color(value.removePrefix("#").toLong(16) or 0xff000000L)
-private val LocalSpuntoTheme = compositionLocalOf { false }
+internal val LocalSpuntoTheme = compositionLocalOf<String?> { null }
 private val spuntoShapes=Shapes(extraSmall=RoundedCornerShape(6.dp),small=RoundedCornerShape(10.dp),medium=RoundedCornerShape(16.dp),large=RoundedCornerShape(22.dp),extraLarge=RoundedCornerShape(28.dp))
 private tailrec fun Context.activity():Activity? = when(this) { is Activity -> this; is ContextWrapper -> baseContext.activity(); else -> null }
 fun useDarkSystemBarIcons(background:Color):Boolean = background.luminance()>0.1791288f
@@ -132,7 +134,7 @@ fun paletteColorScheme(values:Map<String,String>,dark:Boolean,pureBlack:Boolean=
  val context=LocalContext.current
  val preferences=remember(context,namespace) { context.getSharedPreferences(if(namespace.isEmpty()) "appearance" else "appearance-$namespace",Context.MODE_PRIVATE) }
  val cached=if(theme.isEmpty()) cachedDevicePalette(context,preferences,namespace) else null
- val selected=theme.ifEmpty { cached?.id ?: "carta" }
+ val selected=theme.ifEmpty { cached?.id ?: defaultTheme.id }
  val selectedMode=mode.ifEmpty { preferences.getString("mode","system").orEmpty() }
  val dark=selectedMode == "dark" || selectedMode == "system" && isSystemInDarkTheme()
  val cachedPalette=cached?.mode(dark)
@@ -146,7 +148,7 @@ fun paletteColorScheme(values:Map<String,String>,dark:Boolean,pureBlack:Boolean=
   if(black) neutral.copy(background=Color.Black,surface=Color.Black,surfaceTint=Color.Black,surfaceVariant=Color.Black,surfaceContainer=scheme.surfaceContainer,surfaceContainerLowest=scheme.surfaceContainerLowest,surfaceContainerLow=scheme.surfaceContainerLow,surfaceContainerHigh=Color.Black,surfaceContainerHighest=Color.Black,surfaceBright=scheme.surfaceBright,surfaceDim=Color.Black) else neutral
  } else scheme
  val view=LocalView.current
- if(!LocalSpuntoTheme.current && !view.isInEditMode) SideEffect {
+ if(LocalSpuntoTheme.current==null && !view.isInEditMode) SideEffect {
   context.activity()?.window?.let { window -> WindowCompat.getInsetsController(window,view).apply {
    isAppearanceLightStatusBars=useDarkSystemBarIcons(dynamic.background)
    isAppearanceLightNavigationBars=useDarkSystemBarIcons(dynamic.background)
@@ -156,7 +158,7 @@ fun paletteColorScheme(values:Map<String,String>,dark:Boolean,pureBlack:Boolean=
  val type=remember(face,size) { spuntoType(face,size) }
  val roles=remember(values,selected,dark) { spuntoColorRoles(values,builtInTokens[selected]?.get(if(dark) "dark" else "light")) }
  val background=normalizedBackgroundStyle(backgroundStyle.ifEmpty { preferences.getString("background-style","artwork").orEmpty() })
- CompositionLocalProvider(LocalSpuntoBackground provides background,LocalSpuntoTheme provides true,LocalSpuntoType provides type,LocalSpuntoColors provides roles) {
+ CompositionLocalProvider(LocalSpuntoBackground provides background,LocalSpuntoTheme provides selected,LocalSpuntoType provides type,LocalSpuntoColors provides roles) {
   MaterialTheme(colorScheme=dynamic,typography=spuntoMaterialTypography,shapes=spuntoShapes,content=content)
  }
 }

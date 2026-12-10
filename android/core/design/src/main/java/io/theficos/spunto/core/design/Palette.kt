@@ -15,7 +15,7 @@ fun paletteErrors(values:Map<String,String>):List<String> {
 }
 fun resolveThemePalette(theme:String,dark:Boolean,pack:Map<String,String>?=null):Map<String,String> {
  val mode=if(dark) "dark" else "light"
- return pack?.takeIf { paletteErrors(it).isEmpty() }?.filterKeys { it in themeColorRoles } ?: builtInTokens[theme]?.get(mode) ?: builtInTokens.getValue("carta").getValue(mode)
+ return pack?.takeIf { paletteErrors(it).isEmpty() }?.filterKeys { it in themeColorRoles } ?: builtInTokens[theme]?.get(mode) ?: builtInTokens.getValue(defaultTheme.id).getValue(mode)
 }
 
 data class ThemeAccent(val id:String,val name:String,val light:Map<String,String>,val dark:Map<String,String>)
@@ -29,11 +29,14 @@ data class ThemeCard(
  val available get()=status=="available"
 }
 fun themeAccentChoices(card:ThemeCard?):List<AccentChoice> = if(card?.available==true && card.accents.isNotEmpty()) listOf(AccentChoice(null,"Default"))+card.accents.map { AccentChoice(it.id,it.name) } else emptyList()
-data class ThemeCatalog(val cards:List<ThemeCard>,val authoritative:Boolean=true)
+data class ThemeCatalog(val cards:List<ThemeCard>,val authoritative:Boolean=true) {
+ fun offered(active:String)=cards.filter { it.id==active || it.id !in retiredThemeIds }
+}
 data class ThemePalette(val id:String,val accent:String?=null,val tokens:Int=1,val light:Map<String,String>,val dark:Map<String,String>) {
  fun mode(darkMode:Boolean)=if(darkMode) dark else light
 }
 private val themeIdPattern=Regex("[a-z][a-z0-9-]{1,23}")
+private val retiredThemeIds=builtInThemes.filter { it.retired }.map { it.id }.toSet()
 fun boundedThemeText(value:String,limit:Int=256)=value.filter { !it.isISOControl() }.take(limit)
 val builtInThemeCards:List<ThemeCard> by lazy {
  builtInThemes.map { choice -> ThemeCard(choice.id,choice.name,light=builtInTokens.getValue(choice.id).getValue("light"),dark=builtInTokens.getValue(choice.id).getValue("dark"),description=choice.description) }
@@ -86,8 +89,8 @@ fun resolveThemeSelection(theme:String,accent:String?,catalog:ThemeCatalog?=null
   val choice=card.accents.firstOrNull { it.id==accent }
   return ThemePalette(card.id,choice?.id,light=(choice?.light ?: card.light).filterKeys { it in themeColorRoles },dark=(choice?.dark ?: card.dark).filterKeys { it in themeColorRoles })
  }
- if(catalog?.authoritative!=true) validateThemePalette(snapshot ?: return resolveThemeSelection("carta",null))?.takeIf { it.id==theme && it.accent==accent }?.let { return it }
- return resolveThemeSelection("carta",null)
+ if(catalog?.authoritative!=true && snapshot!=null) validateThemePalette(snapshot)?.takeIf { it.id==theme && it.accent==accent }?.let { return it }
+ return resolveThemeSelection(defaultTheme.id,null)
 }
 fun normalizedReadingFace(value:String)=if(value=="sans") "sans" else "serif"
 fun normalizedReadingSize(value:String)=if(value in setOf("S","L")) value else "M"

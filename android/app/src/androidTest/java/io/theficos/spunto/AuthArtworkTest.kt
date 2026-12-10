@@ -46,6 +46,32 @@ class AuthArtworkTest {
   return false
  }
 
+ @Test fun redOchrePrintKeepsItsSeparatedShapesInTheRightMargin() {
+  val background=mutableStateOf("artwork");val mode=mutableStateOf("light")
+  var paper=Color.Unspecified
+  compose.setContent {
+   SpuntoTheme("spunto-red-ochre",mode.value,backgroundStyle=background.value) {
+    paper=MaterialTheme.colorScheme.background
+    Box(Modifier.width(320.dp).height(640.dp).spuntoBackground().testTag("ochre-print"))
+   }
+  }
+  val frame=compose.onNodeWithTag("ochre-print")
+  val bounds=frame.fetchSemanticsNode().boundsInRoot
+  fun area(left:Float,top:Float,right:Float,bottom:Float)=Rect(
+   bounds.left+bounds.width*left,bounds.top+bounds.height*top,
+   bounds.left+bounds.width*right,bounds.top+bounds.height*bottom
+  )
+  for(selectedMode in listOf("light","dark")) for(style in listOf("artwork","plain")) {
+   compose.runOnIdle {mode.value=selectedMode;background.value=style}
+   compose.waitForIdle()
+   assertFalse("The reading side stays clear",hasInk(frame,area(.02f,.02f,.45f,.98f),paper))
+   assertEquals(style=="artwork",hasInk(frame,area(.57f,.679f,.59f,.684f),paper))
+   assertEquals(style=="artwork",hasInk(frame,area(.74f,.66f,.78f,.67f),paper))
+   assertFalse("Paper separates the stroke and square",hasInk(frame,area(.79f,.70f,.81f,.72f),paper))
+   assertEquals(style=="artwork",hasInk(frame,area(.88f,.70f,.92f,.72f),paper))
+  }
+ }
+
  @Test fun signInHeaderKeepsItsSpacingWithoutAnExtraIllustration() {
   val background=mutableStateOf("artwork");val mode=mutableStateOf("light")
   var paper=Color.Unspecified;var gap=0f;var headerToContent=0f

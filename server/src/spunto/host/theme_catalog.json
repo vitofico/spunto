@@ -1,7 +1,12 @@
 {
+  "spunto-red-ochre": {
+    "name": "Red Ochre",
+    "description": "Chalk paper and a red earth accent."
+  },
   "carta": {
     "name": "Carta",
-    "description": "Warm paper, a rust accent."
+    "description": "Warm paper, a rust accent.",
+    "retired": true
   },
   "ardesia": {
     "name": "Ardesia",
@@ -13,14 +18,17 @@
   },
   "corallo": {
     "name": "Corallo",
-    "description": "Coral and rose, with deep wine ink."
+    "description": "Coral and rose, with deep wine ink.",
+    "retired": true
   },
   "elettrica": {
     "name": "Elettrica",
-    "description": "Electric blue and violet, with lavender light."
+    "description": "Electric blue and violet, with lavender light.",
+    "retired": true
   },
   "spunto-prugna": {
     "name": "Prugna",
-    "description": "Plum ink and soft peach."
+    "description": "Plum ink and soft peach.",
+    "retired": true
   }
 }

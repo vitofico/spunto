@@ -17,15 +17,17 @@ import org.junit.rules.Timeout
 class AppearanceTest {
  @get:Rule val timeout=Timeout(10,TimeUnit.MINUTES)
  @get:Rule val compose=createComposeRule()
- @Test fun vividThemeSelectionAndInstanceResetKeepDeviceMode() {
+ @Test fun retiredSelectionAndInstanceResetKeepDeviceMode() {
   val theme=mutableStateOf("corallo");val override=mutableStateOf(false);val mode=mutableStateOf("dark")
-  compose.setContent { SpuntoTheme(theme.value,mode.value) { AppearanceScreen(theme.value,mode.value,false,false,{theme.value=it;override.value=true},{mode.value=it},{},{},themeOverride=override.value,onUseInstance={theme.value="corallo";override.value=false}) } }
+  compose.setContent { SpuntoTheme(theme.value,mode.value) { AppearanceScreen(theme.value,mode.value,false,false,{theme.value=it;override.value=true},{mode.value=it},{},{},themeOverride=override.value,onUseInstance={theme.value="corallo";override.value=false},instanceName="Corallo") } }
   compose.onNode(hasScrollAction()).performScrollToNode(hasText("Only on this phone"))
   compose.onNodeWithText("Only on this phone").assertIsOff()
-  compose.onNodeWithText("Every device uses Carta. Change it for all devices in the web app.").assertIsDisplayed()
-  compose.onNode(hasScrollAction()).performScrollToNode(hasText("Elettrica",substring=true))
-  compose.onNodeWithText("Elettrica",substring=true).performClick()
-  compose.runOnIdle { assertEquals("elettrica",theme.value);assertTrue(override.value);assertEquals("dark",mode.value) }
+  compose.onNodeWithText("Every device uses Corallo. Change it for all devices in the web app.").assertIsDisplayed()
+  compose.onNode(hasScrollAction()).performScrollToNode(hasText("Salvia"))
+  compose.onNodeWithText("Corallo").assertIsDisplayed()
+  compose.onNodeWithText("Elettrica").assertDoesNotExist()
+  compose.onNodeWithText("Salvia").performClick()
+  compose.runOnIdle { assertEquals("salvia",theme.value);assertTrue(override.value);assertEquals("dark",mode.value) }
   compose.onNode(hasScrollAction()).performScrollToNode(hasText("Only on this phone"))
   compose.onNodeWithText("Only on this phone").assertIsOn().performClick()
   compose.runOnIdle { assertEquals("corallo",theme.value);assertFalse(override.value);assertEquals("dark",mode.value) }

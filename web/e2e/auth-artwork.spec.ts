@@ -56,7 +56,7 @@ for (const mode of ["light", "dark"] as const) {
       );
       expect(layers[0].active).toBe(false);
       if (style === "artwork")
-        expect(layers[1].mask).toContain("/spunto-woodgrain-mask.svg");
+        expect(layers[1].mask).toContain("/spunto-ochre-print.webp");
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
       ).toBe(390);

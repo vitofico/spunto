@@ -26,5 +26,5 @@ fun spuntoColorRoles(values:Map<String,String>,builtIn:Map<String,String>?=null)
  fun frame(name:String,fallback:String)=(values[name] ?: builtIn?.get(name))?.let(::tokenColor) ?: c(fallback)
  return SpuntoColorRoles(c("ink-3"),c("rule-strong"),c("highlight"),c("warn"),frame("chrome","sunken"),frame("chrome-pill","paper"))
 }
-val LocalSpuntoColors=staticCompositionLocalOf { spuntoColorRoles(builtInTokens.getValue("carta").getValue("light")) }
+val LocalSpuntoColors=staticCompositionLocalOf { spuntoColorRoles(builtInTokens.getValue(defaultTheme.id).getValue("light")) }
 val SpuntoColors:SpuntoColorRoles @Composable @ReadOnlyComposable get()=LocalSpuntoColors.current

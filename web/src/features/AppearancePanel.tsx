@@ -10,6 +10,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { currentOwner } from "../lib/query";
+import { defaultTheme } from "../lib/theme-catalog";
 import type { Preferences, Session } from "../lib/types";
 import {
   readDeviceAppearance,
@@ -49,7 +50,7 @@ export function AppearancePanel() {
     () => matchMedia("(prefers-color-scheme: dark)").matches,
   );
   const cards = appearanceCards(manifest.data);
-  const instance = query.data?.theme ?? "carta";
+  const instance = query.data?.theme ?? defaultTheme.id;
   const requested = device.theme ?? instance;
   const ready = appearanceReady(requested, manifest.data);
   const selected = resolvedAppearance(
@@ -58,6 +59,9 @@ export function AppearancePanel() {
     cards,
   );
   const active = cards.find((card) => card.id === selected.theme);
+  const offered = cards.filter(
+    (card) => card.id === active?.id || !card.retired,
+  );
   const save = useMutation({
     mutationFn: async (patch: Partial<Preferences>) => {
       const owner = currentOwner();
@@ -136,9 +140,9 @@ export function AppearancePanel() {
       </p>
       {ready && requested !== selected.theme && (
         <p className={styles.facts}>
-          {t(
-            "appearancepanel.the_saved_colour_pack_is_unavailable_using_carta",
-          )}
+          {t("appearancepanel.saved_colour_pack_unavailable", {
+            theme: defaultTheme.name,
+          })}
         </p>
       )}
       <h2>{t("appearance.background_style")}</h2>
@@ -169,7 +173,7 @@ export function AppearancePanel() {
       </div>
       <h2>{t("appearance.colour_theme")}</h2>
       <div className={styles.themes}>
-        {cards.map((card) => {
+        {offered.map((card) => {
           const palette = dark ? card.dark : card.light;
           const colors = palette
             ? (Object.fromEntries(

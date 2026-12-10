@@ -128,8 +128,22 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
     return json({});
   });
   await page.goto("/settings/appearance");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "carta");
+  await expect
+    .poll(() =>
+      page.locator(".app").evaluate((element) => {
+        return getComputedStyle(element, "::before").maskImage;
+      }),
+    )
+    .toContain("/spunto-woodgrain-mask.svg");
+  await expect(
+    page.getByRole("button", { name: "Carta", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "Ardesia", exact: true }).click();
   await expect.poll(() => settings.theme).toBe("ardesia");
+  await expect(
+    page.getByRole("button", { name: "Carta", exact: true }),
+  ).toHaveCount(0);
   await expect(
     page.locator(".rail-heading .wordmark > span:last-child"),
   ).toHaveCSS("color", rgb(palettes.ardesia!.light!.accent!));
@@ -173,12 +187,9 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
       .getByRole("button", { name: mode, exact: true })
       .click();
   for (const [id, name] of Object.entries({
-    carta: "Carta",
+    "spunto-red-ochre": "Red Ochre",
     ardesia: "Ardesia",
     salvia: "Salvia",
-    corallo: "Corallo",
-    elettrica: "Elettrica",
-    "spunto-prugna": "Prugna",
   })) {
     await page.getByRole("button", { name, exact: true }).click();
     for (const mode of ["light", "dark"]) {
@@ -200,42 +211,64 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
       await verifyColors(palette![mode]!);
     }
   }
-  await page.getByRole("button", { name: "Carta", exact: true }).click();
-  await verifyColors(palettes.carta!.dark!);
+  await page.getByRole("button", { name: "Red Ochre", exact: true }).click();
+  await verifyColors(palettes["spunto-red-ochre"]!.dark!);
   await expect(page.locator("link[data-spunto-theme-pack]")).toHaveCount(0);
   await expect(page.locator("html")).not.toHaveAttribute("data-accent");
   await page.reload();
-  await verifyColors(palettes.carta!.dark!);
+  await verifyColors(palettes["spunto-red-ochre"]!.dark!);
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
   await expect(page.locator(".topbar .wordmark > span")).toHaveCSS(
     "color",
-    rgb(palettes.carta!.dark!.accent!),
+    rgb(palettes["spunto-red-ochre"]!.dark!.accent!),
   );
-  // Mobile artwork follows the shared ambient surface, independently of the
-  // header layout (approved background/home composition, 26 October 2026).
-  const artwork = page.locator('.app[data-artwork-surface="true"]');
+  // The compact print uses the gap after capture on narrow layouts.
+  const artwork = page.locator(
+    '.app[data-artwork-surface="true"] .composer.compact',
+  );
   await expect(artwork).toBeVisible();
   await expect
     .poll(() =>
       artwork.evaluate(
-        (element) => getComputedStyle(element, "::before").content,
+        (element) => getComputedStyle(element, "::after").content,
       ),
     )
     .not.toBe("none");
   await expect
     .poll(() =>
       artwork.evaluate(
-        (element) => getComputedStyle(element, "::before").maskImage,
+        (element) => getComputedStyle(element, "::after").maskImage,
       ),
     )
-    .toContain("/spunto-woodgrain-mask.svg");
+    .toContain("/spunto-ochre-print.webp");
   await expect
     .poll(() =>
       artwork.evaluate(
-        (element) => getComputedStyle(element, "::before").backgroundColor,
+        (element) => getComputedStyle(element, "::after").opacity,
       ),
     )
-    .toBe(rgb(palettes.carta!.dark!.accent!));
+    .toBe("1");
+  await expect
+    .poll(() =>
+      artwork.evaluate(
+        (element) => getComputedStyle(element, "::after").backgroundColor,
+      ),
+    )
+    .toBe(rgb(palettes["spunto-red-ochre"]!.dark!.accent!));
+  expect(
+    await artwork.evaluate((element) => {
+      const capture = element.getBoundingClientRect();
+      const print = getComputedStyle(element, "::after");
+      const top = capture.top + parseFloat(print.top);
+      const notes = document
+        .querySelector(".note-pane")!
+        .getBoundingClientRect();
+      return (
+        top >= capture.bottom && top + parseFloat(print.height) < notes.top
+      );
+    }),
+  ).toBe(true);
   await page.screenshot({
     path: test.info().outputPath("live-theme-mobile.png"),
     fullPage: true,

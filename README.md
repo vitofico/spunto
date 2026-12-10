@@ -53,7 +53,7 @@
 
 ## More than a place to put notes
 
-Write a line, make a checklist or add a `#nested/label`. A short first-run guide introduces capture, labels, search and sync; replay it from Settings whenever you want. The core works on its own; plugins add capabilities in a few fixed places, so your notes remain the centre of the app. [Six built-in themes](#make-it-your-own) include light and dark modes.
+Write a line, make a checklist or add a `#nested/label`. A short first-run guide introduces capture, labels, search and sync; replay it from Settings whenever you want. The core works on its own; plugins add capabilities in a few fixed places, so your notes remain the centre of the app. [Three built-in themes](#make-it-your-own) include light and dark modes.
 
 | When you want to… | Spunto helps you… |
 |---|---|
@@ -73,7 +73,7 @@ Thinking desk, context-pack and decision-journal commands require a connection. 
 
 ## Make it your own
 
-Open **Settings → Appearance** to choose **Carta**, **Ardesia**, **Salvia**, **Corallo**, **Elettrica** or **Prugna**. Carta is the default. In the web app, select **System**, **Light** or **Dark** independently of the palette. Use **Use a different theme on this device** for a browser-specific palette; otherwise the palette follows your instance setting.
+Open **Settings → Appearance** to choose **Red Ochre**, **Ardesia** or **Salvia**. Red Ochre is the default for new setups. A saved Carta, Corallo, Elettrica or Prugna selection still works. In the web app, select **System**, **Light** or **Dark** independently of the palette. Use **Use a different theme on this device** for a browser-specific palette. With that switch off, the palette follows your instance setting.
 
 <p align="center">
   <a href="docs/assets/web-timeline-salvia.png"><img src="docs/assets/web-timeline-salvia.png" width="49%" alt="The same saved Darth Vader notes in Salvia, with the Plain background selected"></a>
@@ -82,7 +82,7 @@ Open **Settings → Appearance** to choose **Carta**, **Ardesia**, **Salvia**, *
 
 <p align="center"><em>Salvia on plain paper; Corallo with ink waves. The same notes, with a different atmosphere.</em></p>
 
-The browser also offers **Background style → Plain / Artwork**, **Reading face → Serif / Sans**, and three text sizes. These choices stay in this browser. [See the Appearance controls](docs/assets/web-appearance.png), or compare [Carta](docs/assets/web-timeline-carta.png), [Ardesia dark](docs/assets/web-search-ardesia-dark.png) and [Elettrica](docs/assets/web-note-elettrica.png).
+The browser also offers **Background style → Plain / Artwork**, **Reading face → Serif / Sans**, and three text sizes. Red Ochre’s Artwork uses a cut-letter screenprint. The other palettes use woodgrain. These choices stay in this browser. [See the Appearance controls](docs/assets/web-appearance.png), or compare [Carta](docs/assets/web-timeline-carta.png), [Ardesia dark](docs/assets/web-search-ardesia-dark.png) and [Elettrica](docs/assets/web-note-elettrica.png).
 
 ## One library, three ways in
 

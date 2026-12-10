@@ -323,6 +323,7 @@ export type ThemeCard = {
   id: string;
   name: string;
   description?: string;
+  retired?: boolean;
   status: "available" | "failed";
   reason?: string;
   tokens: number;

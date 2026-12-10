@@ -1,11 +1,16 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { themeIssues } from "./theme-contrast.mjs";
 const tokens = JSON.parse(readFileSync("tokens.json", "utf8"));
+const catalog = Object.entries(tokens.catalog);
 if (
     JSON.stringify(Object.keys(tokens.catalog)) !==
     JSON.stringify(Object.keys(tokens.themes))
 )
     throw new Error("Theme catalog and palette IDs must match in order.");
+if (!catalog.length || catalog[0][1].retired)
+    throw new Error(
+        "The first catalog theme is the default and must be offered.",
+    );
 for (const [id, modes] of Object.entries(tokens.themes)) {
     const issues = themeIssues(modes);
     if (issues.length) throw new Error(`${id}: ${issues.join("; ")}`);
@@ -22,13 +27,15 @@ writeFileSync(
     "src/lib/theme-catalog.ts",
     "// Generated from web/tokens.json; run pnpm generate:tokens.\n" +
         `export const themeCatalog = ${JSON.stringify(
-            Object.entries(tokens.catalog).map(([id, details]) => ({
+            catalog.map(([id, { name, retired }]) => ({
                 id,
-                ...details,
+                name,
+                retired: !!retired,
             })),
             null,
             2,
         )} as const;\n` +
+        "export const defaultTheme = themeCatalog[0];\n" +
         'export type BuiltinTheme = (typeof themeCatalog)[number]["id"];\n' +
         "export type Theme = string;\n",
 );

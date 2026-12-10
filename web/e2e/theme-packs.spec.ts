@@ -53,8 +53,8 @@ test("installed colour pack and accent survive reload, device override and reset
     await page
       .getByRole("switch", { name: "Use a different theme on this device" })
       .click();
-    await page.getByRole("button", { name: /Corallo/ }).click();
-    await expect(page.locator("html")).toHaveAttribute("data-theme", "corallo");
+    await page.getByRole("button", { name: /Salvia/ }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "salvia");
     const unchangedInstance = await (
       await page.request.get("/api/v1/settings")
     ).json();

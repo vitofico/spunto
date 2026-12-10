@@ -129,6 +129,13 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
   });
   await page.goto("/settings/appearance");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "carta");
+  await expect
+    .poll(() =>
+      page.locator(".app").evaluate((element) => {
+        return getComputedStyle(element, "::before").maskImage;
+      }),
+    )
+    .toContain("/spunto-woodgrain-mask.svg");
   await expect(
     page.getByRole("button", { name: "Carta", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
@@ -215,40 +222,50 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
     "color",
     rgb(palettes["spunto-red-ochre"]!.dark!.accent!),
   );
-  // Mobile artwork follows the shared ambient surface, independently of the
-  // header layout (approved background/home composition, 26 October 2026).
-  const artwork = page.locator('.app[data-artwork-surface="true"]');
+  // The compact print uses the gap after capture on narrow layouts.
+  const artwork = page.locator(
+    '.app[data-artwork-surface="true"] .composer.compact',
+  );
   await expect(artwork).toBeVisible();
   await expect
     .poll(() =>
       artwork.evaluate(
-        (element) => getComputedStyle(element, "::before").content,
+        (element) => getComputedStyle(element, "::after").content,
       ),
     )
     .not.toBe("none");
   await expect
     .poll(() =>
       artwork.evaluate(
-        (element) => getComputedStyle(element, "::before").maskImage,
+        (element) => getComputedStyle(element, "::after").maskImage,
       ),
     )
-    .toContain("/spunto-woodgrain-mask.svg");
+    .toContain("/spunto-ochre-print.webp");
   await expect
     .poll(() =>
       artwork.evaluate(
-        (element) => getComputedStyle(element, "::before").opacity,
+        (element) => getComputedStyle(element, "::after").opacity,
       ),
     )
-    .toBe("0.24");
+    .toBe("1");
+  await expect
+    .poll(() =>
+      artwork.evaluate(
+        (element) => getComputedStyle(element, "::after").backgroundColor,
+      ),
+    )
+    .toBe(rgb(palettes["spunto-red-ochre"]!.dark!.accent!));
   expect(
     await artwork.evaluate((element) => {
-      const sample = document.createElement("span");
-      sample.style.color =
-        "color-mix(in srgb, var(--accent) 82%, var(--paper))";
-      element.append(sample);
-      const expected = getComputedStyle(sample).color;
-      sample.remove();
-      return getComputedStyle(element, "::before").backgroundColor === expected;
+      const capture = element.getBoundingClientRect();
+      const print = getComputedStyle(element, "::after");
+      const top = capture.top + parseFloat(print.top);
+      const notes = document
+        .querySelector(".note-pane")!
+        .getBoundingClientRect();
+      return (
+        top >= capture.bottom && top + parseFloat(print.height) < notes.top
+      );
     }),
   ).toBe(true);
   await page.screenshot({

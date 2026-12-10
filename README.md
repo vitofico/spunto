@@ -82,7 +82,7 @@ Open **Settings → Appearance** to choose **Red Ochre**, **Ardesia** or **Salvi
 
 <p align="center"><em>Salvia on plain paper; Corallo with ink waves. The same notes, with a different atmosphere.</em></p>
 
-The browser also offers **Background style → Plain / Artwork**, **Reading face → Serif / Sans**, and three text sizes. These choices stay in this browser. [See the Appearance controls](docs/assets/web-appearance.png), or compare [Carta](docs/assets/web-timeline-carta.png), [Ardesia dark](docs/assets/web-search-ardesia-dark.png) and [Elettrica](docs/assets/web-note-elettrica.png).
+The browser also offers **Background style → Plain / Artwork**, **Reading face → Serif / Sans**, and three text sizes. Red Ochre’s Artwork uses a cut-letter screenprint. The other palettes use woodgrain. These choices stay in this browser. [See the Appearance controls](docs/assets/web-appearance.png), or compare [Carta](docs/assets/web-timeline-carta.png), [Ardesia dark](docs/assets/web-search-ardesia-dark.png) and [Elettrica](docs/assets/web-note-elettrica.png).
 
 ## One library, three ways in
 

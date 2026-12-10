@@ -3,7 +3,7 @@
  <string name="settings_background_style">Stile dello sfondo</string>
  <string name="settings_background_plain">Semplice</string>
  <string name="settings_background_artwork">Illustrato</string>
- <string name="settings_background_help">Scegli una pagina semplice o onde d’inchiostro. La scelta resta su questo telefono e mantiene il tema di colore.</string>
+ <string name="settings_background_help">Scegli carta semplice o l’illustrazione della tua palette. La scelta resta su questo telefono.</string>
   <string name="settings_plugin_thinking_desk_name">Tavolo delle idee</string>
   <string name="settings_plugin_thinking_desk_description">Segui come cambia il tuo pensiero e combina note selezionate in nuove idee.</string>
   <string name="settings_thinking_desk_command">Tavolo delle idee</string>

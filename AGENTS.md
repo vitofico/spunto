@@ -58,6 +58,7 @@ cd server
 uv sync                                    # dev environment, from the committed uv.lock
 uv run pytest                              # real SQLite files in temporary directories, no containers
 uv run ruff check . && uv run ruff format --check .
+uv run --locked ty check src tests           # advisory in scripts/check-ci server
 SPUNTO_PUBLIC_URL=http://localhost:8080 SPUNTO_DATA_DIR=/tmp/spunto SPUNTO_LOG_FORMAT=text uv run spunto serve
 uv run spunto backup | restore <snapshot> | owner set-password | owner hash-password
 uv run spunto token create --help

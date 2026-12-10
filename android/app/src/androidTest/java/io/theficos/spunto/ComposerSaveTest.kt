@@ -8,6 +8,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -25,6 +26,46 @@ class ComposerSaveTest {
  @get:Rule val timeout=org.junit.rules.Timeout(10,java.util.concurrent.TimeUnit.MINUTES)
  @get:Rule val compose=createComposeRule()
  private val app get()=InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as SpuntoApplication
+ @OptIn(ExperimentalTestApi::class)
+ @Test fun quickCaptureInsertStaysInlineAndKeepsTheNoteFocused() {
+  val model=SpuntoViewModel(app)
+  val authority=runBlocking {LocalFixtureAuthority.require(model.container)}
+  val draftId="test-inline-insert:${System.nanoTime()}"
+  val mounted=mutableStateOf(true)
+  val original="First line\nSecond line"
+  try {
+   compose.setContent {
+    SpuntoTheme {if(mounted.value) Composer(model,initial=original,draftId=draftId,
+     onExpandCapture={},onPlainCaptureSaved={},onSave={})}
+   }
+   val field=compose.onNodeWithContentDescription("Note text")
+   val insert=app.getString(R.string.core_capture_insert)
+   val task=app.getString(R.string.core_add_task)
+   compose.waitUntil(10_000) {compose.onAllNodes(hasContentDescription(insert) and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
+   field.performClick().assertIsFocused().performTextInputSelection(TextRange(0))
+   compose.onNodeWithContentDescription(insert).performClick()
+   field.assertIsFocused()
+   compose.onAllNodes(isDialog() or isPopup()).assertCountEquals(0)
+   compose.onNodeWithContentDescription(task).assertIsDisplayed().performClick()
+   field.assertIsFocused().performTextInput("Continue")
+   field.assertTextContains("First line\n- [ ] Continue\nSecond line")
+   compose.onNodeWithContentDescription(task).assertDoesNotExist()
+   compose.onNodeWithContentDescription(insert).performClick()
+   compose.onNodeWithContentDescription(app.getString(R.string.core_add_label)).performClick()
+   field.assertIsFocused().performTextInput("inline-toolbar")
+   compose.onNodeWithText(app.getString(R.string.core_new_label,"inline-toolbar")).assertIsDisplayed()
+   compose.onNodeWithContentDescription(insert).assertIsDisplayed()
+  } finally {
+   compose.runOnIdle {mounted.value=false}
+   compose.waitForIdle()
+   runBlocking {
+    authority.requireCurrent()
+    model.repository.saveDraft(draftId,"")
+    model.repository.clearDraft(draftId,"")
+   }
+   model.retire()
+  }
+ }
  @Test fun failedSaveKeepsTextAndSuccessfulSaveWaitsForLocalCommit() {
   val authority=runBlocking {LocalFixtureAuthority.require(app.container)}
   val model=SpuntoViewModel(app);val gate=CompletableDeferred<Unit>();var attempts=0

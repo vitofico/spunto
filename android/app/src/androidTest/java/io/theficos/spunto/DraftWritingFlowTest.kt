@@ -6,6 +6,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -31,6 +32,11 @@ class DraftWritingFlowTest {
     fun polishKeepsTheEditorFocusedAndWaitsForTheUserToOpenThePreview() {
         val original = "A rough note."
         var editor by mutableStateOf(TextFieldValue(original, TextRange(original.length)))
+        var open by mutableStateOf(false)
+        var moved by mutableStateOf(false)
+        var holdApply = false
+        val checkingApply = CompletableDeferred<Unit>()
+        val releaseApply = CompletableDeferred<Unit>()
         val request = CompletableDeferred<DraftWritingStage.Pending>()
         val response = CompletableDeferred<String>()
         val proposal = "A polished note."
@@ -42,25 +48,33 @@ class DraftWritingFlowTest {
                         onValueChange = { editor = it },
                         modifier = Modifier.weight(1f).semantics { contentDescription = "Test note" },
                     )
-                    DraftWritingFooter(
+                    val writing = DraftWritingFooter(
                         enabled = true,
                         online = true,
                         disclosure = "Send text to the configured model.",
-                        trayHeight = 156.dp,
+                        isOpen = { open },
+                        onOpenChange = { open = it },
                         editor = { editor },
                         resumeWriting = {},
                         onApply = { text, start, end ->
                             editor = editor.applyWritingSuggestion(text, start, end)
                         },
-                        authorized = { true },
+                        authorized = {
+                            if (holdApply) {
+                                checkingApply.complete(Unit)
+                                releaseApply.await()
+                            }
+                            true
+                        },
                         request = { pending ->
                             request.complete(pending)
                             DraftWritingStage.Ready(pending.target, response.await())
                         },
-                        toolbar = { icon ->
-                            ComposerToolbar(leading = icon, tools = {}, save = { TextButton(onClick = {}) { Text("Save") } })
-                        },
                     )
+                    key(moved) {
+                        writing.tray(156.dp)
+                        ComposerToolbar(leading = writing.button, tools = {}, save = { TextButton(onClick = {}) { Text("Save") } })
+                    }
                 }
             }
         }
@@ -81,6 +95,7 @@ class DraftWritingFlowTest {
         field.assertIsFocused()
         actions.first().performClick()
         compose.waitUntil(5_000) { request.isCompleted }
+        compose.runOnIdle { moved = true }
         field.assertIsFocused().performTextInput(" New sentence.")
         compose.onNodeWithText("Save").assertIsDisplayed()
         compose.onAllNodes(isDialog()).assertCountEquals(0)
@@ -93,6 +108,17 @@ class DraftWritingFlowTest {
             .performClick()
         compose.onNodeWithText(proposal).assertIsDisplayed()
         field.assertIsFocused()
+        compose.runOnIdle { holdApply = true }
+        compose.onNodeWithText("Use suggestion").performClick()
+        compose.waitUntil(5_000) { checkingApply.isCompleted }
+        compose.runOnIdle {
+            open = false
+            holdApply = false
+            releaseApply.complete(Unit)
+        }
+        field.assertTextContains("A rough note. New sentence.")
+        compose.onNodeWithText(proposal).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Writing tools").performClick()
         compose.onNodeWithText("Use suggestion").performClick()
 
         compose.runOnIdle {

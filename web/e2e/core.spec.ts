@@ -597,3 +597,101 @@ test("focusing compact capture keeps a task target still through the first click
   await card.getByRole("checkbox").click();
   await expect.poll(() => saved.patchVersions.length).toBe(1);
 });
+
+test("compact capture inserts labels and checklist items without moving focus", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.goto("/");
+  const editor = page.getByLabel("New note");
+  await editor.fill("A thought");
+  await page.getByRole("button", { name: "Add label" }).click();
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveValue("A thought #");
+  await editor.pressSequentially("ideas");
+  await page.getByRole("button", { name: "Add checklist" }).click();
+  await expect(editor).toBeFocused();
+  await editor.pressSequentially("Follow up");
+  await expect(editor).toHaveValue("A thought #ideas\n- [ ] Follow up");
+});
+
+const imageSnippet = "![note.png](/a/note.png)";
+
+async function holdAttachment(page: Page) {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const endpoint = "**/api/v1/attachments";
+  await page.route(endpoint, async (route) => {
+    await pending;
+    await route.fulfill({
+      json: {
+        id: "image",
+        url: "/a/note.png",
+        snippet: imageSnippet,
+        mime: "image/png",
+        size: 5,
+      },
+    });
+  });
+  const started = page.waitForRequest(endpoint);
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "note.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("image"),
+  });
+  await started;
+  return async () => {
+    const finished = page.waitForResponse(endpoint);
+    release();
+    await (await finished).finished();
+  };
+}
+
+test("an image upload preserves later typing, selection, and focus", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.goto("/");
+  const editor = page.getByLabel("New note");
+  await editor.fill("First.");
+  const complete = await holdAttachment(page);
+  await editor.pressSequentially(" More typing.");
+  await editor.evaluate((field: HTMLTextAreaElement) => {
+    field.setSelectionRange(7, 11, "backward");
+  });
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await save.focus();
+  await complete();
+  await expect(editor).toHaveValue("First. More typing.\n" + imageSnippet);
+  await expect(save).toBeFocused();
+  expect(
+    await editor.evaluate((field: HTMLTextAreaElement) => [
+      field.selectionStart,
+      field.selectionEnd,
+      field.selectionDirection,
+    ]),
+  ).toEqual([7, 11, "backward"]);
+});
+
+test("a delayed upload stays out of the next capture draft", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.goto("/");
+  const editor = page.getByLabel("New note");
+  await editor.fill("First draft.");
+  const complete = await holdAttachment(page);
+  await editor.press("Control+Enter");
+  await expect(editor).toHaveValue("");
+  await editor.fill("Next draft.");
+  await complete();
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  await expect(editor).toHaveValue("Next draft.");
+});

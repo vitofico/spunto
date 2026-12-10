@@ -103,6 +103,7 @@ interface Props {
   onRecordDecision?: () => void;
   error?: string | null;
   id?: string;
+  draftEpoch?: number;
   writingScope?: WritingScope;
 }
 export function Editor({
@@ -121,11 +122,19 @@ export function Editor({
   onRecordDecision,
   error,
   id = "composer",
+  draftEpoch,
   writingScope,
 }: Props) {
   useLanguage();
   const input = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
+  const uploadEpoch = useRef(0);
+  const placement = useRef<{
+    text: string;
+    start: number;
+    end: number;
+    direction: HTMLTextAreaElement["selectionDirection"];
+  } | null>(null);
   const listId = useId();
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [caret, setCaret] = useState(body.length);
@@ -181,13 +190,33 @@ export function Editor({
     setCaret(at);
     // Only the first focus places the caret; later renders keep the owner's selection.
   }, []);
-  function place(text: string, at: number) {
+  useLayoutEffect(() => {
+    const next = placement.current;
+    placement.current = null;
+    if (next && input.current?.value === next.text)
+      input.current.setSelectionRange(next.start, next.end, next.direction);
+  }, [body]);
+  useLayoutEffect(
+    () => () => {
+      uploadEpoch.current++;
+    },
+    [setBody, draftEpoch],
+  );
+  function writeText(
+    text: string,
+    start: number,
+    end = start,
+    direction: HTMLTextAreaElement["selectionDirection"] = "none",
+  ) {
+    if (input.current?.value === text)
+      input.current.setSelectionRange(start, end, direction);
+    else placement.current = { text, start, end, direction };
     setBody(text);
-    input.current?.focus();
-    requestAnimationFrame(() => {
-      input.current?.setSelectionRange(at, at);
-      setCaret(at);
-    });
+    setCaret(start);
+  }
+  function place(text: string, at: number) {
+    input.current?.focus({ preventScroll: true });
+    writeText(text, at);
   }
   /** Toolbar inserts act at the selection the field remembers, even after it lost focus. */
   function insert(text: (before: string, after: string) => string) {
@@ -209,6 +238,44 @@ export function Editor({
       body.slice(0, start) + "#" + path + " " + body.slice(caret),
       start + path.length + 2,
     );
+  }
+  async function attach(image: File) {
+    const field = input.current;
+    if (!field || !upload) return;
+    const epoch = uploadEpoch.current;
+    const original = field.value;
+    const originalStart = field.selectionStart;
+    const originalEnd = field.selectionEnd;
+    setUploadError(null);
+    try {
+      const { snippet } = await upload(image);
+      if (epoch !== uploadEpoch.current) return;
+      const { value, selectionStart, selectionEnd, selectionDirection } = field;
+      // If the writer has moved on, attach at the end and leave their selection alone.
+      const at =
+        value === original &&
+        selectionStart === originalStart &&
+        selectionEnd === originalEnd
+          ? selectionEnd
+          : value.length;
+      const before = value.slice(0, at);
+      const after = value.slice(at);
+      const lead = before && !before.endsWith("\n") ? "\n" : "";
+      const tail = after && !after.startsWith("\n") ? "\n" : "";
+      writeText(
+        before + lead + snippet + tail + after,
+        selectionStart,
+        selectionEnd,
+        selectionDirection,
+      );
+    } catch (error) {
+      if (epoch === uploadEpoch.current)
+        setUploadError(
+          error instanceof Error
+            ? error.message
+            : t("editor.could_not_attach_the_image_try_again"),
+        );
+    }
   }
   const writingButton = writingScope && (
     <span className="writing-anchor" ref={setWritingAnchor} />
@@ -258,28 +325,7 @@ export function Editor({
               accept="image/png,image/jpeg,image/gif,image/webp"
               onChange={(e) => {
                 const value = e.target.files?.[0];
-                if (value) {
-                  setUploadError(null);
-                  void upload(value)
-                    .then((attachment) =>
-                      insert((before, after) => {
-                        const lead = before && !before.endsWith("\n");
-                        const tail = after && !after.startsWith("\n");
-                        return (
-                          (lead ? "\n" : "") +
-                          attachment.snippet +
-                          (tail ? "\n" : "")
-                        );
-                      }),
-                    )
-                    .catch((error) =>
-                      setUploadError(
-                        error instanceof Error
-                          ? error.message
-                          : t("editor.could_not_attach_the_image_try_again"),
-                      ),
-                    );
-                }
+                if (value) void attach(value);
                 e.currentTarget.value = "";
               }}
             />
@@ -332,9 +378,6 @@ export function Editor({
           onChange={(e) => {
             const nextCaret = e.target.selectionStart;
             setBody(e.target.value);
-            requestAnimationFrame(() =>
-              input.current?.setSelectionRange(nextCaret, nextCaret),
-            );
             setCaret(nextCaret);
             setDismissed(false);
             setSelected(0);

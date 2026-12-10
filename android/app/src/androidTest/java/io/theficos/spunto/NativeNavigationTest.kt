@@ -3,6 +3,8 @@ package io.theficos.spunto
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.espresso.Espresso.closeSoftKeyboard
 import io.theficos.spunto.core.design.SpuntoSpacing
@@ -37,6 +39,12 @@ class NativeNavigationTest {
   compose.waitUntil(10_000) {
    compose.onAllNodesWithTag("quick-capture-pencil").fetchSemanticsNodes(atLeastOneRootRequired=false).size==1 &&
     pencil.isDisplayed()
+  }
+ }
+ private fun waitForKeyboard(visible:Boolean) {
+  val view=compose.activity.window.decorView
+  compose.waitUntil(10_000) {
+   compose.runOnUiThread {ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime())==visible}
   }
  }
  private fun openSheet() {
@@ -108,8 +116,11 @@ class NativeNavigationTest {
    val dockBounds=dock.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
    val gutter=with(compose.density) {SpuntoSpacing.s12.roundToPx()}
    assertTrue("The feed leaves a visible gap above Quick Capture",dockBounds.top-feedBounds.bottom>=gutter-1)
+   editor.performClick().assertIsFocused()
+   waitForKeyboard(true)
    editor.performTextReplacement(draft)
    closeSoftKeyboard()
+   waitForKeyboard(false)
    feed.performScrollToIndex(4)
    waitForPencil()
    pencil.assert(
@@ -125,9 +136,13 @@ class NativeNavigationTest {
    waitForCapture(draft)
    val afterOpen=feed.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
    assertEquals("Opening the pencil preserves the list position",beforeOpen,afterOpen,.01f)
-   val editingFeed=feed.assertExists().fetchSemanticsNode().boundsInRoot
-   val editingDock=dock.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-   assertTrue("Typing preserves the gap above Quick Capture",editingDock.top-editingFeed.bottom>=gutter-1)
+   compose.waitUntil(10_000) {
+    val bounds=compose.onAllNodes(hasTestTag("notebook-feed") or hasTestTag("quick-capture-dock")).fetchSemanticsNodes()
+    val editingFeed=bounds.firstOrNull {hasTestTag("notebook-feed").matches(it)}?.boundsInRoot
+    val editingDock=bounds.firstOrNull {hasTestTag("quick-capture-dock").matches(it)}?.boundsInRoot
+    editingFeed!=null && editingDock!=null && editingDock.top-editingFeed.bottom>=gutter-1
+   }
+   dock.assertIsDisplayed()
    compose.onNodeWithText("Save",useUnmergedTree=true).assertIsDisplayed().assertIsEnabled()
    compose.onNodeWithContentDescription("Expand composer").performClick()
    compose.onNodeWithText("New note").assertIsDisplayed()

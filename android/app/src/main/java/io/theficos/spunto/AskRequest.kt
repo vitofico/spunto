@@ -21,6 +21,9 @@ internal fun supportsAskConversation(manifest:JsonObject):Boolean = manifest.obj
 internal fun supportsConversationalAsk(manifest:JsonObject):Boolean =
  supportsAskVersion(manifest,2)
 
+internal fun supportsDraftWriting(manifest:JsonObject):Boolean =
+ supportsAskVersion(manifest,3) && libraryCommandAvailable(manifest,"ask","ask")
+
 /** Only a released manifest that advertises reviewed writes may receive the opt-in argument. */
 internal fun supportsAskNoteActions(manifest:JsonObject,workspaceRole:String?=null):Boolean {
  return workspaceRole in setOf(null,"owner","editor") && supportsAskVersion(manifest,1)

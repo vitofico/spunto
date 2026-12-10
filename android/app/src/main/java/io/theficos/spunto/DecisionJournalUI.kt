@@ -66,20 +66,20 @@ internal fun supportsDecisionCapture(manifest: JsonObject) =
     decisionVersionAtLeast(activeDecisionPlugin(manifest), 2)
 
 @Composable
-internal fun DecisionCaptureFields(
-    decision: DecisionJournal?, available: Boolean, editable: Boolean,
-    onChange: (DecisionJournal?) -> Unit,
+internal fun DecisionCaptureToggle(
+    decision: DecisionJournal?, available: Boolean, editable: Boolean, onToggle: () -> Unit,
 ) {
-    var previous by remember { mutableStateOf(DecisionJournal()) }
     FilterChip(
         selected = decision != null, enabled = editable && (available || decision != null),
-        onClick = {
-            if (decision == null) onChange(previous)
-            else { previous = decision; onChange(null) }
-        },
-        label = { Text(stringResource(R.string.decision_note_type)) },
+        onClick = onToggle, label = { Text(stringResource(R.string.decision_note_type), maxLines = 1) },
     )
-    if (decision == null) return
+}
+
+@Composable
+internal fun DecisionCaptureFields(
+    decision: DecisionJournal, available: Boolean, editable: Boolean,
+    onChange: (DecisionJournal) -> Unit,
+) {
     if (!available) Text(stringResource(R.string.decision_capture_unavailable), color = MaterialTheme.colorScheme.error)
     OutlinedTextField(
         decision.rationale, { if (it.codePointCount(0, it.length) <= 700) onChange(decision.copy(rationale = it)) },

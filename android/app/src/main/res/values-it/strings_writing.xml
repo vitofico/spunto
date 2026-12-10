@@ -1,0 +1,19 @@
+<resources>
+    <string name="writing_ai">IA</string>
+    <string name="writing_tools">Strumenti di scrittura</string>
+    <string name="writing_polish">Rifinisci</string>
+    <string name="writing_develop">Sviluppa</string>
+    <string name="writing_help">Aiutami a scrivere</string>
+    <string name="writing_translate">Traduci</string>
+    <string name="writing_brief">Che cosa vuoi scrivere?</string>
+    <string name="writing_language">Lingua di destinazione</string>
+    <string name="writing_preview">Genera anteprima</string>
+    <string name="writing_insert">Inserisci testo</string>
+    <string name="writing_disclosure">Il testo per questa azione verrà inviato al tuo modello di IA.</string>
+    <string name="writing_disclosure_host">Il testo per questa azione verrà inviato a %1$s.</string>
+    <string name="writing_select_shorter">Seleziona un passaggio di massimo 2.500 caratteri.</string>
+    <string name="writing_draft_changed">La bozza è cambiata. Riapri gli strumenti di scrittura per continuare.</string>
+    <string name="writing_failed">Impossibile generare l’anteprima. Riprova.</string>
+    <string name="writing_replace_draft">Sostituisci bozza</string>
+    <string name="writing_replace_selection">Sostituisci selezione</string>
+</resources>

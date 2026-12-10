@@ -1,0 +1,19 @@
+<resources>
+    <string name="writing_ai">IA</string>
+    <string name="writing_tools">Herramientas de escritura</string>
+    <string name="writing_polish">Pulir</string>
+    <string name="writing_develop">Desarrollar</string>
+    <string name="writing_help">Ayúdame a escribir</string>
+    <string name="writing_translate">Traducir</string>
+    <string name="writing_brief">¿Qué te gustaría escribir?</string>
+    <string name="writing_language">Idioma de destino</string>
+    <string name="writing_preview">Generar vista previa</string>
+    <string name="writing_insert">Insertar texto</string>
+    <string name="writing_disclosure">El texto para esta acción se enviará a tu modelo de IA.</string>
+    <string name="writing_disclosure_host">El texto para esta acción se enviará a %1$s.</string>
+    <string name="writing_select_shorter">Selecciona un fragmento de hasta 2500 caracteres.</string>
+    <string name="writing_draft_changed">El borrador ha cambiado. Vuelve a abrir las herramientas de escritura para continuar.</string>
+    <string name="writing_failed">No se pudo generar la vista previa. Inténtalo de nuevo.</string>
+    <string name="writing_replace_draft">Sustituir borrador</string>
+    <string name="writing_replace_selection">Sustituir selección</string>
+</resources>

@@ -1985,6 +1985,10 @@ mark[data-match] {
   left: 14px;
   padding: 6px 0 0;
 }
+/* Label choices sit below the focus tools so both stay available while typing. */
+.composer.compact:focus-within .autocomplete {
+  top: calc(100% + var(--s-48) + var(--s-4));
+}
 .composer-decision {
   grid-column: 1 / -1;
   display: grid;

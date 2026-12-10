@@ -10,6 +10,15 @@ import org.junit.Test
 
 class DraftWritingTest {
     @Test
+    fun imageAttachmentKeepsTypedWhitespaceAndSelection() {
+        val note = TextFieldValue("First line\nSecond line  \n", TextRange(9, 2))
+        val result = note.withImageAttachment("photo")
+        assertEquals("First line\nSecond line  \n\n[image:photo]", result.text)
+        assertEquals(note.selection, result.selection)
+        assertEquals("[image:photo]", TextFieldValue("").withImageAttachment("photo").text)
+    }
+
+    @Test
     fun existingNotesRequireABundledAskThatValidatesNoteIds() {
         fun manifest(version: String, origin: String = "bundled") = Json.parseToJsonElement(
             """{"plugins":[{"id":"ask","version":"$version","origin":"$origin","state":"enabled","contributes":{"commands":[{"id":"ask"},{"id":"clear-conversation"}]}}]}""",

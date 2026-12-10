@@ -20,18 +20,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TooltipBox
-import androidx.compose.material3.TooltipDefaults
-import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -140,6 +135,12 @@ internal sealed interface DraftWritingStage {
     data class Failed(val pending: Pending, val message: String) : DraftWritingStage
 }
 
+internal data class DraftWritingUi(
+    val tray: @Composable (Dp) -> Unit,
+    val dismiss: () -> Unit,
+    val button: @Composable () -> Unit,
+)
+
 @Composable
 internal fun DraftWritingControls(
     model: SpuntoViewModel,
@@ -149,16 +150,15 @@ internal fun DraftWritingControls(
     ownsEditor: () -> Boolean,
     resumeWriting: () -> Unit,
     onApply: (String, Int, Int) -> Unit,
-    trayHeight: Dp,
-    toolbar: @Composable ((@Composable () -> Unit)?) -> Unit,
-) {
+    isOpen: () -> Boolean,
+    onOpenChange: (Boolean) -> Unit,
+): DraftWritingUi? {
     val auth by model.auth.collectAsState()
     val manifest by model.manifest.collectAsState()
     val config = auth
     val existingNote = noteId != null
     if (config == null || !supportsDraftWriting(manifest, existingNote)) {
-        toolbar(null)
-        return
+        return null
     }
 
     val epoch by model.pluginReplicaEpochState.collectAsState()
@@ -178,9 +178,9 @@ internal fun DraftWritingControls(
     val host = (destinations?.get("chat") as? JsonObject)?.string("host").orEmpty()
     val disclosure = if (host.isBlank()) stringResource(R.string.writing_disclosure)
         else stringResource(R.string.writing_disclosure_host, host)
-    key(config, epoch, noteId) {
+    return key(config, epoch, noteId) {
         DraftWritingFooter(
-            enabled, online, disclosure, trayHeight, editor, resumeWriting, onApply,
+            enabled, online, disclosure, isOpen, onOpenChange, editor, resumeWriting, onApply,
             authorized = { authorized() },
             request = { pending ->
                 try {
@@ -210,27 +210,27 @@ internal fun DraftWritingControls(
                     DraftWritingStage.Failed(pending, message)
                 }
             },
-            toolbar = { button -> toolbar(button) },
         )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DraftWritingFooter(
     enabled: Boolean,
     online: Boolean,
     disclosure: String,
-    trayHeight: Dp,
+    isOpen: () -> Boolean,
+    onOpenChange: (Boolean) -> Unit,
     editor: () -> TextFieldValue,
     resumeWriting: () -> Unit,
     onApply: (String, Int, Int) -> Unit,
     authorized: suspend () -> Boolean,
     request: suspend (DraftWritingStage.Pending) -> DraftWritingStage,
-    toolbar: @Composable (@Composable () -> Unit) -> Unit,
-) {
+): DraftWritingUi {
     var stage by remember { mutableStateOf<DraftWritingStage>(DraftWritingStage.Actions) }
-    var open by remember { mutableStateOf(false) }
+    val updateOpen by rememberUpdatedState(onOpenChange)
+    val currentOpen by rememberUpdatedState(isOpen)
+    val open = isOpen()
     var promptFocused by remember { mutableStateOf(false) }
     val currentAuthority by rememberUpdatedState(authorized)
     val currentEnabled by rememberUpdatedState(enabled)
@@ -240,7 +240,7 @@ internal fun DraftWritingFooter(
 
     fun closeTray() {
         if (promptFocused) resumeWriting()
-        open = false
+        updateOpen(false)
     }
 
     fun start(task: DraftWritingStage.Pending) {
@@ -252,136 +252,126 @@ internal fun DraftWritingFooter(
         if (pending == null) return@LaunchedEffect
         if (!currentAuthority()) {
             stage = DraftWritingStage.Actions
-            open = false
+            updateOpen(false)
             return@LaunchedEffect
         }
         val result = request(pending)
         val ownsRequest = currentAuthority()
         if (stage !== pending) return@LaunchedEffect
         stage = if (ownsRequest) result else DraftWritingStage.Actions
-        open = false
+        updateOpen(false)
     }
 
-    BackHandler(enabled = open) { closeTray() }
-    if (open) Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = MaterialTheme.shapes.medium,
-    ) {
-        val scrollState = key(stage::class) { rememberScrollState() }
-        val scroll = if (stage is DraftWritingStage.Ready) Modifier else Modifier.verticalScroll(scrollState)
-        Column(Modifier.heightIn(max = trayHeight).then(scroll).padding(horizontal = 10.dp, vertical = 6.dp)) {
-            when (val shown = stage) {
-                DraftWritingStage.Actions -> if (online) {
-                    val snapshot = editor()
-                    Text(disclosure, style = MaterialTheme.typography.bodySmall)
-                    Row {
-                        DraftWritingAction.entries.forEach { action ->
-                            val label = stringResource(action.title)
-                            val target = DraftWritingTarget.from(snapshot, action)
-                            TooltipBox(
-                                positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
-                                tooltip = { PlainTooltip { Text(label) } },
-                                state = rememberTooltipState(),
-                                focusable = false,
-                            ) {
-                                IconButton(
-                                    modifier = Modifier.size(48.dp),
-                                    enabled = enabled && target.accepts(action),
-                                    onClick = {
-                                        val selected = DraftWritingTarget.from(editor(), action)
-                                        if (selected.accepts(action)) {
-                                            if (action.input == null) start(DraftWritingStage.Pending(action, selected, ""))
-                                            else stage = DraftWritingStage.Prompt(action, selected)
-                                        }
-                                    },
-                                ) { Icon(painterResource(action.icon), contentDescription = label) }
+    val tray: @Composable (Dp) -> Unit = { trayHeight ->
+        BackHandler(enabled = open) { closeTray() }
+        if (open) Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            shape = MaterialTheme.shapes.medium,
+        ) {
+            val scrollState = key(stage::class) { rememberScrollState() }
+            val scroll = if (stage is DraftWritingStage.Ready) Modifier else Modifier.verticalScroll(scrollState)
+            Column(Modifier.heightIn(max = trayHeight).then(scroll).padding(horizontal = 10.dp, vertical = 6.dp)) {
+                when (val shown = stage) {
+                    DraftWritingStage.Actions -> if (online) {
+                        val snapshot = editor()
+                        Text(disclosure, style = MaterialTheme.typography.bodySmall)
+                        Row {
+                            DraftWritingAction.entries.forEach { action ->
+                                val target = DraftWritingTarget.from(snapshot, action)
+                                ComposerTrayAction(action.icon, action.title, enabled && target.accepts(action)) {
+                                    val selected = DraftWritingTarget.from(editor(), action)
+                                    if (selected.accepts(action)) {
+                                        if (action.input == null) start(DraftWritingStage.Pending(action, selected, ""))
+                                        else stage = DraftWritingStage.Prompt(action, selected)
+                                    }
+                                }
                             }
                         }
-                    }
-                    val selected = DraftWritingTarget.from(snapshot, DraftWritingAction.Polish).source
-                    if (selected.codePointCount(0, selected.length) > WritingSourceLimit) {
-                        Text(stringResource(R.string.writing_select_shorter), style = MaterialTheme.typography.bodySmall)
-                    }
-                } else Text(stringResource(R.string.core_ask_connect), style = MaterialTheme.typography.bodySmall)
-                is DraftWritingStage.Prompt -> {
-                    val sourceAvailable = shown.target.isSourceAvailable(editor().text)
-                    OutlinedTextField(
-                        value = shown.input,
-                        onValueChange = { if (it.codePointCount(0, it.length) <= shown.action.inputLimit) stage = shown.copy(input = it) },
-                        modifier = Modifier.fillMaxWidth().onFocusChanged { promptFocused = it.isFocused },
-                        label = { Text(stringResource(checkNotNull(shown.action.input))) },
-                        singleLine = shown.action == DraftWritingAction.Translate,
-                        maxLines = 2,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                    )
-                    if (!sourceAvailable) {
-                        Text(stringResource(R.string.writing_reselect), style = MaterialTheme.typography.bodySmall)
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { if (promptFocused) resumeWriting(); stage = DraftWritingStage.Actions }) {
-                            Text(stringResource(R.string.core_back))
+                        val selected = DraftWritingTarget.from(snapshot, DraftWritingAction.Polish).source
+                        if (selected.codePointCount(0, selected.length) > WritingSourceLimit) {
+                            Text(stringResource(R.string.writing_select_shorter), style = MaterialTheme.typography.bodySmall)
                         }
-                        TextButton(
-                            enabled = enabled && online && sourceAvailable && shown.input.isNotBlank(),
-                            onClick = {
-                                if (shown.target.isSourceAvailable(editor().text)) {
-                                    start(DraftWritingStage.Pending(shown.action, shown.target, shown.input.trim()))
-                                }
-                            },
-                        ) { Text(stringResource(R.string.writing_preview)) }
-                    }
-                }
-                is DraftWritingStage.Pending -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.writing_generating), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = { closeTray(); stage = DraftWritingStage.Actions }) { Text(stringResource(R.string.core_cancel)) }
-                }
-                is DraftWritingStage.Ready -> {
-                    val current = editor()
-                    val replacement = shown.target.replacementIn(current.text)
-                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                        Text(shown.text, style = MaterialTheme.typography.bodyMedium)
-                        if (replacement == null && shown.target.start != shown.target.end) {
-                            Text(stringResource(R.string.writing_source_changed), style = MaterialTheme.typography.bodySmall)
+                    } else Text(stringResource(R.string.core_ask_connect), style = MaterialTheme.typography.bodySmall)
+                    is DraftWritingStage.Prompt -> {
+                        val sourceAvailable = shown.target.isSourceAvailable(editor().text)
+                        OutlinedTextField(
+                            value = shown.input,
+                            onValueChange = { if (it.codePointCount(0, it.length) <= shown.action.inputLimit) stage = shown.copy(input = it) },
+                            modifier = Modifier.fillMaxWidth().onFocusChanged { promptFocused = it.isFocused },
+                            label = { Text(stringResource(checkNotNull(shown.action.input))) },
+                            singleLine = shown.action == DraftWritingAction.Translate,
+                            maxLines = 2,
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                        )
+                        if (!sourceAvailable) {
+                            Text(stringResource(R.string.writing_reselect), style = MaterialTheme.typography.bodySmall)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { if (promptFocused) resumeWriting(); stage = DraftWritingStage.Actions }) {
+                                Text(stringResource(R.string.core_back))
+                            }
+                            TextButton(
+                                enabled = enabled && online && sourceAvailable && shown.input.isNotBlank(),
+                                onClick = {
+                                    if (shown.target.isSourceAvailable(editor().text)) {
+                                        start(DraftWritingStage.Pending(shown.action, shown.target, shown.input.trim()))
+                                    }
+                                },
+                            ) { Text(stringResource(R.string.writing_preview)) }
                         }
                     }
-                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { closeTray(); stage = DraftWritingStage.Actions }) {
-                            Text(stringResource(R.string.writing_discard))
-                        }
-                        TextButton(
-                            enabled = enabled,
-                            onClick = {
-                                scope.launch {
-                                    if (!currentAuthority() || !currentEnabled || stage !== shown || !open) return@launch
-                                    val latest = currentEditor()
-                                    val range = shown.target.replacementIn(latest.text)
-                                    // The label may have changed while authorization was being checked.
-                                    if ((range == null) != (replacement == null)) return@launch
-                                    val edit = range ?: TextRange(latest.selection.max)
-                                    closeTray()
-                                    stage = DraftWritingStage.Actions
-                                    onApply(shown.text, edit.min, edit.max)
-                                }
-                            },
-                        ) { Text(stringResource(if (replacement == null) R.string.writing_insert else R.string.writing_apply)) }
+                    is DraftWritingStage.Pending -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.writing_generating), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = { closeTray(); stage = DraftWritingStage.Actions }) { Text(stringResource(R.string.core_cancel)) }
                     }
-                }
-                is DraftWritingStage.Failed -> {
-                    val sourceAvailable = shown.pending.target.isSourceAvailable(editor().text)
-                    Text(
-                        if (sourceAvailable) shown.message else stringResource(R.string.writing_reselect),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { stage = DraftWritingStage.Actions }) {
-                            Text(stringResource(R.string.writing_tools))
+                    is DraftWritingStage.Ready -> {
+                        val current = editor()
+                        val replacement = shown.target.replacementIn(current.text)
+                        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                            Text(shown.text, style = MaterialTheme.typography.bodyMedium)
+                            if (replacement == null && shown.target.start != shown.target.end) {
+                                Text(stringResource(R.string.writing_source_changed), style = MaterialTheme.typography.bodySmall)
+                            }
                         }
-                        TextButton(
-                            enabled = enabled && online && sourceAvailable,
-                            onClick = { if (shown.pending.target.isSourceAvailable(editor().text)) start(shown.pending) },
-                        ) {
-                            Text(stringResource(R.string.writing_try_again))
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { closeTray(); stage = DraftWritingStage.Actions }) {
+                                Text(stringResource(R.string.writing_discard))
+                            }
+                            TextButton(
+                                enabled = enabled,
+                                onClick = {
+                                    scope.launch {
+                                        if (!currentAuthority() || !currentEnabled || stage !== shown || !currentOpen()) return@launch
+                                        val latest = currentEditor()
+                                        val range = shown.target.replacementIn(latest.text)
+                                        // The label may have changed while authorization was being checked.
+                                        if ((range == null) != (replacement == null)) return@launch
+                                        val edit = range ?: TextRange(latest.selection.max)
+                                        closeTray()
+                                        stage = DraftWritingStage.Actions
+                                        onApply(shown.text, edit.min, edit.max)
+                                    }
+                                },
+                            ) { Text(stringResource(if (replacement == null) R.string.writing_insert else R.string.writing_apply)) }
+                        }
+                    }
+                    is DraftWritingStage.Failed -> {
+                        val sourceAvailable = shown.pending.target.isSourceAvailable(editor().text)
+                        Text(
+                            if (sourceAvailable) shown.message else stringResource(R.string.writing_reselect),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { stage = DraftWritingStage.Actions }) {
+                                Text(stringResource(R.string.writing_tools))
+                            }
+                            TextButton(
+                                enabled = enabled && online && sourceAvailable,
+                                onClick = { if (shown.pending.target.isSourceAvailable(editor().text)) start(shown.pending) },
+                            ) {
+                                Text(stringResource(R.string.writing_try_again))
+                            }
                         }
                     }
                 }
@@ -395,10 +385,10 @@ internal fun DraftWritingFooter(
         is DraftWritingStage.Failed -> stringResource(R.string.writing_attention)
         else -> null
     }
-    toolbar {
+    return DraftWritingUi(tray, ::closeTray) {
         IconButton(
             enabled = enabled || open,
-            onClick = { if (open) closeTray() else open = true },
+            onClick = { if (open) closeTray() else updateOpen(true) },
             modifier = Modifier.size(48.dp).semantics {
                 if (toolStatus != null) {
                     stateDescription = toolStatus

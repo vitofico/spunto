@@ -218,6 +218,7 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
   await page.reload();
   await verifyColors(palettes["spunto-red-ochre"]!.dark!);
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
   await expect(page.locator(".topbar .wordmark > span")).toHaveCSS(
     "color",
     rgb(palettes["spunto-red-ochre"]!.dark!.accent!),

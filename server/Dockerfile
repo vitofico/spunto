@@ -47,14 +47,16 @@ ENV PATH=/app/bin:$PATH \
     SPUNTO_VERSION=${VERSION} \
     SPUNTO_WEB_DIR=/app/web
 # The pinned base includes the apt fix from DSA-6607-1. Apply the zlib
-# (DSA-6613-1), zstd (CVE-2026-124851) and OpenSSL (CVE-2026-107494,
-# CVE-2026-124709) updates until the official base has them.
+# (DSA-6613-1), zstd (CVE-2026-124851), OpenSSL (CVE-2026-107494,
+# CVE-2026-124709) and glibc (DSA-6693-1) updates until the official base has them.
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends --only-upgrade zlib1g libzstd1 \
-       libssl3t64 openssl openssl-provider-legacy \
+       libssl3t64 openssl openssl-provider-legacy libc6 libc-bin \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' zlib1g)" ge 1:1.3.dfsg+really1.3.1-1+deb13u1 \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libzstd1)" ge 1.5.7+dfsg-1+deb13u1 \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libssl3t64)" ge 3.5.10-1~deb13u1 \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc6)" ge 2.41-12+deb13u6 \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc-bin)" ge 2.41-12+deb13u6 \
     && rm -rf /var/lib/apt/lists/*
 # uv builds an unseeded application environment; runtime package installers are
 # unused, and pip's vendored dependencies carry separate vulnerability advisories.

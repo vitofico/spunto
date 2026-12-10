@@ -128,8 +128,15 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
     return json({});
   });
   await page.goto("/settings/appearance");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "carta");
+  await expect(
+    page.getByRole("button", { name: "Carta", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "Ardesia", exact: true }).click();
   await expect.poll(() => settings.theme).toBe("ardesia");
+  await expect(
+    page.getByRole("button", { name: "Carta", exact: true }),
+  ).toHaveCount(0);
   await expect(
     page.locator(".rail-heading .wordmark > span:last-child"),
   ).toHaveCSS("color", rgb(palettes.ardesia!.light!.accent!));
@@ -173,12 +180,9 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
       .getByRole("button", { name: mode, exact: true })
       .click();
   for (const [id, name] of Object.entries({
-    carta: "Carta",
+    "spunto-red-ochre": "Red Ochre",
     ardesia: "Ardesia",
     salvia: "Salvia",
-    corallo: "Corallo",
-    elettrica: "Elettrica",
-    "spunto-prugna": "Prugna",
   })) {
     await page.getByRole("button", { name, exact: true }).click();
     for (const mode of ["light", "dark"]) {
@@ -200,16 +204,16 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
       await verifyColors(palette![mode]!);
     }
   }
-  await page.getByRole("button", { name: "Carta", exact: true }).click();
-  await verifyColors(palettes.carta!.dark!);
+  await page.getByRole("button", { name: "Red Ochre", exact: true }).click();
+  await verifyColors(palettes["spunto-red-ochre"]!.dark!);
   await expect(page.locator("link[data-spunto-theme-pack]")).toHaveCount(0);
   await expect(page.locator("html")).not.toHaveAttribute("data-accent");
   await page.reload();
-  await verifyColors(palettes.carta!.dark!);
+  await verifyColors(palettes["spunto-red-ochre"]!.dark!);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator(".topbar .wordmark > span")).toHaveCSS(
     "color",
-    rgb(palettes.carta!.dark!.accent!),
+    rgb(palettes["spunto-red-ochre"]!.dark!.accent!),
   );
   // Mobile artwork follows the shared ambient surface, independently of the
   // header layout (approved background/home composition, 26 October 2026).
@@ -232,10 +236,21 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
   await expect
     .poll(() =>
       artwork.evaluate(
-        (element) => getComputedStyle(element, "::before").backgroundColor,
+        (element) => getComputedStyle(element, "::before").opacity,
       ),
     )
-    .toBe(rgb(palettes.carta!.dark!.accent!));
+    .toBe("0.24");
+  expect(
+    await artwork.evaluate((element) => {
+      const sample = document.createElement("span");
+      sample.style.color =
+        "color-mix(in srgb, var(--accent) 82%, var(--paper))";
+      element.append(sample);
+      const expected = getComputedStyle(sample).color;
+      sample.remove();
+      return getComputedStyle(element, "::before").backgroundColor === expected;
+    }),
+  ).toBe(true);
   await page.screenshot({
     path: test.info().outputPath("live-theme-mobile.png"),
     fullPage: true,

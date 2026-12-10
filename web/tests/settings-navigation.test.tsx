@@ -63,6 +63,9 @@ it("keeps a newly released update unread until the page is opened and remembers 
     rerender(<SettingsPage section="whats-new" />);
     expect(screen.getByRole("heading", { name: "What’s new" })).toBeTruthy();
     expect(
+      screen.getByRole("heading", { name: "Meet Red Ochre" }),
+    ).toBeTruthy();
+    expect(
       screen
         .getByRole("link", { name: "Open Appearance" })
         .getAttribute("href"),
@@ -72,7 +75,7 @@ it("keeps a newly released update unread until the page is opened and remembers 
         name: "Review agent edits and find the right note tools",
       }),
     ).toBeTruthy();
-    expect(localStorage.getItem(key)).toBe("2026-11-note-tools");
+    expect(localStorage.getItem(key)).toBe("2026-12-pigment-themes");
     unmount();
 
     render(<SettingsPage section="profile" />);

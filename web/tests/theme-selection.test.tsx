@@ -21,8 +21,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
   document.cookie = "theme=; Max-Age=0; Path=/";
 });
-it("persists vivid instance selection and an independent device override across remount", async () => {
-  document.cookie = "theme=; Max-Age=0; Path=/";
+it("preserves saved retired palettes and offers only current choices when switching", async () => {
+  document.cookie = `theme=${encodeURIComponent(JSON.stringify({ theme: "elettrica", mode: "system" }))}; Path=/`;
   vi.stubGlobal(
     "matchMedia",
     vi.fn(() => ({
@@ -32,7 +32,7 @@ it("persists vivid instance selection and an independent device override across 
     })),
   );
   let settings: Preferences = {
-    theme: "carta",
+    theme: "corallo",
     plugin_order: [],
     hidden_views: [],
     hidden_mcp_tools: [],
@@ -60,22 +60,16 @@ it("persists vivid instance selection and an independent device override across 
   );
   const first = render(view());
   const user = userEvent.setup();
+  for (const name of ["Red Ochre", "Ardesia", "Salvia"])
+    expect(screen.getByRole("button", { name })).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: /Carta|Corallo|Prugna/ }),
+  ).toBeNull();
+  expect(document.documentElement.dataset.theme).toBe("elettrica");
   expect(readBackgroundStyle()).toBe("artwork");
   await user.click(screen.getByRole("button", { name: "Plain" }));
   expect(readBackgroundStyle()).toBe("plain");
   expect(document.documentElement.dataset.background).toBe("plain");
-  await user.click(screen.getByRole("button", { name: /Corallo/ }));
-  await waitFor(() => expect(save).toHaveBeenCalledWith({ theme: "corallo" }));
-  await waitFor(() =>
-    expect(document.documentElement.dataset.theme).toBe("corallo"),
-  );
-  expect(readDeviceAppearance().theme).toBeUndefined();
-  await user.click(
-    screen.getByRole("switch", {
-      name: "Use a different theme on this device",
-    }),
-  );
-  await user.click(screen.getByRole("button", { name: /Elettrica/ }));
   await user.click(screen.getByRole("button", { name: "Dark" }));
   expect(readDeviceAppearance()).toMatchObject({
     theme: "elettrica",
@@ -83,7 +77,7 @@ it("persists vivid instance selection and an independent device override across 
   });
   expect(settings.theme).toBe("corallo");
   expect(readBackgroundStyle()).toBe("plain");
-  expect(save).toHaveBeenCalledTimes(1);
+  expect(save).not.toHaveBeenCalled();
   first.unmount();
   render(view());
   expect(
@@ -99,6 +93,15 @@ it("persists vivid instance selection and an independent device override across 
   expect(readDeviceAppearance().theme).toBeUndefined();
   expect(document.documentElement.dataset.theme).toBe("corallo");
   expect(document.documentElement.dataset.mode).toBe("dark");
+  expect(screen.queryByRole("button", { name: /Elettrica/ })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Ardesia" }));
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ theme: "ardesia" }));
+  await waitFor(() =>
+    expect(document.documentElement.dataset.theme).toBe("ardesia"),
+  );
+  expect(
+    screen.queryByRole("button", { name: /Carta|Corallo|Prugna|Elettrica/ }),
+  ).toBeNull();
   client.clear();
 });
 

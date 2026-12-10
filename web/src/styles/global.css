@@ -1810,7 +1810,11 @@ mark[data-match] {
   transition: none;
 }
 
-/* Ambient ink stays in the margins; content retains an opaque paper surface. */
+/* Red Ochre uses a thin pigment wash while writing stays on paper. */
+:root[data-theme="spunto-red-ochre"] {
+  --woodgrain-pigment: color-mix(in srgb, var(--accent) 82%, var(--paper));
+  --woodgrain-opacity: 0.24;
+}
 .app,
 .auth {
   position: relative;
@@ -1823,9 +1827,9 @@ mark[data-match] {
   inset: 0 0 0 auto;
   width: min(100vw, 900px);
   height: 100dvh;
-  background: var(--accent);
+  background: var(--woodgrain-pigment, var(--accent));
   mask: url("/spunto-woodgrain-mask.svg") right top / 100% 100% no-repeat;
-  opacity: 0.32;
+  opacity: var(--woodgrain-opacity, 0.32);
   pointer-events: none;
   z-index: -1;
 }
@@ -1869,9 +1873,9 @@ mark[data-match] {
   content: "";
   position: absolute;
   inset: 0;
-  background: var(--accent);
+  background: var(--woodgrain-pigment, var(--accent));
   mask: url("/spunto-woodgrain-mask.svg") right center / 100% 100% no-repeat;
-  opacity: 0.32;
+  opacity: var(--woodgrain-opacity, 0.32);
 }
 
 :root:not([data-background="plain"]) .empty {

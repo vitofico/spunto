@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.roundToInt
@@ -38,13 +39,15 @@ private var cachedWoodgrain:ImageBitmap?=null
 }
 
 /** Authored, irregular engraved ink and pigment wash. Plain keeps the smooth paper only. */
-@Composable fun Modifier.spuntoBackground(enabled:Boolean=true,style:String=LocalSpuntoBackground.current,paper:Color=MaterialTheme.colorScheme.background,accent:Color=MaterialTheme.colorScheme.primary):Modifier {
+@Composable fun Modifier.spuntoBackground(enabled:Boolean=true,style:String=LocalSpuntoBackground.current,paper:Color=MaterialTheme.colorScheme.background,accent:Color=MaterialTheme.colorScheme.primary,theme:String=LocalSpuntoTheme.current ?: defaultTheme.id):Modifier {
  val base=background(paper)
  if(!enabled || normalizedBackgroundStyle(style)=="plain") return base
  val ink=woodgrainMask(LocalContext.current.resources)
+ val redOchre=theme=="spunto-red-ochre"
  return base.drawWithCache {
   val target=IntSize(size.width.roundToInt().coerceAtLeast(1),size.height.roundToInt().coerceAtLeast(1))
-  val tint=ColorFilter.tint(accent)
-  onDrawBehind {drawImage(ink,dstSize=target,colorFilter=tint,alpha=.32f)}
+  val tint=ColorFilter.tint(if(redOchre) lerp(paper,accent,.82f) else accent)
+  val opacity=if(redOchre) .24f else .32f
+  onDrawBehind {drawImage(ink,dstSize=target,colorFilter=tint,alpha=opacity)}
  }
 }

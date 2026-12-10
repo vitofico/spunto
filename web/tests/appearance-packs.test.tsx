@@ -53,7 +53,7 @@ afterEach(() => {
 
 it("validates installed palettes and one accent, retaining unavailable selections", () => {
   const cards = appearanceCards(manifest([installed]));
-  expect(cards).toHaveLength(7);
+  expect(cards).toHaveLength(8);
   expect(cards.at(-1)).toMatchObject({
     id: installed.id,
     name: installed.name,
@@ -73,7 +73,7 @@ it("validates installed palettes and one accent, retaining unavailable selection
   });
   document.cookie = `theme=${encodeURIComponent(JSON.stringify({ theme: "river-ink", accent: "forest", mode: "dark" }))}; Path=/`;
   expect(resolvedAppearance("river-ink", "forest", appearanceCards())).toEqual({
-    theme: "carta",
+    theme: "spunto-red-ochre",
     accent: null,
   });
   expect(readDeviceAppearance()).toMatchObject({
@@ -110,7 +110,7 @@ it("isolates malformed cards and strips every unvalidated preview value", () => 
     expect(card.accents).toEqual([]);
   }
   expect(cards.at(-1)?.status).toBe("available");
-  expect(appearanceCards({ theme_catalog: {} } as Manifest)).toHaveLength(6);
+  expect(appearanceCards({ theme_catalog: {} } as Manifest)).toHaveLength(7);
   expect(
     appearanceCards(
       manifest([
@@ -160,7 +160,7 @@ it("waits for a server-rendered stylesheet and safely falls back after load fail
   expect(document.querySelectorAll('link[rel="stylesheet"]')).toHaveLength(1);
   ssr.dispatchEvent(new Event("error"));
   expect(document.documentElement.dataset).toMatchObject({
-    theme: "carta",
+    theme: "spunto-red-ochre",
     mode: "dark",
   });
   expect(document.documentElement.dataset.accent).toBeUndefined();

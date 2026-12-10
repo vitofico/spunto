@@ -1,35 +1,41 @@
 // Generated from web/tokens.json; run pnpm generate:tokens.
 export const themeCatalog = [
   {
+    "id": "spunto-red-ochre",
+    "name": "Red Ochre",
+    "retired": false
+  },
+  {
     "id": "carta",
     "name": "Carta",
-    "description": "Warm paper, a rust accent."
+    "retired": true
   },
   {
     "id": "ardesia",
     "name": "Ardesia",
-    "description": "Cool slate, a blue accent."
+    "retired": false
   },
   {
     "id": "salvia",
     "name": "Salvia",
-    "description": "Sage paper, a green accent."
+    "retired": false
   },
   {
     "id": "corallo",
     "name": "Corallo",
-    "description": "Coral and rose, with deep wine ink."
+    "retired": true
   },
   {
     "id": "elettrica",
     "name": "Elettrica",
-    "description": "Electric blue and violet, with lavender light."
+    "retired": true
   },
   {
     "id": "spunto-prugna",
     "name": "Prugna",
-    "description": "Plum ink and soft peach."
+    "retired": true
   }
 ] as const;
+export const defaultTheme = themeCatalog[0];
 export type BuiltinTheme = (typeof themeCatalog)[number]["id"];
 export type Theme = string;

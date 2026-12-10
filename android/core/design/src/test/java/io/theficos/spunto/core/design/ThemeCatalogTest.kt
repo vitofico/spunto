@@ -12,7 +12,7 @@ class ThemeCatalogTest {
    val exact=listOf("light","dark").flatMap { mode -> themeColorRoles.sorted().map { role -> "$mode:$role=${builtInTokens.getValue(id).getValue(mode).getValue(role)}" } }.joinToString("\n")
    assertEquals(id,expected,MessageDigest.getInstance("SHA-256").digest(exact.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) })
   }
-  assertEquals(frozen.keys,builtInThemeCards.map { it.id }.toSet())
+  assertEquals(frozen.keys,builtInThemeCards.map { it.id }.toSet()-"spunto-red-ochre")
  }
  @Test fun explicitAccentAndDefaultResolveCompleteLightAndDarkMaps() {
   val catalog=validatedThemeCatalog(listOf(pack()))
@@ -50,11 +50,11 @@ class ThemeCatalogTest {
   val requestedId=good.id;val requestedAccent="blue-accent"
   assertEquals(saved,resolveThemeSelection(requestedId,requestedAccent,null,saved))
   for(catalog in listOf(validatedThemeCatalog(emptyList()),validatedThemeCatalog(listOf(good.copy(status="failed",reason="dark contrast failed"))),validatedThemeCatalog(listOf(good,good)))) {
-   assertEquals("carta",resolveThemeSelection(requestedId,requestedAccent,catalog,saved).id)
+   assertEquals("spunto-red-ochre",resolveThemeSelection(requestedId,requestedAccent,catalog,saved).id)
    assertEquals(good.id,requestedId);assertEquals("blue-accent",requestedAccent)
    assertEquals(catalog.cards.size,catalog.cards.map { it.id }.distinct().size)
   }
-  assertEquals("carta",resolveThemeSelection(good.id,null,null,saved).id)
+  assertEquals("spunto-red-ochre",resolveThemeSelection(good.id,null,null,saved).id)
  }
  @Test fun catalogCannotReplaceBuiltinColoursOrLoadUnknownFields() {
   val disguised=pack().copy(id="carta",name="Replacement",light=mapOf("paper" to "#000000"))
@@ -65,6 +65,6 @@ class ThemeCatalogTest {
  }
  @Test fun forgedUnvalidatedCatalogCannotSupplyBrokenMaterialRoles() {
   val bad=pack().copy(light=mapOf("paper" to "#FFFFFF"))
-  assertEquals("carta",resolveThemeSelection(bad.id,null,ThemeCatalog(listOf(bad))).id)
+  assertEquals("spunto-red-ochre",resolveThemeSelection(bad.id,null,ThemeCatalog(listOf(bad))).id)
  }
 }

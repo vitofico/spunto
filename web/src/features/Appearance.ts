@@ -2,7 +2,7 @@ import { t } from "../lib/i18n";
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
-import { themeCatalog, type Theme } from "../lib/theme-catalog";
+import { defaultTheme, themeCatalog, type Theme } from "../lib/theme-catalog";
 import type { Manifest, ThemeCard } from "../lib/types";
 import { colorRoles, themeIssues } from "../../scripts/theme-contrast.mjs";
 export type { Theme } from "../lib/theme-catalog";
@@ -76,7 +76,7 @@ export function appearanceCards(manifest?: Manifest): ThemeCard[] {
       counts.get(incoming.id) === 1 &&
       accents.every((accent) => accent !== undefined) &&
       new Set(accents.map((accent) => accent?.id)).size === accents.length;
-    const card: ThemeCard = {
+    cards.push({
       id: incoming.id,
       name: label(incoming.name, incoming.id),
       description: label(
@@ -97,10 +97,7 @@ export function appearanceCards(manifest?: Manifest): ThemeCard[] {
         ? accents.filter((accent) => accent !== undefined)
         : [],
       ...(available ? modes : {}),
-    };
-    const index = cards.findIndex((candidate) => candidate.id === card.id);
-    if (index < 0) cards.push(card);
-    else cards[index] = card;
+    });
   }
   return cards;
 }
@@ -113,7 +110,7 @@ export function resolvedAppearance(
     (item) => item.id === theme && item.status === "available",
   );
   return {
-    theme: card?.id ?? "carta",
+    theme: card?.id ?? defaultTheme.id,
     accent:
       accent && card?.accents.some((item) => item.id === accent)
         ? accent
@@ -156,7 +153,7 @@ export function applyAppearance(
   revision?: number,
 ) {
   const generation = ++appearanceGeneration;
-  const selected = validThemeId(theme) ? theme : "carta";
+  const selected = validThemeId(theme) ? theme : defaultTheme.id;
   const choice = validThemeId(accent) ? accent : null;
   const apply = () => {
     if (generation !== appearanceGeneration) return;
@@ -205,7 +202,7 @@ export function applyAppearance(
     if (generation !== appearanceGeneration) return;
     link.remove();
     links.filter((old) => old !== link).forEach((old) => old.remove());
-    document.documentElement.dataset.theme = "carta";
+    document.documentElement.dataset.theme = defaultTheme.id;
     document.documentElement.dataset.mode = mode;
     delete document.documentElement.dataset.accent;
     window.dispatchEvent(new Event("spunto:appearance"));

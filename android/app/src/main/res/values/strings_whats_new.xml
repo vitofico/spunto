@@ -3,9 +3,11 @@
     <string name="whats_new_title">What’s new</string>
     <string name="whats_new_unread">Unread updates</string>
     <string name="whats_new_latest">Latest</string>
+    <string name="whats_new_pigment_title">Meet Red Ochre</string>
+    <string name="whats_new_pigment_body">Red Ochre brings chalk and charcoal surfaces, red earth accents, and softer woodgrain. It’s the default for new setups. Saved palettes stay selected.</string>
     <string name="whats_new_earlier">Earlier</string>
-    <string name="whats_new_prugna_title">Try the Prugna theme</string>
-    <string name="whats_new_prugna_body">Give your notes a plum palette in light or dark mode.</string>
+    <string name="whats_new_prugna_title">The Prugna palette</string>
+    <string name="whats_new_prugna_body">Plum tones with soft peach accents in light and dark.</string>
     <string name="whats_new_open_appearance">Open Appearance</string>
     <string name="whats_new_plain_title">Keep the background plain</string>
     <string name="whats_new_plain_body">Choose Plain in Appearance to hide the artwork behind your notes.</string>

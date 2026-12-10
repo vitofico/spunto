@@ -50,7 +50,7 @@ import kotlinx.serialization.json.*
  val keyboard=LocalSoftwareKeyboardController.current
  var focusCapture by rememberSaveable { mutableStateOf(false) }
  var captureExpanded by rememberSaveable { mutableStateOf(false) }
- var theme by remember { mutableStateOf(model.container.preferences.getString("theme","carta")!!) }
+ var theme by remember { mutableStateOf(model.container.preferences.getString("theme",defaultTheme.id)!!) }
  var themeOverride by remember { mutableStateOf(model.container.preferences.contains("theme")) }
  var accent by remember { mutableStateOf(model.container.preferences.getString("theme-accent",null)) }
  var mode by remember { mutableStateOf(model.container.preferences.getString("mode","system")!!) }
@@ -132,9 +132,11 @@ import kotlinx.serialization.json.*
  LaunchedEffect(mode) { applyWindowNightMode(model.container.context,mode) }
  val dark=mode=="dark" || mode=="system" && isSystemInDarkTheme()
  val instance=manifest["theme"] as? JsonObject
- val requestedTheme=if(themeOverride) theme else appearanceManifest?.instance?.id ?: instance?.string("id")?.takeIf { it.isNotBlank() } ?: "carta"
+ val requestedTheme=if(themeOverride) theme else appearanceManifest?.instance?.id ?: instance?.string("id")?.takeIf { it.isNotBlank() } ?: defaultTheme.id
  val requestedAccent=if(themeOverride) accent else appearanceManifest?.instance?.accent ?: instance?.string("accent")?.takeIf { it.isNotBlank() }
- val snapshot=remember(manifestFingerprint,themeOverride,theme,accent) { readSelectedThemeSnapshot(model.container.preferences,manifestFingerprint) }
+ val snapshot=remember(manifestFingerprint,themeOverride,theme,accent) {
+  if(themeOverride || instance!=null) readSelectedThemeSnapshot(model.container.preferences,manifestFingerprint) else null
+ }
  val activeSelection=if(appearanceManifest!=null) {
   if(themeOverride) resolveThemeSelection(theme,accent,appearanceManifest.catalog) else appearanceManifest.instance
  } else snapshot ?: resolveThemeSelection(requestedTheme,requestedAccent)
@@ -275,12 +277,12 @@ import kotlinx.serialization.json.*
       val selected=resolveThemeSelection(choice,null,appearanceManifest?.catalog)
       applyDeviceTheme(model.container.preferences,choice,null,selected,manifestFingerprint,clearWallpaper=true);theme=choice;accent=null;themeOverride=true;wallpaper=false
      },{mode=it;model.container.preferences.edit().putString("mode",it).apply()},{black=it;model.container.preferences.edit().putBoolean("black",it).apply()},{wallpaper=it;model.container.preferences.edit().putBoolean("wallpaper",it).apply()},themeOverride=themeOverride,onUseInstance={
-      val selected=appearanceManifest?.instance ?: resolveThemeSelection(instance?.string("id") ?: "carta",instance?.string("accent")?.takeIf { it.isNotBlank() })
+      val selected=appearanceManifest?.instance ?: resolveThemeSelection(instance?.string("id") ?: defaultTheme.id,instance?.string("accent")?.takeIf { it.isNotBlank() })
       applyDeviceTheme(model.container.preferences,null,null,selected,manifestFingerprint,clearWallpaper=true);themeOverride=false;accent=null;wallpaper=false
      },catalog=appearanceManifest?.catalog ?: ThemeCatalog(builtInThemeCards,false),accent=if(themeOverride) accent else activeSelection.accent,onAccent={ choice ->
       val selected=resolveThemeSelection(requestedTheme,choice,appearanceManifest?.catalog)
       applyDeviceTheme(model.container.preferences,requestedTheme,choice,selected,manifestFingerprint,clearWallpaper=true);theme=requestedTheme;accent=choice;themeOverride=true;wallpaper=false
-     },instanceName=appearanceManifest?.let { value -> value.catalog.cards.firstOrNull { it.id==value.instance.id }?.name } ?: builtInThemes.firstOrNull { it.id==instance?.string("id") }?.name ?: "Carta",readingFace=readingFace,readingSize=readingSize,onReadingFace={readingFace=it;model.container.preferences.edit().putString("reading-face",it).apply()},onReadingSize={readingSize=it;model.container.preferences.edit().putString("reading-size",it).apply()},backgroundStyle=backgroundStyle,onBackgroundStyle={backgroundStyle=it;model.container.preferences.edit().putString("background-style",it).apply()},
+     },instanceName=appearanceManifest?.let { value -> value.catalog.cards.firstOrNull { it.id==value.instance.id }?.name } ?: builtInThemes.firstOrNull { it.id==instance?.string("id") }?.name ?: defaultTheme.name,readingFace=readingFace,readingSize=readingSize,onReadingFace={readingFace=it;model.container.preferences.edit().putString("reading-face",it).apply()},onReadingSize={readingSize=it;model.container.preferences.edit().putString("reading-size",it).apply()},backgroundStyle=backgroundStyle,onBackgroundStyle={backgroundStyle=it;model.container.preferences.edit().putString("background-style",it).apply()},
       compactCapture=compactCapture,onCompactCapture={
        compactCapture=it
        model.container.preferences.edit().putBoolean("quick-capture-compact",it).apply()

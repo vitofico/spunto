@@ -9,6 +9,7 @@ it("lists all built-in themes and preserves the original palette values", () => 
     readFileSync("tests/fixtures/original-themes.json", "utf8"),
   );
   expect(themeCatalog.map(({ id }) => id)).toEqual([
+    "spunto-red-ochre",
     "carta",
     "ardesia",
     "salvia",
@@ -19,6 +20,19 @@ it("lists all built-in themes and preserves the original palette values", () => 
   for (const id of Object.keys(original))
     expect(source.themes[id]).toEqual(original[id]);
   expect(Object.keys(source.themes)).toEqual(Object.keys(source.catalog));
+  expect(
+    themeCatalog.filter(({ retired }) => !retired).map(({ id }) => id),
+  ).toEqual(["spunto-red-ochre", "ardesia", "salvia"]);
+  expect(source.themes["spunto-red-ochre"].light).toMatchObject({
+    paper: "#F6F1E7",
+    ink: "#292621",
+    accent: "#A44432",
+  });
+  expect(source.themes["spunto-red-ochre"].dark).toMatchObject({
+    paper: "#292621",
+    ink: "#F6F1E7",
+    accent: "#EB947E",
+  });
 });
 it("checks all specified semantic pairs in both modes without rounding", () => {
   for (const modes of Object.values(source.themes))

@@ -32,7 +32,7 @@ import io.theficos.spunto.core.design.SpuntoType
 internal const val WhatsNewRoute = "whats-new"
 internal const val WhatsNewSeenKey = "latest-seen"
 // Advance this ID when adding the next group of updates.
-private const val latestUpdate = "2026-11-note-tools"
+private const val latestUpdate = "2026-12-pigment-themes"
 
 internal fun whatsNewPreferences(context: Context) =
     context.applicationContext.getSharedPreferences(WhatsNewRoute, Context.MODE_PRIVATE)
@@ -67,20 +67,27 @@ internal fun WhatsNewScreen(onAppearance: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(SpuntoSpacing.s8)) {
                 UpdateHeading(
                     stringResource(R.string.whats_new_latest),
+                    stringResource(R.string.whats_new_pigment_title),
+                    stringResource(R.string.whats_new_pigment_body),
+                )
+                TextButton(onClick = onAppearance, contentPadding = PaddingValues(0.dp)) {
+                    Text(stringResource(R.string.whats_new_open_appearance))
+                }
+            }
+            HorizontalDivider()
+            Column(verticalArrangement = Arrangement.spacedBy(SpuntoSpacing.s8)) {
+                UpdateHeading(
+                    stringResource(R.string.whats_new_earlier),
                     stringResource(R.string.whats_new_note_tools_title),
                     stringResource(R.string.whats_new_note_tools_body),
                 )
             }
             HorizontalDivider()
             Column(verticalArrangement = Arrangement.spacedBy(SpuntoSpacing.s8)) {
-                UpdateHeading(
-                    stringResource(R.string.whats_new_earlier),
+                UpdateItem(
                     stringResource(R.string.whats_new_prugna_title),
                     stringResource(R.string.whats_new_prugna_body),
                 )
-                TextButton(onClick = onAppearance, contentPadding = PaddingValues(0.dp)) {
-                    Text(stringResource(R.string.whats_new_open_appearance))
-                }
             }
             HorizontalDivider()
             Column(verticalArrangement = Arrangement.spacedBy(SpuntoSpacing.s8)) {

@@ -26,10 +26,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.theficos.spunto.core.design.*
 
-/** "Carta · System mode · Serif text, size M"; a theme chosen only for this phone says so. */
+/** "Red Ochre · System mode · Serif text, size M"; a theme chosen only for this phone says so. */
 internal fun appearanceSummary(resources:Resources,theme:String,catalog:ThemeCatalog?,phoneOnly:Boolean,mode:String,face:String,size:String):String {
  val card=(catalog?.cards ?: builtInThemeCards).firstOrNull {it.id==theme}
- val name=card?.name?.takeIf {it.isNotBlank()} ?: if(card==null) "Carta" else resources.getString(R.string.settings_unavailable_colour_pack)
+ val name=card?.name?.takeIf {it.isNotBlank()} ?: if(card==null) defaultTheme.name else resources.getString(R.string.settings_unavailable_colour_pack)
  return listOf(name+if(phoneOnly) resources.getString(R.string.settings_on_this_phone_390c9) else "",resources.getString(R.string.settings_mode ,resources.getString(when(mode) {"light" -> R.string.settings_light;"dark" -> R.string.settings_dark;else -> R.string.settings_system})),resources.getString(R.string.settings_text_size ,if(normalizedReadingFace(face)=="sans") resources.getString(R.string.settings_sans) else resources.getString(R.string.settings_serif),normalizedReadingSize(size))).joinToString(" · ")
 }
 /** Android 12+ draws the starting window in the app's own night mode, so an in-app Light or Dark choice reaches the cold-start window too. */
@@ -39,7 +39,7 @@ internal fun applyWindowNightMode(context:Context,mode:String) {
 }
 
 /** 05 §8.4 (R24): compact theme cards and "Only on this phone"; mode, pure black and wallpaper colours; the reading face and size. */
-@Composable fun AppearanceScreen(theme:String,mode:String,black:Boolean,wallpaper:Boolean,onTheme:(String)->Unit,onMode:(String)->Unit,onBlack:(Boolean)->Unit,onWallpaper:(Boolean)->Unit,themeOverride:Boolean=true,onUseInstance:(()->Unit)?=null,catalog:ThemeCatalog=ThemeCatalog(builtInThemeCards,false),accent:String?=null,onAccent:((String?)->Unit)?=null,instanceName:String="Carta",readingFace:String="serif",readingSize:String="M",onReadingFace:(String)->Unit={},onReadingSize:(String)->Unit={},backgroundStyle:String="artwork",onBackgroundStyle:(String)->Unit={},compactCapture:Boolean=false,onCompactCapture:(Boolean)->Unit={}) {
+@Composable fun AppearanceScreen(theme:String,mode:String,black:Boolean,wallpaper:Boolean,onTheme:(String)->Unit,onMode:(String)->Unit,onBlack:(Boolean)->Unit,onWallpaper:(Boolean)->Unit,themeOverride:Boolean=true,onUseInstance:(()->Unit)?=null,catalog:ThemeCatalog=ThemeCatalog(builtInThemeCards,false),accent:String?=null,onAccent:((String?)->Unit)?=null,instanceName:String=defaultTheme.name,readingFace:String="serif",readingSize:String="M",onReadingFace:(String)->Unit={},onReadingSize:(String)->Unit={},backgroundStyle:String="artwork",onBackgroundStyle:(String)->Unit={},compactCapture:Boolean=false,onCompactCapture:(Boolean)->Unit={}) {
  val resources=LocalContext.current.resources
  val dark=mode=="dark" || mode=="system" && isSystemInDarkTheme()
  val selectedCard=catalog.cards.firstOrNull { it.id==theme && it.available }
@@ -83,7 +83,7 @@ internal fun applyWindowNightMode(context:Context,mode:String) {
     // Three cards across at ordinary phone widths; narrow windows retain readable names.
     val gap=SpuntoSpacing.s8;val columns=if(maxWidth<300.dp) 2 else 3;val width=(maxWidth-gap*(columns-1))/columns-1.dp
     FlowRow(Modifier.selectableGroup(),horizontalArrangement=Arrangement.spacedBy(gap),verticalArrangement=Arrangement.spacedBy(gap),maxItemsInEachRow=columns) {
-     catalog.cards.forEach { card -> ThemeChoiceCard(card,theme==card.id && card.available,if(card.available) resolveThemeSelection(card.id,if(theme==card.id) accent else null,catalog).mode(dark) else null,Modifier.width(width)) { onTheme(card.id) } }
+     catalog.offered(theme).forEach { card -> ThemeChoiceCard(card,theme==card.id && card.available,if(card.available) resolveThemeSelection(card.id,if(theme==card.id) accent else null,catalog).mode(dark) else null,Modifier.width(width)) { onTheme(card.id) } }
     }
    }
    if(onUseInstance!=null || themeOverride || accentChoices.isNotEmpty() && onAccent!=null) AppearanceGroup(Modifier.padding(top=SpuntoSpacing.s8)) {
@@ -145,7 +145,7 @@ internal fun applyWindowNightMode(context:Context,mode:String) {
  Column(modifier.clip(shape).background(paper).then(choice).border(if(chosen) 2.dp else 1.dp,if(chosen) MaterialTheme.colorScheme.primary else rule,shape)) {
   if(palette!=null) {
    val accentColor=tokenColor(palette.getValue("accent"))
-   Box(Modifier.fillMaxWidth().height(76.dp).spuntoBackground(style="artwork",paper=paper,accent=accentColor).clearAndSetSemantics {}) {
+   Box(Modifier.fillMaxWidth().height(76.dp).spuntoBackground(style="artwork",paper=paper,accent=accentColor,theme=card.id).clearAndSetSemantics {}) {
     Text(resources.getString(R.string.settings_a_loose_idea),Modifier.align(Alignment.BottomStart).padding(start=SpuntoSpacing.s12,end=SpuntoSpacing.s8,bottom=SpuntoSpacing.s4),style=SpuntoType.readingSmall,color=ink,maxLines=1,overflow=TextOverflow.Ellipsis)
     if(chosen) Box(Modifier.align(Alignment.TopEnd).padding(SpuntoSpacing.s8).size(22.dp).background(MaterialTheme.colorScheme.primary,CircleShape),contentAlignment=Alignment.Center) {
      Text("✓",color=MaterialTheme.colorScheme.onPrimary,style=MaterialTheme.typography.labelMedium)

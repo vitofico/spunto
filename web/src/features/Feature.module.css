@@ -391,6 +391,10 @@
   opacity: 0.32;
   pointer-events: none;
 }
+.preview[data-theme-preview="spunto-red-ochre"]::before {
+  background: color-mix(in srgb, currentColor 82%, var(--paper));
+  opacity: 0.24;
+}
 .themeName {
   display: block;
   padding: var(--s-12);

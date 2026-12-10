@@ -14,7 +14,15 @@ from spunto.host.themes import contrast, theme_catalog, theme_errors, theme_ids,
 
 def test_all_builtin_themes_match_source_and_pass_unrounded_contrast():
     source = json.loads((Path(__file__).parents[2] / "web/tokens.json").read_text())
-    assert theme_ids() == ("carta", "ardesia", "salvia", "corallo", "elettrica", "spunto-prugna")
+    assert theme_ids() == (
+        "spunto-red-ochre",
+        "carta",
+        "ardesia",
+        "salvia",
+        "corallo",
+        "elettrica",
+        "spunto-prugna",
+    )
     assert theme_catalog() == source["catalog"]
     for theme in theme_ids():
         assert theme_errors(source["themes"][theme]) == []
@@ -42,7 +50,7 @@ def test_invalid_contrast_and_executable_values_are_refused_with_pair_names():
 
 
 @pytest.mark.anyio
-async def test_vivid_instance_selection_and_cookie_override_survive_fresh_html(server, tmp_path):
+async def test_new_default_and_saved_retired_selections_survive_fresh_html(server, tmp_path):
     web = tmp_path / "web"
     web.mkdir()
     (web / "index.html").write_text(
@@ -55,14 +63,24 @@ async def test_vivid_instance_selection_and_cookie_override_survive_fresh_html(s
             json={"code": server.services.setup_code, "password": "correct horse battery"},
         )
     ).status_code == 204
-    assert (await server.client.get("/api/v1/settings")).json()["theme"] == "carta"
-    for theme in ("corallo", "elettrica", "spunto-prugna"):
+    assert (await server.client.get("/api/v1/settings")).json()["theme"] == "spunto-red-ochre"
+    assert 'data-theme="spunto-red-ochre"' in (await server.client.get("/")).text
+    async with server.services.store.read() as conn:
+        assert not await conn.execute_fetchall("SELECT value FROM setting WHERE key='theme'")
+    for theme in ("carta", "corallo", "elettrica", "spunto-prugna"):
         changed = await server.client.put(
             "/api/v1/settings", json={"theme": theme}, headers={"Origin": PUBLIC_URL}
         )
         assert changed.status_code == 200 and changed.json()["theme"] == theme
         assert (await server.client.get("/api/v1/settings")).json()["theme"] == theme
         assert f'data-theme="{theme}"' in (await server.client.get("/")).text
+        manifest = (await server.client.get("/api/v1/plugins/manifest")).json()
+        assert manifest["theme"] == theme_manifest(theme)
+        assert [card["id"] for card in manifest["theme_catalog"]] == [
+            "spunto-red-ochre",
+            "ardesia",
+            "salvia",
+        ]
     cookie = quote(json.dumps({"theme": "corallo", "mode": "dark"}))
     assert (
         'data-theme="corallo"'

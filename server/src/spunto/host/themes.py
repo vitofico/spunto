@@ -25,6 +25,9 @@ def theme_catalog():
     return json.loads(files("spunto.host").joinpath("theme_catalog.json").read_text())
 
 
+DEFAULT_THEME = next(iter(theme_catalog()))
+
+
 COLOR_ROLES = (
     "paper",
     "raised",
@@ -120,6 +123,9 @@ class ThemeRegistry:
         self.cards = {}
         self.values = {key: theme_manifest(key) for key in theme_ids()}
         self.builtin_ids = frozenset(self.values)
+        self.retired_ids = {
+            key for key, details in theme_catalog().items() if details.get("retired")
+        }
         for key, value in self.values.items():
             self.cards[key] = {
                 "id": key,
@@ -256,7 +262,7 @@ class ThemeRegistry:
         )
 
     def selected(self, key, accent=None):
-        key = key if self.available(key) else "carta"
+        key = key if self.available(key) else DEFAULT_THEME
         result = copy.deepcopy(self.values[key])
         if accent is not None:
             choice = next(
@@ -271,7 +277,9 @@ class ThemeRegistry:
         return result
 
     def catalog(self):
-        return copy.deepcopy(list(self.cards.values()))
+        return copy.deepcopy(
+            [card for key, card in self.cards.items() if key not in self.retired_ids]
+        )
 
     def css(self, key, accent=None):
         if not self.available(key) or not self.valid_accent(key, accent):

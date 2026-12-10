@@ -19,6 +19,7 @@ from spunto.api.deps import PrincipalDep, ServicesDep, SessionDep
 from spunto.api.errors import Problem, problem_response
 from spunto.host import ContextError, Ctx, ManifestError
 from spunto.host.language import language, negotiate, tr, use_language
+from spunto.host.themes import DEFAULT_THEME
 from spunto.plugins.context_packs.collections import CollectionRequest, collection_request
 
 router = APIRouter(prefix="/api/v1", tags=["Plugins"])
@@ -479,7 +480,7 @@ async def _preferences(services):
         "plugin_order": [item["id"] for item in host.catalog()],
         "hidden_mcp_tools": [],
         "hidden_views": [],
-        "theme": "carta",
+        "theme": DEFAULT_THEME,
         "theme_accent": None,
         "owner_display_name": "",
     }

@@ -3,9 +3,11 @@
     <string name="whats_new_title">Neuigkeiten</string>
     <string name="whats_new_unread">Ungelesene Neuigkeiten</string>
     <string name="whats_new_latest">Aktuell</string>
+    <string name="whats_new_pigment_title">Neu: Red Ochre</string>
+    <string name="whats_new_pigment_body">Red Ochre kombiniert Kreide- und Kohletöne mit erdroten Akzenten und dezenter Holzmaserung. Bei Neueinrichtungen ist es der Standard. Gespeicherte Farbschemata bleiben ausgewählt.</string>
     <string name="whats_new_earlier">Früher</string>
-    <string name="whats_new_prugna_title">Das Prugna-Design ausprobieren</string>
-    <string name="whats_new_prugna_body">Verleihe deinen Notizen im hellen oder dunklen Modus eine pflaumenfarbene Palette.</string>
+    <string name="whats_new_prugna_title">Das Farbschema Prugna</string>
+    <string name="whats_new_prugna_body">Pflaumentöne und zarte Pfirsichakzente im hellen und dunklen Modus.</string>
     <string name="whats_new_open_appearance">Darstellung öffnen</string>
     <string name="whats_new_plain_title">Den Hintergrund schlicht halten</string>
     <string name="whats_new_plain_body">Wähle in der Darstellung den schlichten Hintergrund, um das Motiv hinter deinen Notizen auszublenden.</string>

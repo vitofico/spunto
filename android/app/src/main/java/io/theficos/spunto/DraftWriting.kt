@@ -1,38 +1,50 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package io.theficos.spunto
 
+import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.theficos.spunto.core.plugins.objects
 import io.theficos.spunto.core.plugins.string
 import io.theficos.spunto.data.sync.ApiException
-import io.theficos.spunto.data.sync.AuthConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -59,7 +71,33 @@ internal data class DraftWritingTarget(val original: String, val start: Int, val
         source.codePointCount(0, end - start) <= WritingSourceLimit &&
             (source.isNotBlank() || action == DraftWritingAction.Write)
 
-    fun matches(current: TextFieldValue) = original == current.text
+    fun isSourceAvailable(text: String) = start == end || replacementIn(text) != null
+
+    fun replacementIn(text: String): TextRange? {
+        if (start == end) return null
+        if (original == text) return TextRange(start, end)
+
+        val prefix = original.commonPrefixWith(text).length
+        val suffix = original.commonSuffixWith(text).length
+        // Repeated text can make an edit match both ends. Only use the parts
+        // guaranteed to be unchanged under either alignment of the edit.
+        val ambiguous = (prefix + suffix - minOf(original.length, text.length)).coerceAtLeast(0)
+        val shift = text.length - original.length
+        if (end <= prefix - ambiguous) return TextRange(start, end)
+        if (start >= original.length - suffix + ambiguous) return TextRange(start + shift, end + shift)
+
+        // Shared punctuation can make the boundaries overlap even when the
+        // complete passage still occurs just once at a matching end.
+        val candidate = when {
+            end <= prefix -> start
+            start >= original.length - suffix -> start + shift
+            else -> return null
+        }
+        val passage = source
+        return if (text.indexOf(passage) == candidate && text.lastIndexOf(passage) == candidate) {
+            TextRange(candidate, candidate + passage.length)
+        } else null
+    }
 
     companion object {
         fun from(value: TextFieldValue, action: DraftWritingAction): DraftWritingTarget =
@@ -71,197 +109,285 @@ internal data class DraftWritingTarget(val original: String, val start: Int, val
     }
 }
 
+internal fun TextFieldValue.applyWritingSuggestion(proposal: String, start: Int, end: Int): TextFieldValue {
+    val insertedEnd = start + proposal.length
+    val shift = insertedEnd - end
+    val nextSelection = when {
+        start == end -> TextRange(insertedEnd)
+        selection.min >= end -> TextRange(selection.start + shift, selection.end + shift)
+        selection.max <= start -> selection
+        else -> TextRange(insertedEnd)
+    }
+    return TextFieldValue(text.replaceRange(start, end, proposal), nextSelection)
+}
+
+internal sealed interface DraftWritingStage {
+    data object Actions : DraftWritingStage
+    data class Prompt(val action: DraftWritingAction, val target: DraftWritingTarget, val input: String = "") : DraftWritingStage
+    data class Pending(val action: DraftWritingAction, val target: DraftWritingTarget, val input: String) : DraftWritingStage
+    data class Ready(val target: DraftWritingTarget, val text: String) : DraftWritingStage
+    data class Failed(val pending: Pending, val message: String) : DraftWritingStage
+}
+
 @Composable
-internal fun DraftWritingButton(
+internal fun DraftWritingControls(
     model: SpuntoViewModel,
     enabled: Boolean,
     editor: () -> TextFieldValue,
     ownsEditor: () -> Boolean,
+    resumeWriting: () -> Unit,
     onApply: (String, Int, Int) -> Unit,
+    trayHeight: Dp,
+    toolbar: @Composable ((@Composable () -> Unit)?) -> Unit,
 ) {
-    val auth = model.auth.collectAsState().value ?: return
-    val epoch = model.pluginReplicaEpochState.collectAsState().value
+    val auth by model.auth.collectAsState()
     val manifest by model.manifest.collectAsState()
+    val config = auth
+    if (config == null || !supportsDraftWriting(manifest)) {
+        toolbar(null)
+        return
+    }
+
+    val epoch by model.pluginReplicaEpochState.collectAsState()
     val catalog by model.catalog.collectAsState()
     val online by model.online.collectAsState()
-    if (!supportsDraftWriting(manifest)) return
+    val resources = LocalContext.current.resources
 
-    suspend fun authorized() = model.container.auth.config.first() == auth && model.canWriteWorkspace() &&
-        model.auth.value == auth && model.pluginReplicaEpoch == epoch && supportsDraftWriting(model.manifest.value)
+    suspend fun authorized() = model.container.auth.config.first() == config && model.canWriteWorkspace() &&
+        model.auth.value == config && model.pluginReplicaEpoch == epoch &&
+        supportsDraftWriting(model.manifest.value) && ownsEditor()
 
     val ask = catalog.objects("plugins").firstOrNull { it.string("id") == "ask" }
     val destinations = ask?.get("ai_destinations") as? JsonObject
     val host = (destinations?.get("chat") as? JsonObject)?.string("host").orEmpty()
-    key(auth, epoch) {
-        var menu by remember { mutableStateOf<TextFieldValue?>(null) }
-        var request by remember { mutableStateOf<Pair<DraftWritingAction, DraftWritingTarget>?>(null) }
-        val buttonLabel = stringResource(R.string.writing_tools)
-        TextButton(
-            onClick = { menu = editor() },
-            enabled = enabled,
-            modifier = Modifier.size(48.dp).semantics { contentDescription = buttonLabel },
-            contentPadding = PaddingValues(0.dp),
-        ) { Text(stringResource(R.string.writing_ai), style = MaterialTheme.typography.labelLarge) }
-        menu?.let { snapshot ->
-            DropdownMenu(expanded = true, onDismissRequest = { menu = null }) {
-                if (!online) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.core_ask_connect)) },
-                        enabled = false,
-                        onClick = {},
+    val disclosure = if (host.isBlank()) stringResource(R.string.writing_disclosure)
+        else stringResource(R.string.writing_disclosure_host, host)
+    key(config, epoch) {
+        DraftWritingFooter(
+            enabled, online, disclosure, trayHeight, editor, resumeWriting, onApply,
+            authorized = { authorized() },
+            request = { pending ->
+                try {
+                    val response = pluginApi(config, resources).guarded { authorized() }.post(
+                        "/api/v1/plugins/ask/commands/ask",
+                        buildJsonObject {
+                            put("writing", buildJsonObject {
+                                put("action", pending.action.wire)
+                                put("draft", pending.target.source)
+                                if (pending.action.input != null) put("instruction", pending.input)
+                            })
+                        },
                     )
-                } else {
-                    DraftWritingAction.entries.forEach { action ->
-                        val target = DraftWritingTarget.from(snapshot, action)
-                        DropdownMenuItem(
-                            text = { Text(stringResource(action.title)) },
-                            enabled = target.accepts(action),
-                            onClick = { request = action to target; menu = null },
-                        )
+                    val proposal = response.string("text")
+                    if (response.string("type") == "markdown" && proposal.isNotBlank()) {
+                        DraftWritingStage.Ready(pending.target, proposal)
+                    } else DraftWritingStage.Failed(pending, resources.getString(R.string.writing_failed))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    if (failure is ApiException && failure.status == 401 && authorized()) {
+                        model.reauthenticate.value = true
                     }
-                    val selected = if (snapshot.selection.collapsed) snapshot.text
-                        else snapshot.text.substring(snapshot.selection.min, snapshot.selection.max)
-                    if (selected.codePointCount(0, selected.length) > WritingSourceLimit) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.writing_select_shorter)) },
-                            enabled = false,
-                            onClick = {},
-                        )
-                    }
+                    val message = if (failure is ApiException) pluginApiError(resources, failure, "ask")
+                        else resources.getString(R.string.writing_failed)
+                    DraftWritingStage.Failed(pending, message)
                 }
-            }
-        }
-        request?.let { (action, target) ->
-            DraftWritingPreview(
-                model, auth, action, target, host, online, enabled, editor,
-                authorized = { authorized() && ownsEditor() },
-                onApply = { replacement ->
-                    request = null
-                    onApply(replacement, target.start, target.end)
-                },
-                onDismiss = { request = null },
-            )
-        }
+            },
+            toolbar = { button -> toolbar(button) },
+        )
     }
 }
 
 @Composable
-private fun DraftWritingPreview(
-    model: SpuntoViewModel,
-    auth: AuthConfig,
-    action: DraftWritingAction,
-    target: DraftWritingTarget,
-    host: String,
-    online: Boolean,
+internal fun DraftWritingFooter(
     enabled: Boolean,
+    online: Boolean,
+    disclosure: String,
+    trayHeight: Dp,
     editor: () -> TextFieldValue,
+    resumeWriting: () -> Unit,
+    onApply: (String, Int, Int) -> Unit,
     authorized: suspend () -> Boolean,
-    onApply: (String) -> Unit,
-    onDismiss: () -> Unit,
+    request: suspend (DraftWritingStage.Pending) -> DraftWritingStage,
+    toolbar: @Composable (@Composable () -> Unit) -> Unit,
 ) {
-    val resources = LocalContext.current.resources
+    var stage by remember { mutableStateOf<DraftWritingStage>(DraftWritingStage.Actions) }
+    var open by remember { mutableStateOf(false) }
+    var promptFocused by remember { mutableStateOf(false) }
+    val currentAuthority by rememberUpdatedState(authorized)
+    val currentEnabled by rememberUpdatedState(enabled)
+    val currentEditor by rememberUpdatedState(editor)
     val scope = rememberCoroutineScope()
-    var input by remember { mutableStateOf("") }
-    var running by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<String?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    val current = enabled && target.matches(editor())
-    val proposal = result
+    val pending = stage as? DraftWritingStage.Pending
 
-    fun generate() {
-        running = true
-        error = null
-        scope.launch {
-            try {
-                if (!authorized() || !target.matches(editor())) {
-                    onDismiss()
-                    return@launch
+    fun closeTray() {
+        if (promptFocused) resumeWriting()
+        open = false
+    }
+
+    fun start(task: DraftWritingStage.Pending) {
+        closeTray()
+        stage = task
+    }
+
+    LaunchedEffect(pending) {
+        if (pending == null) return@LaunchedEffect
+        if (!currentAuthority()) {
+            stage = DraftWritingStage.Actions
+            open = false
+            return@LaunchedEffect
+        }
+        val result = request(pending)
+        val ownsRequest = currentAuthority()
+        if (stage !== pending) return@LaunchedEffect
+        stage = if (ownsRequest) result else DraftWritingStage.Actions
+        open = false
+    }
+
+    BackHandler(enabled = open) { closeTray() }
+    if (open) Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = MaterialTheme.shapes.medium,
+    ) {
+        val scrollState = key(stage::class) { rememberScrollState() }
+        val scroll = if (stage is DraftWritingStage.Ready) Modifier else Modifier.verticalScroll(scrollState)
+        Column(Modifier.heightIn(max = trayHeight).then(scroll).padding(horizontal = 10.dp, vertical = 6.dp)) {
+            when (val shown = stage) {
+                DraftWritingStage.Actions -> if (online) {
+                    val snapshot = editor()
+                    Text(disclosure, style = MaterialTheme.typography.bodySmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        DraftWritingAction.entries.forEach { action ->
+                            val target = DraftWritingTarget.from(snapshot, action)
+                            TextButton(
+                                enabled = enabled && target.accepts(action),
+                                onClick = {
+                                    val selected = DraftWritingTarget.from(editor(), action)
+                                    if (selected.accepts(action)) {
+                                        if (action.input == null) start(DraftWritingStage.Pending(action, selected, ""))
+                                        else stage = DraftWritingStage.Prompt(action, selected)
+                                    }
+                                },
+                            ) { Text(stringResource(action.title)) }
+                        }
+                    }
+                    val selected = DraftWritingTarget.from(snapshot, DraftWritingAction.Polish).source
+                    if (selected.codePointCount(0, selected.length) > WritingSourceLimit) {
+                        Text(stringResource(R.string.writing_select_shorter), style = MaterialTheme.typography.bodySmall)
+                    }
+                } else Text(stringResource(R.string.core_ask_connect), style = MaterialTheme.typography.bodySmall)
+                is DraftWritingStage.Prompt -> {
+                    val sourceAvailable = shown.target.isSourceAvailable(editor().text)
+                    OutlinedTextField(
+                        value = shown.input,
+                        onValueChange = { if (it.codePointCount(0, it.length) <= shown.action.inputLimit) stage = shown.copy(input = it) },
+                        modifier = Modifier.fillMaxWidth().onFocusChanged { promptFocused = it.isFocused },
+                        label = { Text(stringResource(checkNotNull(shown.action.input))) },
+                        singleLine = shown.action == DraftWritingAction.Translate,
+                        maxLines = 2,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    )
+                    if (!sourceAvailable) {
+                        Text(stringResource(R.string.writing_reselect), style = MaterialTheme.typography.bodySmall)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { if (promptFocused) resumeWriting(); stage = DraftWritingStage.Actions }) {
+                            Text(stringResource(R.string.core_back))
+                        }
+                        TextButton(
+                            enabled = enabled && online && sourceAvailable && shown.input.isNotBlank(),
+                            onClick = {
+                                if (shown.target.isSourceAvailable(editor().text)) {
+                                    start(DraftWritingStage.Pending(shown.action, shown.target, shown.input.trim()))
+                                }
+                            },
+                        ) { Text(stringResource(R.string.writing_preview)) }
+                    }
                 }
-                val response = pluginApi(auth, resources).guarded { authorized() }.post(
-                    "/api/v1/plugins/ask/commands/ask",
-                    buildJsonObject {
-                        put("writing", buildJsonObject {
-                            put("action", action.wire)
-                            put("draft", target.source)
-                            if (action.input != null) put("instruction", input.trim())
-                        })
-                    },
-                )
-                if (authorized()) {
-                    result = response.string("text").takeIf { response.string("type") == "markdown" && it.isNotBlank() }
-                    if (result == null) error = resources.getString(R.string.writing_failed)
+                is DraftWritingStage.Pending -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.writing_generating), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { closeTray(); stage = DraftWritingStage.Actions }) { Text(stringResource(R.string.core_cancel)) }
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                if (authorized()) {
-                    if (failure is ApiException && failure.status == 401) model.reauthenticate.value = true
-                    error = if (failure is ApiException) pluginApiError(resources, failure, "ask")
-                        else resources.getString(R.string.writing_failed)
+                is DraftWritingStage.Ready -> {
+                    val current = editor()
+                    val replacement = shown.target.replacementIn(current.text)
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                        Text(shown.text, style = MaterialTheme.typography.bodyMedium)
+                        if (replacement == null && shown.target.start != shown.target.end) {
+                            Text(stringResource(R.string.writing_source_changed), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { closeTray(); stage = DraftWritingStage.Actions }) {
+                            Text(stringResource(R.string.writing_discard))
+                        }
+                        TextButton(
+                            enabled = enabled,
+                            onClick = {
+                                scope.launch {
+                                    if (!currentAuthority() || !currentEnabled || stage !== shown || !open) return@launch
+                                    val latest = currentEditor()
+                                    val range = shown.target.replacementIn(latest.text)
+                                    // The label may have changed while authorization was being checked.
+                                    if ((range == null) != (replacement == null)) return@launch
+                                    val edit = range ?: TextRange(latest.selection.max)
+                                    closeTray()
+                                    stage = DraftWritingStage.Actions
+                                    onApply(shown.text, edit.min, edit.max)
+                                }
+                            },
+                        ) { Text(stringResource(if (replacement == null) R.string.writing_insert else R.string.writing_apply)) }
+                    }
                 }
-            } finally {
-                running = false
+                is DraftWritingStage.Failed -> {
+                    val sourceAvailable = shown.pending.target.isSourceAvailable(editor().text)
+                    Text(
+                        if (sourceAvailable) shown.message else stringResource(R.string.writing_reselect),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { stage = DraftWritingStage.Actions }) {
+                            Text(stringResource(R.string.writing_tools))
+                        }
+                        TextButton(
+                            enabled = enabled && online && sourceAvailable,
+                            onClick = { if (shown.pending.target.isSourceAvailable(editor().text)) start(shown.pending) },
+                        ) {
+                            Text(stringResource(R.string.writing_try_again))
+                        }
+                    }
+                }
             }
         }
     }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(action.title)) },
-        text = {
-            Column(
-                Modifier.heightIn(max = 350.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (proposal != null) {
-                    Text(proposal, style = MaterialTheme.typography.bodyLarge)
-                } else {
-                    Text(
-                        if (host.isBlank()) stringResource(R.string.writing_disclosure)
-                        else stringResource(R.string.writing_disclosure_host, host),
-                    )
-                    action.input?.let { label ->
-                        OutlinedTextField(
-                            value = input,
-                            onValueChange = { if (it.codePointCount(0, it.length) <= action.inputLimit) input = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text(stringResource(label)) },
-                            enabled = !running,
-                            singleLine = action == DraftWritingAction.Translate,
-                            maxLines = 4,
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                        )
-                    }
-                    if (running) CircularProgressIndicator(Modifier.size(24.dp))
+    val iconLabel = stringResource(R.string.writing_tools)
+    val toolStatus = when (stage) {
+        is DraftWritingStage.Pending -> stringResource(R.string.writing_generating)
+        is DraftWritingStage.Ready -> stringResource(R.string.writing_ready)
+        is DraftWritingStage.Failed -> stringResource(R.string.writing_attention)
+        else -> null
+    }
+    toolbar {
+        IconButton(
+            enabled = enabled || open,
+            onClick = { if (open) closeTray() else open = true },
+            modifier = Modifier.size(48.dp).semantics {
+                if (toolStatus != null) {
+                    stateDescription = toolStatus
+                    liveRegion = LiveRegionMode.Polite
                 }
-                val notice = when {
-                    !current -> stringResource(R.string.writing_draft_changed)
-                    proposal == null && !online -> stringResource(R.string.core_ask_connect)
-                    else -> error
-                }
-                notice?.let {
-                    Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
+            },
+        ) {
+            BadgedBox(badge = {
+                if (!open && stage is DraftWritingStage.Ready) Badge()
+                if (!open && stage is DraftWritingStage.Failed) Badge(containerColor = MaterialTheme.colorScheme.error)
+            }) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(painterResource(R.drawable.ic_writing_tools), contentDescription = iconLabel)
+                    if (pending != null) CircularProgressIndicator(Modifier.size(32.dp), strokeWidth = 2.dp)
                 }
             }
-        },
-        confirmButton = {
-            val label = when {
-                proposal == null -> R.string.writing_preview
-                target.start == target.end -> R.string.writing_insert
-                target.start == 0 && target.end == target.original.length -> R.string.writing_replace_draft
-                else -> R.string.writing_replace_selection
-            }
-            TextButton(
-                enabled = current && !running && (proposal != null || online && (action.input == null || input.isNotBlank())),
-                onClick = {
-                    if (current && target.matches(editor())) {
-                        if (proposal == null) generate() else scope.launch {
-                            if (authorized() && target.matches(editor())) onApply(proposal) else onDismiss()
-                        }
-                    }
-                },
-            ) { Text(stringResource(label)) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.core_cancel)) } },
-    )
+        }
+    }
 }

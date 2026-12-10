@@ -1,5 +1,4 @@
 <resources>
-    <string name="writing_ai">KI</string>
     <string name="writing_tools">Schreibwerkzeuge</string>
     <string name="writing_polish">Überarbeiten</string>
     <string name="writing_develop">Ausarbeiten</string>
@@ -8,12 +7,17 @@
     <string name="writing_brief">Was möchtest du schreiben?</string>
     <string name="writing_language">Zielsprache</string>
     <string name="writing_preview">Vorschau erstellen</string>
-    <string name="writing_insert">Text einfügen</string>
+    <string name="writing_insert">An Cursorposition einfügen</string>
     <string name="writing_disclosure">Der Text für diese Aktion wird an dein KI-Modell gesendet.</string>
     <string name="writing_disclosure_host">Der Text für diese Aktion wird an %1$s gesendet.</string>
     <string name="writing_select_shorter">Wähle einen Abschnitt mit höchstens 2.500 Zeichen aus.</string>
-    <string name="writing_draft_changed">Der Entwurf wurde geändert. Öffne die Schreibwerkzeuge erneut.</string>
     <string name="writing_failed">Die Vorschau konnte nicht erstellt werden. Versuche es erneut.</string>
-    <string name="writing_replace_draft">Entwurf ersetzen</string>
-    <string name="writing_replace_selection">Auswahl ersetzen</string>
+    <string name="writing_generating">Vorschlag wird erstellt…</string>
+    <string name="writing_ready">Schreibvorschlag ist bereit</string>
+    <string name="writing_attention">Schreibwerkzeuge prüfen</string>
+    <string name="writing_apply">Vorschlag verwenden</string>
+    <string name="writing_discard">Verwerfen</string>
+    <string name="writing_try_again">Erneut versuchen</string>
+    <string name="writing_source_changed">Der ursprüngliche Abschnitt hat sich geändert. Du kannst den Vorschlag an der Cursorposition einfügen.</string>
+    <string name="writing_reselect">Der ursprüngliche Abschnitt hat sich geändert. Wähle ihn erneut aus, um fortzufahren.</string>
 </resources>

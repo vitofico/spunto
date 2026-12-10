@@ -139,8 +139,15 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
   await expect(
     page.getByRole("button", { name: "Carta", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
+  await page
+    .getByRole("button", { name: "Engraved edge", exact: true })
+    .click();
   await page.getByRole("button", { name: "Ardesia", exact: true }).click();
   await expect.poll(() => settings.theme).toBe("ardesia");
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-background",
+    "engraved-edge",
+  );
   await expect(
     page.getByRole("button", { name: "Carta", exact: true }),
   ).toHaveCount(0);
@@ -190,6 +197,7 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
     "spunto-red-ochre": "Red Ochre",
     ardesia: "Ardesia",
     salvia: "Salvia",
+    "spunto-prugna": "Prugna",
   })) {
     await page.getByRole("button", { name, exact: true }).click();
     for (const mode of ["light", "dark"]) {
@@ -223,54 +231,50 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
     "color",
     rgb(palettes["spunto-red-ochre"]!.dark!.accent!),
   );
-  // The compact print uses the gap after capture on narrow layouts.
-  const artwork = page.locator(
-    '.app[data-artwork-surface="true"] .composer.compact',
-  );
-  await expect(artwork).toBeVisible();
-  await expect
-    .poll(() =>
-      artwork.evaluate(
-        (element) => getComputedStyle(element, "::after").content,
-      ),
-    )
-    .not.toBe("none");
-  await expect
-    .poll(() =>
-      artwork.evaluate(
-        (element) => getComputedStyle(element, "::after").maskImage,
-      ),
-    )
-    .toContain("/spunto-ochre-print.webp");
-  await expect
-    .poll(() =>
-      artwork.evaluate(
-        (element) => getComputedStyle(element, "::after").opacity,
-      ),
-    )
-    .toBe("1");
-  await expect
-    .poll(() =>
-      artwork.evaluate(
-        (element) => getComputedStyle(element, "::after").backgroundColor,
-      ),
-    )
-    .toBe(rgb(palettes["spunto-red-ochre"]!.dark!.accent!));
+  const backdrop = page.locator('.app[data-artwork-surface="true"]');
+  const capture = backdrop.locator(".composer.compact");
+  await expect(capture).toBeVisible();
   expect(
-    await artwork.evaluate((element) => {
-      const capture = element.getBoundingClientRect();
-      const print = getComputedStyle(element, "::after");
-      const top = capture.top + parseFloat(print.top);
-      const notes = document
-        .querySelector(".note-pane")!
-        .getBoundingClientRect();
-      return (
-        top >= capture.bottom && top + parseFloat(print.height) < notes.top
-      );
-    }),
-  ).toBe(true);
+    await capture.evaluate(
+      (element) => getComputedStyle(element, "::after").content,
+    ),
+  ).toBe("none");
+  await expect(backdrop.locator(".note-pane")).toHaveCSS(
+    "background-color",
+    rgb(palettes["spunto-red-ochre"]!.dark!.raised!),
+  );
+  const artwork = () =>
+    backdrop.evaluate((element) => {
+      const art = getComputedStyle(element, "::before");
+      return {
+        position: art.position,
+        mask: art.maskImage,
+        accent: art.backgroundColor,
+        height: Number.parseFloat(art.height),
+      };
+    });
+  await expect.poll(artwork).toMatchObject({
+    position: "fixed",
+    mask: expect.stringContaining("/spunto-engraved-edge.svg"),
+    accent: rgb(palettes["spunto-red-ochre"]!.dark!.accent!),
+    height: 844,
+  });
   await page.screenshot({
     path: test.info().outputPath("live-theme-mobile.png"),
     fullPage: true,
+  });
+  await page.setViewportSize({ width: 390, height: 480 });
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        window.scrollTo(0, 500);
+        return window.scrollY;
+      }),
+    )
+    .toBeGreaterThan(0);
+  await expect.poll(artwork).toMatchObject({
+    position: "fixed",
+    mask: expect.stringContaining("/spunto-engraved-edge.svg"),
+    height: 480,
   });
 });

@@ -1811,15 +1811,8 @@ mark[data-match] {
 }
 
 :root {
-  --ochre-print-mask: url("/spunto-ochre-print.webp") center / contain no-repeat;
-  --ochre-print-width: min(48vw, 230px);
-  --ochre-print-top: 62%;
-}
-@media (min-width: 1024px) {
-  :root {
-    --ochre-print-width: min(22vw, 350px);
-    --ochre-print-top: clamp(72px, 18vh, 185px);
-  }
+  --engraved-edge-mask: url("/spunto-engraved-edge.svg") right top / 100% 100%
+    no-repeat;
 }
 .app,
 .auth {
@@ -1839,33 +1832,19 @@ mark[data-match] {
   pointer-events: none;
   z-index: -1;
 }
-:root[data-theme="spunto-red-ochre"]:not([data-background="plain"])
+:root[data-background="engraved-edge"]
   .app[data-artwork-surface="true"]::before,
-:root[data-theme="spunto-red-ochre"]:not([data-background="plain"])
-  .auth::after {
-  inset: var(--ochre-print-top) 0 auto auto;
-  width: var(--ochre-print-width);
-  height: auto;
-  aspect-ratio: 560 / 212;
-  mask: var(--ochre-print-mask);
+:root[data-background="engraved-edge"] .auth::after {
+  width: min(55vw, 760px);
+  mask: var(--engraved-edge-mask);
   opacity: 1;
 }
 @media (max-width: 1023px) {
-  :root[data-theme="spunto-red-ochre"]:not([data-background="plain"])
-    .app[data-home="true"]:has(.composer.compact)::before {
-    content: none;
-  }
-  :root[data-theme="spunto-red-ochre"]:not([data-background="plain"])
-    .app[data-home="true"]
-    .composer.compact::after {
-    content: "";
-    position: absolute;
-    inset: calc(100% + 6px) -12px auto auto;
-    width: min(41vw, 140px);
-    aspect-ratio: 560 / 212;
-    background: var(--accent);
-    mask: var(--ochre-print-mask);
-    pointer-events: none;
+  :root[data-background="engraved-edge"]
+    .app[data-artwork-surface="true"]::before,
+  :root[data-background="engraved-edge"] .auth::after {
+    width: min(112vw, 620px);
+    right: -25vw;
   }
 }
 :root:not([data-background="plain"]) .entry,
@@ -1875,7 +1854,7 @@ mark[data-match] {
 }
 .background-choices {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--s-12);
   margin-bottom: var(--s-24);
 }
@@ -1883,28 +1862,37 @@ mark[data-match] {
   display: grid;
   justify-content: stretch;
   gap: var(--s-8);
-  padding: var(--s-12);
+  padding: var(--s-8);
   border: 1px solid var(--rule);
   border-radius: var(--r-12);
   background: var(--raised);
   color: var(--ink);
   text-align: start;
+  overflow-wrap: anywhere;
 }
 .background-choice[aria-pressed="true"] {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  border-color: var(--accent);
+}
+.background-choice-label {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s-4);
+}
+.background-choice-label [aria-hidden] {
+  color: var(--accent);
+  font-weight: 700;
 }
 .background-preview {
   width: 100%;
   min-width: 0;
   position: relative;
   display: block;
-  height: 112px;
+  height: 80px;
   background: var(--paper);
   overflow: hidden;
   border-radius: var(--r-8);
 }
-.background-preview.artwork::before {
+.background-preview:is(.woodgrain, .engraved-edge)::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -1912,14 +1900,10 @@ mark[data-match] {
   mask: url("/spunto-woodgrain-mask.svg") right center / 100% 100% no-repeat;
   opacity: 0.32;
 }
-:root[data-theme="spunto-red-ochre"] .background-preview.artwork::before {
-  inset: 14% 0 auto auto;
-  width: min(82%, 160px);
-  aspect-ratio: 560 / 212;
-  mask: var(--ochre-print-mask);
+.background-preview.engraved-edge::before {
+  mask: var(--engraved-edge-mask);
   opacity: 1;
 }
-
 :root:not([data-background="plain"]) .empty {
   background: var(--paper);
 }

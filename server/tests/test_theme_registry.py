@@ -156,7 +156,13 @@ async def test_public_css_owner_preferences_manifest_and_safe_ssr(server, tmp_pa
     ).status_code == 403
     manifest = await server.client.get("/api/v1/plugins/manifest")
     assert manifest.json()["theme"]["accent"] == "extra"
-    assert len(manifest.json()["theme_catalog"]) == 4
+    assert [card["id"] for card in manifest.json()["theme_catalog"]] == [
+        "spunto-red-ochre",
+        "ardesia",
+        "salvia",
+        "spunto-prugna",
+        "operator-paper",
+    ]
     web = tmp_path / "web"
     web.mkdir()
     (web / "index.html").write_text("<html><head></head><body></body></html>")

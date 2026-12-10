@@ -4,8 +4,9 @@
  <string name="application_id" translatable="false">io.theficos.spunto</string>
  <string name="settings_background_style">Background style</string>
  <string name="settings_background_plain">Plain</string>
- <string name="settings_background_artwork">Artwork</string>
- <string name="settings_background_help">Choose plain paper or artwork from your palette. This choice stays on this phone.</string>
+ <string name="settings_background_woodgrain">Woodgrain</string>
+ <string name="settings_background_engraved_edge">Engraved edge</string>
+ <string name="settings_background_help">Choose a background for any colour theme. Saved on this phone.</string>
   <string name="settings_plugin_thinking_desk_name">Thinking desk</string>
   <string name="settings_plugin_thinking_desk_description">Follow your thinking over time and combine selected notes into new ideas.</string>
   <string name="settings_thinking_desk_command">Thinking desk</string>

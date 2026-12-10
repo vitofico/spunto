@@ -80,7 +80,7 @@ test("the complete wordmark follows every theme accent, including the collapsed 
   ).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute(
     "data-background",
-    "artwork",
+    "woodgrain",
   );
   const ambient = () =>
     page
@@ -97,10 +97,10 @@ test("the complete wordmark follows every theme accent, including the collapsed 
   await expect(
     page.getByRole("button", { name: "Plain", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
-  await page.getByRole("button", { name: "Artwork", exact: true }).click();
+  await page.getByRole("button", { name: "Woodgrain", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute(
     "data-background",
-    "artwork",
+    "woodgrain",
   );
   const settingsSurface = page.locator("main section");
   const paper = await page.evaluate(() => {

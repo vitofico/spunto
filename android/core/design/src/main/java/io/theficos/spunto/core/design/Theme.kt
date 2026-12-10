@@ -106,7 +106,7 @@ fun applyDeviceTheme(preferences:SharedPreferences,theme:String?,accent:String?,
 }
 
 fun tokenColor(value: String) = Color(value.removePrefix("#").toLong(16) or 0xff000000L)
-internal val LocalSpuntoTheme = compositionLocalOf<String?> { null }
+private val LocalSpuntoTheme = compositionLocalOf { false }
 private val spuntoShapes=Shapes(extraSmall=RoundedCornerShape(6.dp),small=RoundedCornerShape(10.dp),medium=RoundedCornerShape(16.dp),large=RoundedCornerShape(22.dp),extraLarge=RoundedCornerShape(28.dp))
 private tailrec fun Context.activity():Activity? = when(this) { is Activity -> this; is ContextWrapper -> baseContext.activity(); else -> null }
 fun useDarkSystemBarIcons(background:Color):Boolean = background.luminance()>0.1791288f
@@ -148,7 +148,7 @@ fun paletteColorScheme(values:Map<String,String>,dark:Boolean,pureBlack:Boolean=
   if(black) neutral.copy(background=Color.Black,surface=Color.Black,surfaceTint=Color.Black,surfaceVariant=Color.Black,surfaceContainer=scheme.surfaceContainer,surfaceContainerLowest=scheme.surfaceContainerLowest,surfaceContainerLow=scheme.surfaceContainerLow,surfaceContainerHigh=Color.Black,surfaceContainerHighest=Color.Black,surfaceBright=scheme.surfaceBright,surfaceDim=Color.Black) else neutral
  } else scheme
  val view=LocalView.current
- if(LocalSpuntoTheme.current==null && !view.isInEditMode) SideEffect {
+ if(!LocalSpuntoTheme.current && !view.isInEditMode) SideEffect {
   context.activity()?.window?.let { window -> WindowCompat.getInsetsController(window,view).apply {
    isAppearanceLightStatusBars=useDarkSystemBarIcons(dynamic.background)
    isAppearanceLightNavigationBars=useDarkSystemBarIcons(dynamic.background)
@@ -157,8 +157,8 @@ fun paletteColorScheme(values:Map<String,String>,dark:Boolean,pureBlack:Boolean=
  val face=readingFace.ifEmpty { preferences.getString("reading-face","serif").orEmpty() };val size=readingSize.ifEmpty { preferences.getString("reading-size","M").orEmpty() }
  val type=remember(face,size) { spuntoType(face,size) }
  val roles=remember(values,selected,dark) { spuntoColorRoles(values,builtInTokens[selected]?.get(if(dark) "dark" else "light")) }
- val background=normalizedBackgroundStyle(backgroundStyle.ifEmpty { preferences.getString("background-style","artwork").orEmpty() })
- CompositionLocalProvider(LocalSpuntoBackground provides background,LocalSpuntoTheme provides selected,LocalSpuntoType provides type,LocalSpuntoColors provides roles) {
+ val background=normalizedBackgroundStyle(backgroundStyle.ifEmpty { preferences.getString("background-style",null).orEmpty() })
+ CompositionLocalProvider(LocalSpuntoBackground provides background,LocalSpuntoTheme provides true,LocalSpuntoType provides type,LocalSpuntoColors provides roles) {
   MaterialTheme(colorScheme=dynamic,typography=spuntoMaterialTypography,shapes=spuntoShapes,content=content)
  }
 }

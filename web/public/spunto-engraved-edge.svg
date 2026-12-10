@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1120" viewBox="0 0 800 1120" preserveAspectRatio="none">
+  <defs>
+    <path id="diagonal" d="M947-80H798C780 24 774 88 743 186c-30 98-86 215-158 311-40 54-66 89-79 161-19 108-65 173-122 253-41 57-97 131-153 232l144 16c43-95 95-165 148-251 45-73 88-162 117-261 21-74 53-112 102-183C864 291 937 135 947-80Z"/>
+    <clipPath id="engraved"><use href="#diagonal"/></clipPath>
+    <linearGradient id="impression" x1="0" x2="0.31" y1="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#fff" stop-opacity=".07"/>
+      <stop offset=".37" stop-color="#fff" stop-opacity=".24"/>
+      <stop offset=".72" stop-color="#fff" stop-opacity=".17"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".11"/>
+    </linearGradient>
+    <filter id="fibres" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency=".025 .13" numOctaves="3" seed="31" result="fibres"/>
+      <feColorMatrix in="fibres" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  .46 .46 .46 0 -.31" result="paper"/>
+      <feComposite in="paper" in2="SourceGraphic" operator="in"/>
+    </filter>
+  </defs>
+  <use href="#diagonal" fill="url(#impression)"/>
+  <use href="#diagonal" fill="#fff" filter="url(#fibres)" opacity=".34"/>
+  <g clip-path="url(#engraved)" fill="none" stroke="#fff" stroke-linecap="round">
+    <path opacity=".36" stroke-width="2.1" d="M818-22c-30 193-63 276-129 397-67 121-155 188-179 308-28 151-101 217-226 439"/>
+    <path opacity=".24" stroke-width="1.25" d="M833-14c-32 174-66 283-137 406-61 106-151 192-172 292-35 166-119 257-230 453"/>
+    <path opacity=".32" stroke-width="1.6" d="M850-18c-27 192-74 316-152 444-56 91-136 167-161 277-35 145-122 262-222 434"/>
+    <path opacity=".23" stroke-width="1" d="M865-9c-35 226-74 322-166 462-49 74-128 158-146 249-31 152-110 255-222 437"/>
+    <path opacity=".32" stroke-width="2" d="M883-17c-16 203-88 343-173 481-56 90-119 143-138 226-43 186-139 294-228 456"/>
+    <path opacity=".20" stroke-width="1.4" d="M900-4c-20 177-68 308-157 459-91 151-130 178-147 255-37 162-148 308-229 437"/>
+    <path opacity=".31" stroke-width="1.45" d="M919-17c-11 184-72 328-165 483-69 116-122 162-141 251-33 153-129 278-217 420"/>
+    <path opacity=".24" stroke-width="1" d="M934 16c-16 193-83 326-165 467-67 115-115 164-138 258-30 126-104 229-164 330"/>
+    <path opacity=".29" stroke-width="1.5" d="M756 138c-38 144-105 274-187 368-46 54-72 102-88 188-12 70-41 128-90 201-42 63-104 137-152 222"/>
+    <path opacity=".28" stroke-width=".85" d="M767 181c-40 135-110 272-187 359-45 51-71 101-83 166-19 95-48 137-97 222-31 53-90 123-135 205"/>
+    <path opacity=".18" stroke-width="1.5" d="M661 418c-62 91-124 142-140 238-20 101-67 184-112 263"/>
+    <path opacity=".27" stroke-width="1.15" d="M727 456c-31 55-70 89-100 132-28 39-41 78-54 123-14 52-43 125-68 167"/>
+  </g>
+</svg>

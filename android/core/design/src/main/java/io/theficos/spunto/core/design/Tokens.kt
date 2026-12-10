@@ -9,7 +9,7 @@ val builtInThemes = listOf(
  ThemeChoice("salvia","Salvia","Sage paper, a green accent."),
  ThemeChoice("corallo","Corallo","Coral and rose, with deep wine ink.",retired=true),
  ThemeChoice("elettrica","Elettrica","Electric blue and violet, with lavender light.",retired=true),
- ThemeChoice("spunto-prugna","Prugna","Plum ink and soft peach.",retired=true),
+ ThemeChoice("spunto-prugna","Prugna","Plum ink and soft peach."),
 )
 val defaultTheme = builtInThemes.first()
 val builtInTokens: Map<String, Map<String, Map<String, String>>> = mapOf(

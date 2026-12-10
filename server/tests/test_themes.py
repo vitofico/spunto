@@ -67,6 +67,9 @@ async def test_new_default_and_saved_retired_selections_survive_fresh_html(serve
     assert 'data-theme="spunto-red-ochre"' in (await server.client.get("/")).text
     async with server.services.store.read() as conn:
         assert not await conn.execute_fetchall("SELECT value FROM setting WHERE key='theme'")
+    offered = ["spunto-red-ochre", "ardesia", "salvia", "spunto-prugna"]
+    manifest = (await server.client.get("/api/v1/plugins/manifest")).json()
+    assert [card["id"] for card in manifest["theme_catalog"]] == offered
     for theme in ("carta", "corallo", "elettrica", "spunto-prugna"):
         changed = await server.client.put(
             "/api/v1/settings", json={"theme": theme}, headers={"Origin": PUBLIC_URL}
@@ -76,11 +79,7 @@ async def test_new_default_and_saved_retired_selections_survive_fresh_html(serve
         assert f'data-theme="{theme}"' in (await server.client.get("/")).text
         manifest = (await server.client.get("/api/v1/plugins/manifest")).json()
         assert manifest["theme"] == theme_manifest(theme)
-        assert [card["id"] for card in manifest["theme_catalog"]] == [
-            "spunto-red-ochre",
-            "ardesia",
-            "salvia",
-        ]
+        assert [card["id"] for card in manifest["theme_catalog"]] == offered
     cookie = quote(json.dumps({"theme": "corallo", "mode": "dark"}))
     assert (
         'data-theme="corallo"'

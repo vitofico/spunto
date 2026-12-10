@@ -2,8 +2,9 @@
  <string name="new_note">Nueva nota</string>
  <string name="settings_background_style">Estilo de fondo</string>
  <string name="settings_background_plain">Liso</string>
- <string name="settings_background_artwork">Ilustrado</string>
- <string name="settings_background_help">Elige papel liso o la ilustración de tu paleta. La elección se guarda en este teléfono.</string>
+ <string name="settings_background_woodgrain">Veta de madera</string>
+ <string name="settings_background_engraved_edge">Borde grabado</string>
+ <string name="settings_background_help">Elige un fondo para cualquier tema de color. La elección se guarda en este teléfono.</string>
   <string name="settings_plugin_thinking_desk_name">Mesa de ideas</string>
   <string name="settings_plugin_thinking_desk_description">Sigue cómo cambia tu pensamiento y combina notas elegidas para crear ideas.</string>
   <string name="settings_thinking_desk_command">Mesa de ideas</string>

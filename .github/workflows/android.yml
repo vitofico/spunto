@@ -110,7 +110,7 @@ jobs:
       - uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4
         with:
           packages: "platform-tools platforms;android-35 build-tools;34.0.0"
-      - name: Reclaim unused hosted .NET SDK space
+      - name: Assemble native APKs while provisioning the emulator
         run: |
           set -euo pipefail
           test "${GITHUB_ACTIONS:-}" = true
@@ -118,14 +118,19 @@ jobs:
           test "${RUNNER_OS:-}" = Linux
           test -d /usr/share/dotnet
           test ! -L /usr/share/dotnet
+
+          # Only assembly uses the runner's additional workers. Stop it on
+          # setup errors and require a successful build before starting ADB.
+          ./gradlew --no-daemon --max-workers=4 --parallel --no-watch-fs :app:assembleDebug :app:assembleDebugAndroidTest &
+          build_pid=$!
+          trap 'kill "$build_pid" 2>/dev/null || true' EXIT
+
           du -sh /usr/share/dotnet
           df -h "$RUNNER_TEMP"
           sudo rm -rf --one-file-system -- /usr/share/dotnet
           test ! -e /usr/share/dotnet
           df -h "$RUNNER_TEMP"
-      - name: Enable emulator acceleration
-        run: |
-          set -euo pipefail
+
           export ANDROID_AVD_HOME="$RUNNER_TEMP/spunto-avd"
           mkdir -p "$ANDROID_AVD_HOME"
           printf 'ANDROID_AVD_HOME=%s\n' "$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
@@ -148,8 +153,9 @@ jobs:
           avdmanager list avd 2>&1 | tee -a "$RUNNER_TEMP/spunto-emulator-checks.log"
           "$ANDROID_HOME/emulator/emulator" -list-avds | tee "$RUNNER_TEMP/spunto-avds.log"
           grep -Fx spunto-ci "$RUNNER_TEMP/spunto-avds.log"
-      - name: Installable APKs for native integration
-        run: ./gradlew --no-daemon --max-workers=2 --no-parallel --no-watch-fs :app:assembleDebug :app:assembleDebugAndroidTest
+
+          wait "$build_pid"
+          trap - EXIT
       - name: Native capture and Room integration
         run: |
           set -euo pipefail

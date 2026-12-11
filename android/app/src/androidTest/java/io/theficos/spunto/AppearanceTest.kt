@@ -24,10 +24,12 @@ class AppearanceTest {
   compose.onNodeWithText("Only on this phone").assertIsOff()
   compose.onNodeWithText("Every device uses Corallo. Change it for all devices in the web app.").assertIsDisplayed()
   compose.onNode(hasScrollAction()).performScrollToNode(hasText("Salvia"))
-  compose.onNodeWithText("Corallo").assertIsDisplayed()
-  compose.onNodeWithText("Elettrica").assertDoesNotExist()
-  compose.onNodeWithText("Salvia").performClick()
-  compose.runOnIdle { assertEquals("salvia",theme.value);assertTrue(override.value);assertEquals("dark",mode.value) }
+  compose.onNodeWithText("Using Corallo").assertIsDisplayed()
+  compose.onNodeWithText("Corallo").assertDoesNotExist()
+  compose.onNodeWithText("Carta").performClick()
+  compose.runOnIdle { assertEquals("carta",theme.value);assertTrue(override.value);assertEquals("dark",mode.value) }
+  compose.onNodeWithText("Elettrica").performClick()
+  compose.runOnIdle { assertEquals("elettrica",theme.value);assertTrue(override.value);assertEquals("dark",mode.value) }
   compose.onNode(hasScrollAction()).performScrollToNode(hasText("Only on this phone"))
   compose.onNodeWithText("Only on this phone").assertIsOn().performClick()
   compose.runOnIdle { assertEquals("corallo",theme.value);assertFalse(override.value);assertEquals("dark",mode.value) }

@@ -27,10 +27,11 @@ data class ThemeCard(
  val accents:List<ThemeAccent> = emptyList(),val description:String="",val localProblem:ThemeLocalProblem?=null
 ) {
  val available get()=status=="available"
+ val retired get()=id in retiredThemeIds
 }
 fun themeAccentChoices(card:ThemeCard?):List<AccentChoice> = if(card?.available==true && card.accents.isNotEmpty()) listOf(AccentChoice(null,"Default"))+card.accents.map { AccentChoice(it.id,it.name) } else emptyList()
 data class ThemeCatalog(val cards:List<ThemeCard>,val authoritative:Boolean=true) {
- fun offered(active:String)=cards.filter { it.id==active || it.id !in retiredThemeIds }
+ fun offered()=cards.filterNot { it.retired }
 }
 data class ThemePalette(val id:String,val accent:String?=null,val tokens:Int=1,val light:Map<String,String>,val dark:Map<String,String>) {
  fun mode(darkMode:Boolean)=if(darkMode) dark else light

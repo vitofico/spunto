@@ -32,7 +32,7 @@ import io.theficos.spunto.core.design.SpuntoType
 internal const val WhatsNewRoute = "whats-new"
 internal const val WhatsNewSeenKey = "latest-seen"
 // Advance this ID when adding the next group of updates.
-private const val latestUpdate = "2026-12-artwork-choices"
+private const val latestUpdate = "2026-12-six-palettes"
 
 internal fun whatsNewPreferences(context: Context) =
     context.applicationContext.getSharedPreferences(WhatsNewRoute, Context.MODE_PRIVATE)

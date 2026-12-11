@@ -77,6 +77,7 @@
     <string name="settings_serif">Con grazie</string>
     <string name="settings_text_size">Testo %1$s, dimensione %2$s</string>
     <string name="settings_theme">Tema</string>
+    <string name="settings_using_theme">In uso: %1$s</string>
     <string name="settings_only_on_this_phone">Solo su questo telefono</string>
     <string name="settings_other_devices_use">Gli altri dispositivi usano %1$s.</string>
     <string name="settings_every_device_uses_change_it_for_all">Tutti i dispositivi usano %1$s. Cambialo per tutti nell’app web.</string>

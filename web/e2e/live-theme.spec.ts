@@ -14,7 +14,7 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
   // Every palette/mode check visits Appearance and the library header.
   test.setTimeout(120_000);
   let settings = {
-    theme: "carta",
+    theme: "corallo",
     plugin_order: [],
     hidden_views: [],
     hidden_mcp_tools: [],
@@ -128,7 +128,7 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
     return json({});
   });
   await page.goto("/settings/appearance");
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "carta");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "corallo");
   await expect
     .poll(() =>
       page.locator(".app").evaluate((element) => {
@@ -136,9 +136,10 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
       }),
     )
     .toContain("/spunto-woodgrain-mask.svg");
+  await expect(page.getByText("Using Corallo", { exact: true })).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Carta", exact: true }),
-  ).toHaveAttribute("aria-pressed", "true");
+    page.getByRole("button", { name: "Corallo", exact: true }),
+  ).toHaveCount(0);
   await page
     .getByRole("button", { name: "Engraved edge", exact: true })
     .click();
@@ -148,9 +149,7 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
     "data-background",
     "engraved-edge",
   );
-  await expect(
-    page.getByRole("button", { name: "Carta", exact: true }),
-  ).toHaveCount(0);
+  await expect(page.getByText("Using Corallo", { exact: true })).toHaveCount(0);
   await expect(
     page.locator(".rail-heading .wordmark > span:last-child"),
   ).toHaveCSS("color", rgb(palettes.ardesia!.light!.accent!));
@@ -195,8 +194,10 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
       .click();
   for (const [id, name] of Object.entries({
     "spunto-red-ochre": "Red Ochre",
+    carta: "Carta",
     ardesia: "Ardesia",
     salvia: "Salvia",
+    elettrica: "Elettrica",
     "spunto-prugna": "Prugna",
   })) {
     await page.getByRole("button", { name, exact: true }).click();

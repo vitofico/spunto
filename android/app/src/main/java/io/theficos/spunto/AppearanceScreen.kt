@@ -81,11 +81,12 @@ internal fun applyWindowNightMode(context:Context,mode:String) {
   }
   item {
    SettingsSection(resources.getString(R.string.settings_theme))
+   if(selectedCard?.retired==true) Text(resources.getString(R.string.settings_using_theme,selectedCard.name),Modifier.padding(horizontal=SpuntoSpacing.s20),style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=SpuntoSpacing.s20,vertical=SpuntoSpacing.s8)) {
     // Three cards across at ordinary phone widths; narrow windows retain readable names.
     val gap=SpuntoSpacing.s8;val columns=if(maxWidth<300.dp) 2 else 3;val width=(maxWidth-gap*(columns-1))/columns-1.dp
     FlowRow(Modifier.selectableGroup(),horizontalArrangement=Arrangement.spacedBy(gap),verticalArrangement=Arrangement.spacedBy(gap),maxItemsInEachRow=columns) {
-     catalog.offered(theme).forEach { card -> ThemeChoiceCard(card,theme==card.id && card.available,if(card.available) resolveThemeSelection(card.id,if(theme==card.id) accent else null,catalog).mode(dark) else null,Modifier.width(width),backgroundStyle) { onTheme(card.id) } }
+     catalog.offered().forEach { card -> ThemeChoiceCard(card,theme==card.id && card.available,if(card.available) resolveThemeSelection(card.id,if(theme==card.id) accent else null,catalog).mode(dark) else null,Modifier.width(width),backgroundStyle) { onTheme(card.id) } }
     }
    }
    if(onUseInstance!=null || themeOverride || accentChoices.isNotEmpty() && onAccent!=null) AppearanceGroup(Modifier.padding(top=SpuntoSpacing.s8)) {

@@ -67,9 +67,19 @@ it("preserves saved retired palettes and offers only current choices when switch
   );
   const first = render(view());
   const user = userEvent.setup();
-  for (const name of ["Red Ochre", "Ardesia", "Salvia", "Prugna"])
+  for (const name of [
+    "Red Ochre",
+    "Carta",
+    "Ardesia",
+    "Salvia",
+    "Elettrica",
+    "Prugna",
+  ])
     expect(screen.getByRole("button", { name })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /Carta|Corallo/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Corallo" })).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Elettrica", pressed: true }),
+  ).toBeTruthy();
   expect(document.documentElement.dataset.theme).toBe("elettrica");
   expect(readBackgroundStyle()).toBe("woodgrain");
   await user.click(screen.getByRole("button", { name: "Engraved edge" }));
@@ -100,7 +110,11 @@ it("preserves saved retired palettes and offers only current choices when switch
   expect(readDeviceAppearance().theme).toBeUndefined();
   expect(document.documentElement.dataset.theme).toBe("corallo");
   expect(document.documentElement.dataset.mode).toBe("dark");
-  expect(screen.queryByRole("button", { name: /Elettrica/ })).toBeNull();
+  expect(screen.getByText("Using Corallo")).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Elettrica", pressed: false }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Corallo" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Prugna" }));
   await waitFor(() =>
     expect(save).toHaveBeenCalledWith({ theme: "spunto-prugna" }),
@@ -108,9 +122,7 @@ it("preserves saved retired palettes and offers only current choices when switch
   await waitFor(() =>
     expect(document.documentElement.dataset.theme).toBe("spunto-prugna"),
   );
-  expect(
-    screen.queryByRole("button", { name: /Carta|Corallo|Elettrica/ }),
-  ).toBeNull();
+  expect(screen.queryByText("Using Corallo")).toBeNull();
   expect(readBackgroundStyle()).toBe("engraved-edge");
   expect(document.documentElement.dataset.background).toBe("engraved-edge");
   client.clear();

@@ -4,11 +4,11 @@ import androidx.compose.ui.unit.dp
 data class ThemeChoice(val id:String,val name:String,val description:String,val retired:Boolean=false)
 val builtInThemes = listOf(
  ThemeChoice("spunto-red-ochre","Red Ochre","Chalk paper and a red earth accent."),
- ThemeChoice("carta","Carta","Warm paper, a rust accent.",retired=true),
+ ThemeChoice("carta","Carta","Warm paper, a rust accent."),
  ThemeChoice("ardesia","Ardesia","Cool slate, a blue accent."),
  ThemeChoice("salvia","Salvia","Sage paper, a green accent."),
  ThemeChoice("corallo","Corallo","Coral and rose, with deep wine ink.",retired=true),
- ThemeChoice("elettrica","Elettrica","Electric blue and violet, with lavender light.",retired=true),
+ ThemeChoice("elettrica","Elettrica","Electric blue and violet, with lavender light."),
  ThemeChoice("spunto-prugna","Prugna","Plum ink and soft peach."),
 )
 val defaultTheme = builtInThemes.first()

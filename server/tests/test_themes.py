@@ -67,7 +67,7 @@ async def test_new_default_and_saved_retired_selections_survive_fresh_html(serve
     assert 'data-theme="spunto-red-ochre"' in (await server.client.get("/")).text
     async with server.services.store.read() as conn:
         assert not await conn.execute_fetchall("SELECT value FROM setting WHERE key='theme'")
-    offered = ["spunto-red-ochre", "ardesia", "salvia", "spunto-prugna"]
+    offered = ["spunto-red-ochre", "carta", "ardesia", "salvia", "elettrica", "spunto-prugna"]
     manifest = (await server.client.get("/api/v1/plugins/manifest")).json()
     assert [card["id"] for card in manifest["theme_catalog"]] == offered
     for theme in ("carta", "corallo", "elettrica", "spunto-prugna"):

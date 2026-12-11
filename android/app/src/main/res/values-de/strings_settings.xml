@@ -77,6 +77,7 @@
     <string name="settings_serif">Mit Serifen</string>
     <string name="settings_text_size">Schrift %1$s, Größe %2$s</string>
     <string name="settings_theme">Design</string>
+    <string name="settings_using_theme">%1$s wird verwendet</string>
     <string name="settings_only_on_this_phone">Nur auf diesem Telefon</string>
     <string name="settings_other_devices_use">Andere Geräte verwenden %1$s.</string>
     <string name="settings_every_device_uses_change_it_for_all">Alle Geräte verwenden %1$s. Ändere es für alle Geräte in der Web-App.</string>

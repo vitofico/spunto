@@ -73,7 +73,7 @@ Thinking desk, context-pack and decision-journal commands require a connection. 
 
 ## Make it your own
 
-Open **Settings → Appearance** to choose **Red Ochre**, **Ardesia**, **Salvia** or **Prugna**. Red Ochre is the default for new setups. A saved Carta, Corallo or Elettrica selection still works. In the web app, select **System**, **Light** or **Dark** independently of the palette. Use **Use a different theme on this device** for a browser-specific palette. With that switch off, the palette follows your instance setting.
+Open **Settings → Appearance** to choose **Red Ochre**, **Carta**, **Ardesia**, **Salvia**, **Elettrica**, or **Prugna**. Red Ochre is the default for new setups. A saved Corallo selection still works. In the web app, select **System**, **Light** or **Dark** independently of the palette. Use **Use a different theme on this device** for a browser-specific palette. With that switch off, the palette follows your instance setting.
 
 <p align="center">
   <a href="docs/assets/web-timeline-salvia.png"><img src="docs/assets/web-timeline-salvia.png" width="49%" alt="The same saved Darth Vader notes in Salvia, with the Plain background selected"></a>

@@ -9,8 +9,8 @@ import org.junit.rules.Timeout
 class PaletteTest {
  @get:Rule val timeout=Timeout(10,TimeUnit.MINUTES)
  @Test fun builtInCatalogChoicesHaveBothAccessibleModes() {
-  assertEquals(listOf("spunto-red-ochre","ardesia","salvia","spunto-prugna"),ThemeCatalog(builtInThemeCards).offered(defaultTheme.id).map { it.id })
-  assertEquals(listOf("spunto-red-ochre","carta","ardesia","salvia","spunto-prugna"),ThemeCatalog(builtInThemeCards).offered("carta").map { it.id })
+  assertEquals(listOf("spunto-red-ochre","carta","ardesia","salvia","elettrica","spunto-prugna"),ThemeCatalog(builtInThemeCards).offered().map { it.id })
+  assertEquals("corallo",resolveThemeSelection("corallo",null,ThemeCatalog(builtInThemeCards)).id)
   assertEquals(builtInTokens.keys,builtInThemes.map { it.id }.toSet())
   builtInTokens.forEach { (id,modes) -> assertEquals(setOf("light","dark"),modes.keys);modes.forEach { (mode,palette) -> assertEquals("$id $mode",emptyList<String>(),paletteErrors(palette)) } }
  }

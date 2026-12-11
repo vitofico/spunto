@@ -65,6 +65,10 @@ jobs:
           done
           curl -sf http://127.0.0.1:18085/readyz >/dev/null
       - name: Unit tests, real server sync, lint and installable APKs
+        # Robolectric resolves Android SDK jars outside Gradle. Use the same
+        # Central mirror as settings.gradle.kts for these runtime downloads.
+        env:
+          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2
         run: >-
           ../scripts/check-ci android
           -PspuntoIntegrationUrl=http://127.0.0.1:18085

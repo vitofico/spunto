@@ -109,8 +109,70 @@ jobs:
       release_date: ${{ needs.plan.outputs.date }}
       release_tree: ${{ needs.plan.outputs.tree }}
 
+  # Two independent, unsigned builds of the planned tree. Only release can
+  # access the signing key, after every required check has passed.
+  apk:
+    needs: plan
+    if: needs.plan.outputs.ready == 'true' && needs.plan.outputs.publish_android == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [candidate, reproduction]
+    outputs:
+      candidate: ${{ steps.digest.outputs.candidate }}
+      reproduction: ${{ steps.digest.outputs.reproduction }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.plan.outputs.source }}
+      - name: Verify the planned release source
+        env:
+          RELEASE_DATE: ${{ needs.plan.outputs.date }}
+          RELEASE_TREE: ${{ needs.plan.outputs.tree }}
+        run: bash "$GITHUB_WORKSPACE/scripts/release-source.sh" "$RELEASE_DATE" "$RELEASE_TREE"
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@4c125117fe7c5aed11272ec4213f602f012f89f2 # v5
+        with:
+          cache-read-only: true
+      - uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;34.0.0"
+      - name: Build clean unsigned APK
+        working-directory: android
+        run: |
+          tasks=(:app:clean)
+          if [[ '${{ matrix.role }}' == candidate ]]; then tasks+=(:app:lintRelease); fi
+          ./gradlew --no-daemon --no-build-cache "${tasks[@]}" :app:assembleRelease
+      - name: Record APK digest
+        id: digest
+        run: |
+          # Check the built tree as well as the publisher's fresh checkout.
+          bash scripts/release-source.sh '' "${{ needs.plan.outputs.tree }}"
+          apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
+          echo "${{ matrix.role }}=$(sha256sum "$apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unsigned-${{ matrix.role }}-${{ needs.plan.outputs.tree }}
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
+
   release:
-    needs: [plan, checks, android-checks]
+    needs: [plan, checks, android-checks, apk]
+    # Server-only releases deliberately skip both Android release builds.
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.ready == 'true' &&
+      needs.checks.result == 'success' && needs.android-checks.result == 'success' &&
+      ((needs.plan.outputs.publish_android == 'true' && needs.apk.result == 'success') ||
+       (needs.plan.outputs.publish_android == 'false' && needs.apk.result == 'skipped'))
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     permissions:
@@ -190,7 +252,26 @@ jobs:
         if: needs.plan.outputs.publish_android == 'true'
         with:
           packages: "platform-tools platforms;android-35 build-tools;34.0.0"
-      - name: Build and sign Android APK before publishing
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.plan.outputs.publish_android == 'true'
+        with:
+          name: unsigned-candidate-${{ needs.plan.outputs.tree }}
+          path: ${{ runner.temp }}/candidate
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.plan.outputs.publish_android == 'true'
+        with:
+          name: unsigned-reproduction-${{ needs.plan.outputs.tree }}
+          path: ${{ runner.temp }}/reproduction
+      - name: Verify both unsigned APKs
+        if: needs.plan.outputs.publish_android == 'true'
+        env:
+          CANDIDATE: ${{ needs.apk.outputs.candidate }}
+          REPRODUCTION: ${{ needs.apk.outputs.reproduction }}
+        run: |
+          cd "$RUNNER_TEMP"
+          printf '%s  %s\n' "$CANDIDATE" candidate/app-release-unsigned.apk \
+            "$REPRODUCTION" reproduction/app-release-unsigned.apk | sha256sum --strict -c -
+      - name: Sign Android APK before publishing
         if: needs.plan.outputs.publish_android == 'true'
         env:
           ANDROID_VERSION: ${{ steps.source.outputs.name }}
@@ -206,11 +287,10 @@ jobs:
           umask 077
           printf '%s' "$ANDROID_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$signing_dir/spunto-release.p12"
           printf '%s\n' "$ANDROID_RELEASE_KEYSTORE_PASSWORD" > "$signing_dir/password.txt"
-          (cd android && ./gradlew --no-daemon --no-build-cache :app:clean :app:lintRelease :app:assembleRelease)
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" sign \
             --ks "$signing_dir/spunto-release.p12" --ks-key-alias spunto \
             --ks-pass "file:$signing_dir/password.txt" \
-            --out "spunto-$ANDROID_VERSION.apk" android/app/build/outputs/apk/release/app-release-unsigned.apk
+            --out "spunto-$ANDROID_VERSION.apk" "$RUNNER_TEMP/candidate/app-release-unsigned.apk"
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose --print-certs "spunto-$ANDROID_VERSION.apk" > "$RUNNER_TEMP/android-verification.txt"
           python3 scripts/check-apk-size.py "spunto-$ANDROID_VERSION.apk"
           "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "spunto-$ANDROID_VERSION.apk" > "$RUNNER_TEMP/android-badging.txt"
@@ -228,9 +308,8 @@ jobs:
         run: |
           uv venv --python 3.12 "$RUNNER_TEMP/apk-reproduction"
           uv pip install --python "$RUNNER_TEMP/apk-reproduction/bin/python" -r scripts/reproducibility-requirements.txt
-          (cd android && ./gradlew --no-daemon --no-build-cache :app:clean :app:assembleRelease)
           "$RUNNER_TEMP/apk-reproduction/bin/python" scripts/check-apk-reproducibility.py \
-            "spunto-$ANDROID_VERSION.apk" android/app/build/outputs/apk/release/app-release-unsigned.apk \
+            "spunto-$ANDROID_VERSION.apk" "$RUNNER_TEMP/reproduction/app-release-unsigned.apk" \
             --apksigner "$ANDROID_HOME/build-tools/34.0.0/apksigner"
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:

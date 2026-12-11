@@ -1,11 +1,6 @@
 // Generated from web/tokens.json; run pnpm generate:tokens.
 export const themeCatalog = [
   {
-    "id": "spunto-red-ochre",
-    "name": "Red Ochre",
-    "retired": false
-  },
-  {
     "id": "carta",
     "name": "Carta",
     "retired": false

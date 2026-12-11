@@ -44,7 +44,6 @@ def test_colour_pack_preserves_builtins_and_ignores_executable_extra_keys(tmp_pa
     pack(tmp_path, key="prugna", accent=True)
     registry = ThemeRegistry(settings.model_copy(update={"data_dir": tmp_path}))
     assert registry.builtin_ids == {
-        "spunto-red-ochre",
         "carta",
         "ardesia",
         "salvia",
@@ -57,7 +56,7 @@ def test_colour_pack_preserves_builtins_and_ignores_executable_extra_keys(tmp_pa
         assert registry.cards[key]["accents"] == []
     assert registry.selected("operator-paper", "extra")["accent"] == "extra"
     assert registry.selected("prugna", "extra")["accent"] == "extra"
-    assert registry.selected("missing")["id"] == "spunto-red-ochre"
+    assert registry.selected("missing")["id"] == "carta"
     css = registry.css("operator-paper", "extra")
     assert 'data-theme="operator-paper"' in css and 'data-accent="extra"' in css
     assert "must-not-load" not in css and "url(" not in css and "font" not in css
@@ -157,7 +156,6 @@ async def test_public_css_owner_preferences_manifest_and_safe_ssr(server, tmp_pa
     manifest = await server.client.get("/api/v1/plugins/manifest")
     assert manifest.json()["theme"]["accent"] == "extra"
     assert [card["id"] for card in manifest.json()["theme_catalog"]] == [
-        "spunto-red-ochre",
         "carta",
         "ardesia",
         "salvia",

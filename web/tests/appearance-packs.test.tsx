@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   appearanceCards,
+  appearanceReady,
   applyAppearance,
   readDeviceAppearance,
   resolvedAppearance,
@@ -53,7 +54,7 @@ afterEach(() => {
 
 it("validates installed palettes and one accent, retaining unavailable selections", () => {
   const cards = appearanceCards(manifest([installed]));
-  expect(cards).toHaveLength(8);
+  expect(cards).toHaveLength(7);
   expect(cards.at(-1)).toMatchObject({
     id: installed.id,
     name: installed.name,
@@ -73,7 +74,7 @@ it("validates installed palettes and one accent, retaining unavailable selection
   });
   document.cookie = `theme=${encodeURIComponent(JSON.stringify({ theme: "river-ink", accent: "forest", mode: "dark" }))}; Path=/`;
   expect(resolvedAppearance("river-ink", "forest", appearanceCards())).toEqual({
-    theme: "spunto-red-ochre",
+    theme: "carta",
     accent: null,
   });
   expect(readDeviceAppearance()).toMatchObject({
@@ -81,6 +82,29 @@ it("validates installed palettes and one accent, retaining unavailable selection
     accent: "forest",
     mode: "dark",
   });
+});
+
+it("uses Carta for a saved Red Ochre override without loading custom CSS", () => {
+  const legacy = { ...installed, id: "spunto-red-ochre", name: "Red Ochre" };
+  document.cookie = `theme=${encodeURIComponent(JSON.stringify({ theme: legacy.id, mode: "dark", reading: "sans" }))}; Path=/`;
+  expect(readDeviceAppearance()).toMatchObject({
+    theme: "carta",
+    mode: "dark",
+    reading: "sans",
+  });
+  const cards = appearanceCards(manifest([legacy]));
+  expect(cards.some((card) => card.id === legacy.id)).toBe(false);
+  expect(appearanceReady(legacy.id)).toBe(true);
+  expect(resolvedAppearance(legacy.id, "forest", cards)).toEqual({
+    theme: "carta",
+    accent: null,
+  });
+  applyAppearance(legacy.id, "dark");
+  expect(document.documentElement.dataset).toMatchObject({
+    theme: "carta",
+    mode: "dark",
+  });
+  expect(packLink()).toBeNull();
 });
 
 it("isolates malformed cards and strips every unvalidated preview value", () => {
@@ -110,7 +134,7 @@ it("isolates malformed cards and strips every unvalidated preview value", () => 
     expect(card.accents).toEqual([]);
   }
   expect(cards.at(-1)?.status).toBe("available");
-  expect(appearanceCards({ theme_catalog: {} } as Manifest)).toHaveLength(7);
+  expect(appearanceCards({ theme_catalog: {} } as Manifest)).toHaveLength(6);
   expect(
     appearanceCards(
       manifest([
@@ -160,7 +184,7 @@ it("waits for a server-rendered stylesheet and safely falls back after load fail
   expect(document.querySelectorAll('link[rel="stylesheet"]')).toHaveLength(1);
   ssr.dispatchEvent(new Event("error"));
   expect(document.documentElement.dataset).toMatchObject({
-    theme: "spunto-red-ochre",
+    theme: "carta",
     mode: "dark",
   });
   expect(document.documentElement.dataset.accent).toBeUndefined();

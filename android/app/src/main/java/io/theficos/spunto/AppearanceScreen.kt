@@ -26,7 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.theficos.spunto.core.design.*
 
-/** "Red Ochre · System mode · Serif text, size M"; a theme chosen only for this phone says so. */
+/** "Carta · System mode · Serif text, size M"; a theme chosen only for this phone says so. */
 internal fun appearanceSummary(resources:Resources,theme:String,catalog:ThemeCatalog?,phoneOnly:Boolean,mode:String,face:String,size:String):String {
  val card=(catalog?.cards ?: builtInThemeCards).firstOrNull {it.id==theme}
  val name=card?.name?.takeIf {it.isNotBlank()} ?: if(card==null) defaultTheme.name else resources.getString(R.string.settings_unavailable_colour_pack)

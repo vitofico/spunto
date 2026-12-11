@@ -13,8 +13,12 @@ fun paletteErrors(values:Map<String,String>):List<String> {
  val pairs=listOf("ink","ink-2","ink-3","accent","accent-strong","danger").flatMap { ink -> listOf("paper","sunken","raised").map { paper -> Triple(ink,paper,4.5) } }+listOf("ink","ink-2","ink-3","accent","accent-strong").map { Triple(it,"accent-soft",4.5) }+listOf(Triple("ink","highlight",4.5),Triple("on-accent","accent",4.5),Triple("on-accent","accent-strong",4.5))+listOf("paper","raised","sunken").map { Triple("field",it,3.0) }
  return pairs.mapNotNull { (foreground,background,minimum) -> val ratio=contrastRatio(values.getValue(foreground),values.getValue(background));if(ratio<minimum) "$foreground on $background requires $minimum:1" else null }
 }
+private const val legacyRedOchre = "spunto-red-ochre"
+fun canonicalThemeId(theme:String)=if(theme==legacyRedOchre) "carta" else theme
+
 fun resolveThemePalette(theme:String,dark:Boolean,pack:Map<String,String>?=null):Map<String,String> {
  val mode=if(dark) "dark" else "light"
+ if(theme==legacyRedOchre) return builtInTokens.getValue(canonicalThemeId(theme)).getValue(mode)
  return pack?.takeIf { paletteErrors(it).isEmpty() }?.filterKeys { it in themeColorRoles } ?: builtInTokens[theme]?.get(mode) ?: builtInTokens.getValue(defaultTheme.id).getValue(mode)
 }
 
@@ -69,7 +73,7 @@ fun validatedThemeCatalog(cards:List<ThemeCard>,authoritative:Boolean=true):Them
  val groups=cards.groupBy { it.id }
  val seen=mutableSetOf<String>()
  cards.forEachIndexed { index,card ->
-  if(!seen.add(card.id)) return@forEachIndexed
+  if(card.id==legacyRedOchre || !seen.add(card.id)) return@forEachIndexed
   val duplicate=groups.getValue(card.id).size>1
   if(card.id in builtInTokens && !duplicate) return@forEachIndexed
   val candidate=if(duplicate) card.copy(status="failed",reason="Theme ID conflicts with another catalog entry.",localProblem=ThemeLocalProblem.InvalidPack) else card
@@ -84,7 +88,7 @@ fun validateThemePalette(palette:ThemePalette):ThemePalette? = palette.takeIf {
  it.tokens==1 && themeIdPattern.matches(it.id) && (it.accent==null || themeIdPattern.matches(it.accent)) && modeError(it.light,it.dark)==null
 }?.copy(light=palette.light.filterKeys { it in themeColorRoles },dark=palette.dark.filterKeys { it in themeColorRoles })
 fun resolveThemeSelection(theme:String,accent:String?,catalog:ThemeCatalog?=null,snapshot:ThemePalette?=null):ThemePalette {
- val builtin=builtInThemeCards.firstOrNull { it.id==theme }
+ val builtin=builtInThemeCards.firstOrNull { it.id==canonicalThemeId(theme) }
  val card=builtin ?: catalog?.cards?.firstOrNull { it.id==theme }?.let(::validateThemeCard)?.takeIf { it.available }
  if(card!=null) {
   val choice=card.accents.firstOrNull { it.id==accent }

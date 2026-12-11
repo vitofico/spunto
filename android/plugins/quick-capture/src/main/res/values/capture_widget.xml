@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Red Ochre, as the widget draws it before the app hands over its theme (QuickCapture.kt). -->
+<!-- Carta, as the widget draws it before the app hands over its theme (QuickCapture.kt). -->
 <resources>
- <color name="capture_widget_paper">#F6F1E7</color>
- <color name="capture_widget_ink_2">#574D43</color>
- <color name="capture_widget_accent">#A44432</color>
+ <color name="capture_widget_paper">#F8F5F0</color>
+ <color name="capture_widget_ink_2">#5B544C</color>
+ <color name="capture_widget_accent">#9F4C2A</color>
 </resources>

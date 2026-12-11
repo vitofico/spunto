@@ -193,7 +193,6 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
       .getByRole("button", { name: mode, exact: true })
       .click();
   for (const [id, name] of Object.entries({
-    "spunto-red-ochre": "Red Ochre",
     carta: "Carta",
     ardesia: "Ardesia",
     salvia: "Salvia",
@@ -220,17 +219,17 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
       await verifyColors(palette![mode]!);
     }
   }
-  await page.getByRole("button", { name: "Red Ochre", exact: true }).click();
-  await verifyColors(palettes["spunto-red-ochre"]!.dark!);
+  await page.getByRole("button", { name: "Carta", exact: true }).click();
+  await verifyColors(palettes["carta"]!.dark!);
   await expect(page.locator("link[data-spunto-theme-pack]")).toHaveCount(0);
   await expect(page.locator("html")).not.toHaveAttribute("data-accent");
   await page.reload();
-  await verifyColors(palettes["spunto-red-ochre"]!.dark!);
+  await verifyColors(palettes["carta"]!.dark!);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
   await expect(page.locator(".topbar .wordmark > span")).toHaveCSS(
     "color",
-    rgb(palettes["spunto-red-ochre"]!.dark!.accent!),
+    rgb(palettes["carta"]!.dark!.accent!),
   );
   const backdrop = page.locator('.app[data-artwork-surface="true"]');
   const capture = backdrop.locator(".composer.compact");
@@ -242,7 +241,7 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
   ).toBe("none");
   await expect(backdrop.locator(".note-pane")).toHaveCSS(
     "background-color",
-    rgb(palettes["spunto-red-ochre"]!.dark!.raised!),
+    rgb(palettes["carta"]!.dark!.raised!),
   );
   const artwork = () =>
     backdrop.evaluate((element) => {
@@ -257,7 +256,7 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
   await expect.poll(artwork).toMatchObject({
     position: "fixed",
     mask: expect.stringContaining("/spunto-engraved-edge.svg"),
-    accent: rgb(palettes["spunto-red-ochre"]!.dark!.accent!),
+    accent: rgb(palettes["carta"]!.dark!.accent!),
     height: 844,
   });
   await page.screenshot({

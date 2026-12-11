@@ -19,7 +19,7 @@ from spunto.api.deps import PrincipalDep, ServicesDep, SessionDep
 from spunto.api.errors import Problem, problem_response
 from spunto.host import ContextError, Ctx, ManifestError
 from spunto.host.language import language, negotiate, tr, use_language
-from spunto.host.themes import DEFAULT_THEME
+from spunto.host.themes import DEFAULT_THEME, canonical_theme_id
 from spunto.plugins.context_packs.collections import CollectionRequest, collection_request
 
 router = APIRouter(prefix="/api/v1", tags=["Plugins"])
@@ -491,6 +491,7 @@ async def _preferences(services):
         )
     for row in rows:
         result[row["key"]] = json.loads(row["value"])
+    result["theme"] = canonical_theme_id(result["theme"])
     return result
 
 
@@ -509,6 +510,8 @@ async def put_preferences(body: Preferences, session: SessionDep, services: Serv
         for key, value in values.items()
     ):
         raise Problem(422, "validation_failed", "Preferences require unique lists.")
+    if "theme" in values:
+        values["theme"] = canonical_theme_id(values["theme"])
     current = await _preferences(services)
     theme = values.get("theme", current["theme"])
     if "theme" in values and values["theme"] != current["theme"] and "theme_accent" not in values:

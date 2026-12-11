@@ -121,7 +121,7 @@ jobs:
 
           # Only assembly uses the runner's additional workers. Stop it on
           # setup errors and require a successful build before starting ADB.
-          ./gradlew --no-daemon --max-workers=4 --parallel --no-watch-fs :app:assembleDebug :app:assembleDebugAndroidTest &
+          ./gradlew --no-build-cache --no-daemon --max-workers=4 --parallel --no-watch-fs :app:assembleDebug :app:assembleDebugAndroidTest &
           build_pid=$!
           trap 'kill "$build_pid" 2>/dev/null || true' EXIT
 

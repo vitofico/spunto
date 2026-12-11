@@ -1,9 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The widget picker's preview (Android 12+): the 4×1 pill as the home screen draws it in Carta. -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:padding="4dp">
- <LinearLayout android:layout_width="match_parent" android:layout_height="48dp" android:background="@drawable/capture_widget_pill" android:gravity="center_vertical" android:orientation="horizontal" android:paddingStart="20dp" android:paddingEnd="16dp">
-  <ImageView android:layout_width="20dp" android:layout_height="20dp" android:src="@drawable/ic_pencil" android:tint="@color/capture_widget_ink_2" android:importantForAccessibility="no" />
-  <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="12dp" android:text="@string/capture_widget_write" android:textColor="@color/capture_widget_ink_2" android:textSize="16sp" android:maxLines="1" />
-  <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/ic_mic" android:tint="@color/capture_widget_accent" android:importantForAccessibility="no" />
- </LinearLayout>
+<!-- The picker and initial layout show the compact Carta widget until the first update. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:padding="4dp">
+    <LinearLayout android:id="@+id/capture_pill"
+        android:layout_width="match_parent" android:layout_height="48dp"
+        android:background="@drawable/capture_widget_pill" android:gravity="center_vertical"
+        android:orientation="horizontal">
+        <LinearLayout android:id="@+id/capture_write"
+            android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="20dp"
+            android:paddingEnd="0dp">
+            <ImageView android:id="@+id/capture_pencil"
+                android:layout_width="20dp" android:layout_height="20dp" android:src="@drawable/ic_pencil"
+                android:tint="@color/capture_widget_ink_2" android:importantForAccessibility="no" />
+            <TextView android:id="@+id/capture_label"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginStart="12dp" android:text="@string/capture_widget_write"
+                android:textColor="@color/capture_widget_ink_2" android:textSize="16sp" android:maxLines="1"
+                android:ellipsize="end" />
+        </LinearLayout>
+        <ImageView android:id="@+id/capture_mic"
+            android:layout_width="48dp" android:layout_height="48dp" android:padding="13dp"
+            android:src="@drawable/ic_mic" android:tint="@color/capture_widget_accent"
+            android:contentDescription="@string/capture_dictate_note" />
+        <TextView android:id="@+id/capture_off" android:visibility="gone"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:paddingHorizontal="20dp" android:text="@string/capture_disabled"
+            android:textSize="13sp" android:maxLines="2" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/capture_slip" android:visibility="gone"
+        android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:layout_marginTop="8dp" android:background="@drawable/capture_widget_slip"
+        android:paddingHorizontal="20dp" android:paddingVertical="10dp" android:orientation="vertical">
+        <TextView android:id="@+id/capture_overline"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textSize="11sp" android:fontFamily="sans-serif-medium" />
+        <TextView android:id="@+id/capture_excerpt"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="4dp" android:textSize="15sp" android:fontFamily="serif"
+            android:maxLines="2" android:ellipsize="end" />
+    </LinearLayout>
 </LinearLayout>

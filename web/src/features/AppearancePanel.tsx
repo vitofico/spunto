@@ -66,9 +66,7 @@ export function AppearancePanel() {
     cards,
   );
   const active = cards.find((card) => card.id === selected.theme);
-  const offered = cards.filter(
-    (card) => card.id === active?.id || !card.retired,
-  );
+  const offered = cards.filter((card) => !card.retired);
   const save = useMutation({
     mutationFn: async (patch: Partial<Preferences>) => {
       const owner = currentOwner();
@@ -184,6 +182,11 @@ export function AppearancePanel() {
         )}
       </div>
       <h2>{t("appearance.colour_theme")}</h2>
+      {active?.retired && (
+        <p className={styles.facts}>
+          {t("appearance.using_theme", { name: active.name })}
+        </p>
+      )}
       <div className={styles.themes}>
         {offered.map((card) => {
           const palette = dark ? card.dark : card.light;

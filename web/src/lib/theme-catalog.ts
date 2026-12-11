@@ -8,7 +8,7 @@ export const themeCatalog = [
   {
     "id": "carta",
     "name": "Carta",
-    "retired": true
+    "retired": false
   },
   {
     "id": "ardesia",
@@ -28,7 +28,7 @@ export const themeCatalog = [
   {
     "id": "elettrica",
     "name": "Elettrica",
-    "retired": true
+    "retired": false
   },
   {
     "id": "spunto-prugna",

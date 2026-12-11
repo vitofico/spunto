@@ -74,7 +74,7 @@ class SettingsBackNavigationTest {
    compose.onNode(hasScrollAction()).performScrollToNode(row)
    compose.onNode(row and unread).assertIsDisplayed().performClick()
    compose.onNodeWithText("Review agent edits and find the right note tools").assertIsDisplayed()
-   compose.onNodeWithText("Meet Red Ochre").assertIsDisplayed()
+   compose.onNodeWithText("Carta and Elettrica return").assertIsDisplayed()
    compose.onNodeWithText("Open Appearance").performScrollTo().performClick()
    compose.onNodeWithText("Plain").assertExists()
    pressBack()

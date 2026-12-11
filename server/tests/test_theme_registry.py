@@ -158,8 +158,10 @@ async def test_public_css_owner_preferences_manifest_and_safe_ssr(server, tmp_pa
     assert manifest.json()["theme"]["accent"] == "extra"
     assert [card["id"] for card in manifest.json()["theme_catalog"]] == [
         "spunto-red-ochre",
+        "carta",
         "ardesia",
         "salvia",
+        "elettrica",
         "spunto-prugna",
         "operator-paper",
     ]

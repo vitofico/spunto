@@ -27,6 +27,7 @@ Completed milestones and remaining delivery/physical-phone gates are recorded in
 | `plugins.md` | Trusted operator plugins/API1.0, colour packs and inbound capture configuration |
 | `operations.md` | Build, snapshots, restore, public HTTPS deployment and Android signing |
 | `android-distribution.md` | Separate debug app, CalVer, signing identity, Obtainium, F-Droid preparation, reproduction and release recovery |
+| `decisions/2026-12-11-android-widget.md` | Native quick-capture widget and Android release size measurements |
 | `development/android-distribution.md` | Current local Android delivery, exact reproduction, profile coverage, emulator evidence and remaining external gates |
 | `development/full-product.md` | Active full-product scope, audit and delivery gates |
 | `development/phone-checklist.md` | Owner checks after delivery of the updated APK and deployment |

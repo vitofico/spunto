@@ -55,7 +55,7 @@ class AppearanceCacheTest {
   val changed=manifest(pack().copy(status="failed",reason="dark contrast failed"))
   assertNull(readSelectedThemeSnapshot(reopened,themeManifestFingerprint(changed)))
   val fallback=resolveThemeSelection("fixture-pack","blue-accent",decodeThemeManifest(changed).catalog,selected)
-  assertEquals("spunto-red-ochre",fallback.id);assertEquals("fixture-pack",preferences.getString("theme",null));assertEquals("blue-accent",preferences.getString("theme-accent",null))
+  assertEquals("carta",fallback.id);assertEquals("fixture-pack",preferences.getString("theme",null));assertEquals("blue-accent",preferences.getString("theme-accent",null))
   val default=resolveThemeSelection("fixture-pack",null,catalog)
   applyDeviceTheme(preferences,"fixture-pack",null,default,fingerprint)
   assertFalse(preferences.contains("theme-accent"));assertEquals(default,readSelectedThemeSnapshot(preferences,fingerprint))
@@ -63,6 +63,19 @@ class AppearanceCacheTest {
   applyDeviceTheme(preferences,null,null,instance,fingerprint)
   assertFalse(preferences.contains("theme"));assertFalse(preferences.contains("theme-accent"));assertEquals(instance,readSelectedThemeSnapshot(preferences,fingerprint))
   preserved.forEach { (key,value) -> assertEquals(key,value,preferences.all[key]) }
+ }
+ @Test fun cachedRedOchreSelectionUsesCartaColoursBeforeManifestRefresh() {
+  val preferences=fixturePreferences()
+  val legacyId="spunto-red-ochre"
+  val raw=JSONObject(manifest(pack().copy(id=legacyId))).apply { getJSONObject("theme").put("id",legacyId) }.toString()
+  val fingerprint=themeManifestFingerprint(raw)
+  val expected=resolveThemeSelection("carta",null)
+  val legacy=resolveThemeSelection("ardesia",null).copy(id=legacyId)
+  applyDeviceTheme(preferences,legacyId,null,legacy,fingerprint)
+  assertEquals(expected,readSelectedThemeSnapshot(preferences,fingerprint))
+  val decoded=decodeThemeManifest(raw)
+  assertEquals(expected,decoded.instance)
+  assertFalse(decoded.catalog.cards.any { it.id==legacyId })
  }
  @Test fun explicitPaletteChoiceClearsWallpaperAtomicallyWithoutChangingOtherPreferencesOrNamespaces() {
   val preferences=fixturePreferences();val other=fixturePreferences()
@@ -103,7 +116,7 @@ class AppearanceCacheTest {
  }
  @Test fun malformedRuntimeCatalogsAndTamperedSnapshotsNeverSupplyColours() {
   val documents=listOf("not json","{\"theme_catalog\":{}}","{\"theme_catalog\":[null,12,\"pack\"]}","{\"theme_catalog\":[{\"id\":\"fixture-pack\",\"name\":\"Fixture\",\"status\":\"available\",\"tokens\":\"1\"}]}")
-  documents.forEach { raw -> val parsed=decodeThemeManifest(raw);assertEquals("spunto-red-ochre",parsed.instance.id);assertTrue(parsed.catalog.cards.any { !it.available });assertEquals(parsed.catalog.cards.size,parsed.catalog.cards.map { it.id }.distinct().size) }
+  documents.forEach { raw -> val parsed=decodeThemeManifest(raw);assertEquals("carta",parsed.instance.id);assertTrue(parsed.catalog.cards.any { !it.available });assertEquals(parsed.catalog.cards.size,parsed.catalog.cards.map { it.id }.distinct().size) }
   val preferences=fixturePreferences();val raw=manifest(pack());val fingerprint=themeManifestFingerprint(raw)
   applyDeviceTheme(preferences,"fixture-pack",null,resolveThemeSelection("fixture-pack",null,decodeThemeManifest(raw).catalog),fingerprint)
   val snapshot=JSONObject(preferences.getString("theme-snapshot",null)!!)
@@ -158,7 +171,7 @@ class AppearanceCacheTest {
   compose.runOnIdle { assertEquals(tokenColor(selected.dark.getValue("accent")),seen.first());assertEquals(with(Density(1f,1.6f)) { (18f*16.5f/17).sp.toPx() },prosePixels.first(),.01f) }
   var start=0
   compose.runOnIdle { start=seen.size;manifestPreferences.edit().putString("manifest",manifest(pack().copy(status="failed",reason="dark contrast failed"))).commit() }
-  val fallback=tokenColor(builtInTokens.getValue("spunto-red-ochre").getValue("dark").getValue("accent"))
+  val fallback=tokenColor(builtInTokens.getValue("carta").getValue("dark").getValue("accent"))
   compose.waitUntil(5000) { seen.size>start && seen.last()==fallback }
   compose.runOnIdle { assertTrue(seen.drop(start).all { it==fallback });assertEquals("fixture-pack",appearance.getString("theme",null));assertEquals("blue-accent",appearance.getString("theme-accent",null)) }
  }

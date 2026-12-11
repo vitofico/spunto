@@ -95,7 +95,7 @@ async def test_profile_validation_is_bounded_plain_text_and_atomic(server):
         assert response.json()["code"] == "validation_failed"
         settings = (await server.client.get("/api/v1/settings")).json()
         assert settings["owner_display_name"] == name
-        assert settings["theme"] == "spunto-red-ochre"
+        assert settings["theme"] == "carta"
 
 
 async def test_profile_is_owner_session_only_and_not_an_authentication_name(server):

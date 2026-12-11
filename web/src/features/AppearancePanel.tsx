@@ -17,6 +17,7 @@ import {
   applyAppearance,
   appearanceCards,
   appearanceReady,
+  canonicalThemeId,
   resolvedAppearance,
   type DeviceAppearance,
 } from "./Appearance";
@@ -57,7 +58,7 @@ export function AppearancePanel() {
     () => matchMedia("(prefers-color-scheme: dark)").matches,
   );
   const cards = appearanceCards(manifest.data);
-  const instance = query.data?.theme ?? defaultTheme.id;
+  const instance = canonicalThemeId(query.data?.theme ?? defaultTheme.id);
   const requested = device.theme ?? instance;
   const ready = appearanceReady(requested, manifest.data);
   const selected = resolvedAppearance(

@@ -54,7 +54,7 @@ class AppearanceLiveThemeTest {
    for(choice in builtInThemes.filterNot { it.retired }) {
     guarded();openAppearance()
     val wallpaper=wallpaperRow()
-    // Repeat the original bug trigger for every offered palette, including the already selected Red Ochre.
+    // Repeat the original bug trigger for every offered palette, including the already selected Carta.
     if(!preferences.getBoolean("wallpaper",false)) wallpaper.assertIsOff().performClick()
     wallpaperRow().assertIsOn()
     compose.onNode(hasScrollAction()).performScrollToNode(hasText(choice.name) and hasClickAction())

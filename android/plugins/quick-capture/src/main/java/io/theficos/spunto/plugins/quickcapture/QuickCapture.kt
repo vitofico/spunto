@@ -24,9 +24,9 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-// Red Ochre, until the app hands over its theme.
-private val defaultLight=mapOf("paper" to "#F6F1E7","ink" to "#292621","ink-2" to "#574D43","ink-3" to "#6C6155","accent" to "#A44432")
-private val defaultDark=mapOf("paper" to "#292621","ink" to "#F6F1E7","ink-2" to "#D4C8BA","ink-3" to "#B7AA9B","accent" to "#EB947E")
+// Carta, until the app hands over its theme.
+private val defaultLight=mapOf("paper" to "#F8F5F0","ink" to "#221D18","ink-2" to "#5B544C","ink-3" to "#6E6860","accent" to "#9F4C2A")
+private val defaultDark=mapOf("paper" to "#171412","ink" to "#EAE5DD","ink-2" to "#BDB6AE","ink-3" to "#9D978F","accent" to "#E7986F")
 
 object CaptureSurfaces {
  fun lockedPreviews(context:Context)=context.getSharedPreferences("device-surfaces",Context.MODE_PRIVATE).getBoolean("app-lock-enabled",false)

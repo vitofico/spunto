@@ -77,7 +77,7 @@ for (const mode of ["light", "dark"] as const) {
         expect(artwork.active).toBe(style !== "plain");
         expect(leading.active).toBe(false);
         const accent =
-          mode === "dark" ? "rgb(235, 148, 126)" : "rgb(164, 68, 50)";
+          mode === "dark" ? "rgb(231, 152, 111)" : "rgb(159, 76, 42)";
         if (mask) {
           expect(artwork.mask).toContain(mask);
           expect(artwork.color).toBe(accent);

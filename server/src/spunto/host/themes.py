@@ -26,6 +26,11 @@ def theme_catalog():
 
 
 DEFAULT_THEME = next(iter(theme_catalog()))
+LEGACY_RED_OCHRE = "spunto-red-ochre"
+
+
+def canonical_theme_id(key):
+    return "carta" if key == LEGACY_RED_OCHRE else key
 
 
 COLOR_ROLES = (
@@ -198,7 +203,7 @@ class ThemeRegistry:
                 path, "Theme manifest needs valid id, name, version, kind=theme and tokens=1."
             )
             return
-        if key in self.cards:
+        if key in self.cards or key == LEGACY_RED_OCHRE:
             self._failure(path, "Theme ID conflicts with an already installed theme.")
             return
         modes = {
@@ -262,6 +267,7 @@ class ThemeRegistry:
         )
 
     def selected(self, key, accent=None):
+        key = canonical_theme_id(key)
         key = key if self.available(key) else DEFAULT_THEME
         result = copy.deepcopy(self.values[key])
         if accent is not None:

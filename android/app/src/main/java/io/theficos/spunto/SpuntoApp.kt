@@ -273,7 +273,7 @@ import kotlinx.serialization.json.*
        {nav.open(DecisionDetailPrefix+it)},openNote,{nav.open("note-edit:$it")},{nav.back()})
      route=="archive" || route=="trash" || route.startsWith("label:") || route.startsWith("view:") -> FilteredTimeline(model,route,from=createdFrom,to=createdTo,onNote=openNote)
      route=="review" -> ReviewScreen(model,openNote)
-     route=="appearance" -> AppearanceScreen(requestedTheme,mode,black,wallpaper,{ choice ->
+     route=="appearance" -> AppearanceScreen(canonicalThemeId(requestedTheme),mode,black,wallpaper,{ choice ->
       val selected=resolveThemeSelection(choice,null,appearanceManifest?.catalog)
       applyDeviceTheme(model.container.preferences,choice,null,selected,manifestFingerprint,clearWallpaper=true);theme=choice;accent=null;themeOverride=true;wallpaper=false
      },{mode=it;model.container.preferences.edit().putString("mode",it).apply()},{black=it;model.container.preferences.edit().putBoolean("black",it).apply()},{wallpaper=it;model.container.preferences.edit().putBoolean("wallpaper",it).apply()},themeOverride=themeOverride,onUseInstance={

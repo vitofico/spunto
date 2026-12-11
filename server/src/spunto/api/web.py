@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 
 from spunto.api.deps import ServicesDep
 from spunto.api.errors import Problem
-from spunto.host.themes import DEFAULT_THEME, theme_ids
+from spunto.host.themes import DEFAULT_THEME, canonical_theme_id, theme_ids
 
 router = APIRouter(include_in_schema=False)
 SUFFIXES = {
@@ -47,6 +47,8 @@ async def attributes(services, request):
             for row in rows:
                 try:
                     chosen = json.loads(row["value"])
+                    if row["key"] == "theme":
+                        chosen = canonical_theme_id(chosen)
                     if row["key"] == "theme" and registry.available(chosen):
                         theme = chosen
                     elif row["key"] == "theme_accent" and isinstance(chosen, str):
@@ -62,7 +64,7 @@ async def attributes(services, request):
                 cookie = parsed
         except ValueError, TypeError:
             pass
-    value = cookie.get("theme")
+    value = canonical_theme_id(cookie.get("theme"))
     available = (
         registry.available(value) if registry else isinstance(value, str) and value in theme_ids()
     )

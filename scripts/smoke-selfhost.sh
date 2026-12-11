@@ -103,7 +103,7 @@ wait_ready
 expect 200 "liveness" GET /healthz
 expect 200 "packaged web client" GET /
 page=$(curl -sf "$url/")
-[[ $page == *'data-theme="spunto-red-ochre"'* ]] || fail "web client did not receive its initial theme"
+[[ $page == *'data-theme="carta"'* ]] || fail "web client did not receive its initial theme"
 asset=$(sed -n 's/.*src="\([^"]*\/assets\/[^" ]*\.js\)".*/\1/p' <<< "$page")
 [[ -n $asset ]] || fail "web entry asset missing"
 expect 200 "packaged JavaScript entry" GET "$asset"

@@ -15,7 +15,6 @@ from spunto.host.themes import contrast, theme_catalog, theme_errors, theme_ids,
 def test_all_builtin_themes_match_source_and_pass_unrounded_contrast():
     source = json.loads((Path(__file__).parents[2] / "web/tokens.json").read_text())
     assert theme_ids() == (
-        "spunto-red-ochre",
         "carta",
         "ardesia",
         "salvia",
@@ -63,11 +62,11 @@ async def test_new_default_and_saved_retired_selections_survive_fresh_html(serve
             json={"code": server.services.setup_code, "password": "correct horse battery"},
         )
     ).status_code == 204
-    assert (await server.client.get("/api/v1/settings")).json()["theme"] == "spunto-red-ochre"
-    assert 'data-theme="spunto-red-ochre"' in (await server.client.get("/")).text
+    assert (await server.client.get("/api/v1/settings")).json()["theme"] == "carta"
+    assert 'data-theme="carta"' in (await server.client.get("/")).text
     async with server.services.store.read() as conn:
         assert not await conn.execute_fetchall("SELECT value FROM setting WHERE key='theme'")
-    offered = ["spunto-red-ochre", "carta", "ardesia", "salvia", "elettrica", "spunto-prugna"]
+    offered = ["carta", "ardesia", "salvia", "elettrica", "spunto-prugna"]
     manifest = (await server.client.get("/api/v1/plugins/manifest")).json()
     assert [card["id"] for card in manifest["theme_catalog"]] == offered
     for theme in ("carta", "corallo", "elettrica", "spunto-prugna"):
@@ -80,6 +79,12 @@ async def test_new_default_and_saved_retired_selections_survive_fresh_html(serve
         manifest = (await server.client.get("/api/v1/plugins/manifest")).json()
         assert manifest["theme"] == theme_manifest(theme)
         assert [card["id"] for card in manifest["theme_catalog"]] == offered
+    legacy_cookie = quote(json.dumps({"theme": "spunto-red-ochre", "mode": "dark"}))
+    html = (await server.client.get("/", headers={"Cookie": "theme=" + legacy_cookie})).text
+    assert 'data-theme="carta"' in html
+    assert 'data-mode="dark"' in html
+    assert "/api/v1/themes/" not in html
+
     cookie = quote(json.dumps({"theme": "corallo", "mode": "dark"}))
     assert (
         'data-theme="corallo"'
@@ -87,6 +92,22 @@ async def test_new_default_and_saved_retired_selections_survive_fresh_html(serve
     )
     assert (await server.client.get("/api/v1/settings")).json()["theme"] == "spunto-prugna"
     assert 'data-theme="spunto-prugna"' in (await server.client.get("/")).text
+    async with server.services.store.write() as conn:
+        await conn.execute(
+            "UPDATE setting SET value=? WHERE key='theme'", (json.dumps("spunto-red-ochre"),)
+        )
+    assert (await server.client.get("/api/v1/settings")).json()["theme"] == "carta"
+    assert 'data-theme="carta"' in (await server.client.get("/")).text
+    manifest = (await server.client.get("/api/v1/plugins/manifest")).json()
+    assert manifest["theme"] == theme_manifest("carta")
+    assert [card["id"] for card in manifest["theme_catalog"]] == offered
+    response = await server.client.put(
+        "/api/v1/settings", json={"theme": "spunto-red-ochre"}, headers={"Origin": PUBLIC_URL}
+    )
+    assert response.status_code == 200 and response.json()["theme"] == "carta"
+    async with server.services.store.read() as conn:
+        rows = await conn.execute_fetchall("SELECT value FROM setting WHERE key='theme'")
+    assert json.loads(rows[0]["value"]) == "carta"
     assert (
         await server.client.put(
             "/api/v1/settings", json={"theme": "untrusted-theme"}, headers={"Origin": PUBLIC_URL}

@@ -60,7 +60,7 @@ fun readSelectedThemeSnapshot(preferences:SharedPreferences,fingerprint:String):
  val requested=saved.themeString("requestedTheme")
  val requestedAccent=saved.themeString("requestedAccent").takeIf { it.isNotEmpty() }
  if(palette.id!=requested && palette.id!=defaultTheme.id || palette.accent!=null && palette.accent!=requestedAccent) return null
- if(palette.id in builtInTokens) resolveThemeSelection(palette.id,null) else palette
+ if(canonicalThemeId(palette.id) in builtInTokens) resolveThemeSelection(palette.id,null) else palette
 }.getOrNull()
 fun storeSelectedThemeSnapshot(preferences:SharedPreferences,snapshot:SelectedThemeSnapshot) {
  val palette=validateThemePalette(snapshot.palette) ?: return

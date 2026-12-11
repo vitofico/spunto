@@ -15,8 +15,11 @@ export type DeviceAppearance = {
   size?: "s" | "m" | "l";
 };
 const builtinIds = new Set<string>(themeCatalog.map((theme) => theme.id));
+const legacyRedOchre = "spunto-red-ochre";
+export const canonicalThemeId = (theme: string) =>
+  theme === legacyRedOchre ? "carta" : theme;
 export const appearanceReady = (theme: string, manifest?: Manifest) =>
-  builtinIds.has(theme) || !!manifest;
+  builtinIds.has(canonicalThemeId(theme)) || !!manifest;
 export const validThemeId = (value: unknown): value is string =>
   typeof value === "string" && /^[a-z][a-z0-9-]{1,23}$/.test(value);
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -55,7 +58,12 @@ export function appearanceCards(manifest?: Manifest): ThemeCard[] {
   const seen = new Set<string>();
   for (const incoming of incomingCards) {
     if (!record(incoming) || !validThemeId(incoming.id)) continue;
-    if (builtinIds.has(incoming.id) || seen.has(incoming.id)) continue;
+    if (
+      incoming.id === legacyRedOchre ||
+      builtinIds.has(incoming.id) ||
+      seen.has(incoming.id)
+    )
+      continue;
     seen.add(incoming.id);
     const modes = safeModes(incoming);
     const accents = Array.isArray(incoming.accents)
@@ -107,7 +115,8 @@ export function resolvedAppearance(
   cards: ThemeCard[],
 ) {
   const card = cards.find(
-    (item) => item.id === theme && item.status === "available",
+    (item) =>
+      item.id === canonicalThemeId(theme) && item.status === "available",
   );
   return {
     theme: card?.id ?? defaultTheme.id,
@@ -128,7 +137,9 @@ export function readDeviceAppearance(): DeviceAppearance {
       ),
     );
     return {
-      theme: validThemeId(value.theme) ? value.theme : undefined,
+      theme: validThemeId(value.theme)
+        ? canonicalThemeId(value.theme)
+        : undefined,
       accent:
         value.theme && (value.accent === null || validThemeId(value.accent))
           ? value.accent
@@ -153,7 +164,9 @@ export function applyAppearance(
   revision?: number,
 ) {
   const generation = ++appearanceGeneration;
-  const selected = validThemeId(theme) ? theme : defaultTheme.id;
+  const selected = validThemeId(theme)
+    ? canonicalThemeId(theme)
+    : defaultTheme.id;
   const choice = validThemeId(accent) ? accent : null;
   const apply = () => {
     if (generation !== appearanceGeneration) return;

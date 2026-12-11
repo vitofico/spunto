@@ -67,16 +67,10 @@ it("preserves saved retired palettes and offers only current choices when switch
   );
   const first = render(view());
   const user = userEvent.setup();
-  for (const name of [
-    "Red Ochre",
-    "Carta",
-    "Ardesia",
-    "Salvia",
-    "Elettrica",
-    "Prugna",
-  ])
+  for (const name of ["Carta", "Ardesia", "Salvia", "Elettrica", "Prugna"])
     expect(screen.getByRole("button", { name })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Corallo" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Red Ochre" })).toBeNull();
   expect(
     screen.getByRole("button", { name: "Elettrica", pressed: true }),
   ).toBeTruthy();

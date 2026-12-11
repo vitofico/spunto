@@ -7,7 +7,8 @@ import org.junit.Test
 class ThemeCatalogTest {
  private fun pack()=ThemeCard("fixture-pack","Fixture paper",light=builtInTokens.getValue("carta").getValue("light"),dark=builtInTokens.getValue("carta").getValue("dark"),accents=listOf(ThemeAccent("blue-accent","Blue",builtInTokens.getValue("ardesia").getValue("light"),builtInTokens.getValue("ardesia").getValue("dark"))))
  @Test fun builtInSixteenRoleMapsRemainByteExact() {
-  val frozen=mapOf("carta" to "b4c8fd201f493038eccc8ecf08a6f285f14a2b4d4cc843418f156c0f15a09623","ardesia" to "5ccac15208df24d394add798ab6c92f7bc97bc90a6213b081f8308ee6b0a236f","salvia" to "d87c3e15f86205e5155cd59d09ccf4e9e131f136d968b091e9e91cc5e1a5e29c","corallo" to "df6f862f1528bf5fa58a550047c934e1502923a2198bfe2779264f70be617b11","elettrica" to "51d0047e9f2b900791d8caf0c68b344cc41a57ab8c96c4de0051521c1505b9bf","spunto-prugna" to "886a7f464d77a544399fdec05fa4c1a298bc141098fd11507034455788ba6975")
+  val frozen=mapOf("carta" to "b4c8fd201f493038eccc8ecf08a6f285f14a2b4d4cc843418f156c0f15a09623","ardesia" to "5ccac15208df24d394add798ab6c92f7bc97bc90a6213b081f8308ee6b0a236f","salvia" to "d87c3e15f86205e5155cd59d09ccf4e9e131f136d968b091e9e91cc5e1a5e29c","corallo" to "df6f862f1528bf5fa58a550047c934e1502923a2198bfe2779264f70be617b11","elettrica" to "51d0047e9f2b900791d8caf0c68b344cc41a57ab8c96c4de0051521c1505b9bf","spunto-prugna" to "886a7f464d77a544399fdec05fa4c1a298bc141098fd11507034455788ba6975",
+   "spunto-aegean" to "b9b7ca388ec16da28ad67b302110a3433ee5dae26de1e003577596dd4696e02d")
   frozen.forEach { (id,expected) ->
    val exact=listOf("light","dark").flatMap { mode -> themeColorRoles.sorted().map { role -> "$mode:$role=${builtInTokens.getValue(id).getValue(mode).getValue(role)}" } }.joinToString("\n")
    assertEquals(id,expected,MessageDigest.getInstance("SHA-256").digest(exact.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) })

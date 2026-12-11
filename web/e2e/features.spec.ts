@@ -392,14 +392,17 @@ test("appearance offers live theme cards and persists a device override separate
 }) => {
   await fixture(page);
   await page.goto("/settings/appearance");
-  await page.getByRole("button", { name: /Ardesia/ }).click();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "ardesia");
+  await page.getByRole("button", { name: /Aegean/ }).click();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-theme",
+    "spunto-aegean",
+  );
   await page
     .getByRole("switch", { name: "Use a different theme on this device" })
     .click();
   await page.getByRole("button", { name: /Salvia/ }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "salvia");
-  await expect(page.getByText("Other devices use Ardesia.")).toBeVisible();
+  await expect(page.getByText("Other devices use Aegean.")).toBeVisible();
   const cookies = await page.context().cookies();
   expect(
     JSON.parse(

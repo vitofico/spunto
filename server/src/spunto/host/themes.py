@@ -296,10 +296,14 @@ class ThemeRegistry:
             selectors += f'[data-accent="{accent}"]'
         lines = []
         for mode in ("light", "dark"):
-            rules = ";".join(
-                f"--{role}:{value[mode][role]}"
-                for role in (*COLOR_ROLES, "sh", "chrome", "chrome-pill")
-            )
+            roles = [*COLOR_ROLES, "sh", "chrome", "chrome-pill"]
+            if key in self.builtin_ids:
+                roles.extend(
+                    role
+                    for role in ("secondary", "secondary-soft", "tertiary-soft")
+                    if role in value[mode]
+                )
+            rules = ";".join(f"--{role}:{value[mode][role]}" for role in roles)
             lines.append(f'{selectors}[data-mode="{mode}"]{{{rules};color-scheme:{mode};}}')
             system = f'{selectors}[data-mode="system"]{{{rules};color-scheme:{mode};}}'
             lines.append(

@@ -375,6 +375,8 @@
   outline-offset: var(--s-2);
 }
 .preview {
+  /* A single-accent preview must not inherit the active theme's secondary. */
+  --secondary: initial;
   position: relative;
   display: block;
   block-size: 112px;
@@ -394,6 +396,19 @@
 :root[data-background="engraved-edge"] .preview::before {
   mask: var(--engraved-edge-mask);
   opacity: 1;
+}
+.preview::after {
+  content: "";
+  position: absolute;
+  top: var(--s-12);
+  left: var(--s-12);
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow:
+    14px 0 var(--secondary, var(--accent-soft)),
+    28px 0 var(--ink);
 }
 .themeName {
   display: block;

@@ -221,6 +221,7 @@ test("the complete wordmark follows every theme accent, including the collapsed 
     "corallo",
     "elettrica",
     "spunto-prugna",
+    "spunto-aegean",
   ]) {
     for (const mode of ["light", "dark"]) {
       await page.evaluate(

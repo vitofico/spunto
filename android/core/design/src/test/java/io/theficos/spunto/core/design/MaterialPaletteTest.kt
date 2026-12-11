@@ -10,16 +10,35 @@ class MaterialPaletteTest {
  @Test fun controlsAndContainersNeverLeakMaterialDefaultColours() {
   for((_,modes) in builtInTokens) for((mode,values) in modes) {
    val scheme=paletteColorScheme(values,mode=="dark")
-   val allowed=values.filterKeys { it in themeColorRoles }.values.map(::tokenColor).toSet()
+   val allowed=values.filterKeys { it in themeColorRoles || it in setOf("secondary","secondary-soft","tertiary-soft") }.values.map(::tokenColor).toSet()
    val controls=listOf(scheme.primary,scheme.onPrimary,scheme.primaryContainer,scheme.onPrimaryContainer,scheme.secondary,scheme.onSecondary,scheme.secondaryContainer,scheme.onSecondaryContainer,scheme.tertiary,scheme.onTertiary,scheme.tertiaryContainer,scheme.onTertiaryContainer,scheme.surfaceContainerLow,scheme.surfaceContainerHigh,scheme.surfaceContainerHighest,scheme.error,scheme.onError,scheme.onErrorContainer)
    assertTrue("$mode contains an unthemed Material colour",controls.all { it in allowed })
-   for((foreground,background) in listOf(scheme.onPrimary to scheme.primary,scheme.onPrimaryContainer to scheme.primaryContainer,scheme.onSecondaryContainer to scheme.secondaryContainer,scheme.onError to scheme.error,scheme.onErrorContainer to scheme.errorContainer)) {
+   for((foreground,background) in listOf(scheme.onPrimary to scheme.primary,scheme.onPrimaryContainer to scheme.primaryContainer,
+    scheme.onSecondary to scheme.secondary,scheme.secondary to scheme.secondaryContainer,scheme.onSecondaryContainer to scheme.secondaryContainer,
+    scheme.onTertiary to scheme.tertiary,scheme.onTertiaryContainer to scheme.tertiaryContainer,scheme.onError to scheme.error,scheme.onErrorContainer to scheme.errorContainer)) {
     val a=foreground.luminance().toDouble();val b=background.luminance().toDouble()
     assertTrue("$mode control text contrast",(maxOf(a,b)+.05)/(minOf(a,b)+.05)>=4.5)
    }
    val icons=if(useDarkSystemBarIcons(scheme.background)) Color.Black else Color.White
    val a=icons.luminance().toDouble();val b=scheme.background.luminance().toDouble()
    assertTrue("$mode system icons contrast",(maxOf(a,b)+.05)/(minOf(a,b)+.05)>=4.5)
+  }
+ }
+ @Test fun aegeanRestoresItsColourPairsFromTheLocalCatalogAfterSync() {
+  val id="spunto-aegean"
+  val stored=resolveThemeSelection(id,null)
+  for(dark in listOf(false,true)) {
+   val values=resolveThemePalette(id,dark,stored.mode(dark))
+   assertEquals(themeColorRoles,values.keys)
+   val scheme=paletteColorScheme(values,dark,theme=id)
+   assertEquals(tokenColor(if(dark) "#9AC7E8" else "#25578A"),scheme.primary)
+   assertEquals(tokenColor(if(dark) "#F2A38E" else "#A43F33"),scheme.secondary)
+   assertEquals(tokenColor(if(dark) "#63362A" else "#F9E0D9"),scheme.secondaryContainer)
+   assertEquals(scheme.onSurfaceVariant,scheme.tertiary)
+   assertNotEquals(scheme.primaryContainer,scheme.tertiaryContainer)
+   val pack=paletteColorScheme(values,dark,theme="operator-paper")
+   assertEquals(pack.onPrimaryContainer,pack.secondary)
+   assertEquals(pack.primary,pack.tertiary)
   }
  }
  @Test fun textOnEverySurfaceKeepsItsInkAndErrorsStillReadAsErrors() {

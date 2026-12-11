@@ -4,11 +4,12 @@ import androidx.compose.ui.unit.dp
 data class ThemeChoice(val id:String,val name:String,val description:String,val retired:Boolean=false)
 val builtInThemes = listOf(
  ThemeChoice("carta","Carta","Warm paper, a rust accent."),
- ThemeChoice("ardesia","Ardesia","Cool slate, a blue accent."),
+ ThemeChoice("ardesia","Ardesia","Cool slate, a blue accent.",retired=true),
  ThemeChoice("salvia","Salvia","Sage paper, a green accent."),
  ThemeChoice("corallo","Corallo","Coral and rose, with deep wine ink.",retired=true),
  ThemeChoice("elettrica","Elettrica","Electric blue and violet, with lavender light."),
  ThemeChoice("spunto-prugna","Prugna","Plum ink and soft peach."),
+ ThemeChoice("spunto-aegean","Aegean","Aegean blue, warm paper and terracotta."),
 )
 val defaultTheme = builtInThemes.first()
 val builtInTokens: Map<String, Map<String, Map<String, String>>> = mapOf(
@@ -35,6 +36,10 @@ val builtInTokens: Map<String, Map<String, Map<String, String>>> = mapOf(
  "spunto-prugna" to mapOf(
   "light" to mapOf("paper" to "#FAF5F6","raised" to "#FFFDFC","sunken" to "#EEE2EB","ink" to "#392544","ink-2" to "#624B61","ink-3" to "#6F5A6D","rule" to "#E6D9E2","rule-strong" to "#CDB9C8","field" to "#94788F","accent" to "#67405E","accent-strong" to "#61364D","accent-soft" to "#FCE4DC","on-accent" to "#FFF8F5","highlight" to "#F8DDAD","danger" to "#A52D49","warn" to "#8A550D","sh" to "57 37 68","chrome" to "#EDE2EA","chrome-pill" to "#FAF5F6"),
   "dark" to mapOf("paper" to "#221926","raised" to "#2E2332","sunken" to "#1D1521","ink" to "#F4E9F0","ink-2" to "#CDB9CA","ink-3" to "#B9A5B7","rule" to "#47364B","rule-strong" to "#644C66","field" to "#866D86","accent" to "#FFAB96","accent-strong" to "#FFD0BF","accent-soft" to "#462C3C","on-accent" to "#392544","highlight" to "#5C4129","danger" to "#FF9BA9","warn" to "#F2BA78","sh" to "0 0 0","chrome" to "#17101A","chrome-pill" to "#2E2332"),
+ ),
+ "spunto-aegean" to mapOf(
+  "light" to mapOf("paper" to "#FAF7EF","raised" to "#FFFCF6","sunken" to "#E4EDF1","ink" to "#1E2B36","ink-2" to "#4B5D6A","ink-3" to "#546878","rule" to "#D9E4EC","rule-strong" to "#C1CED7","field" to "#6B7F90","accent" to "#25578A","accent-strong" to "#143F68","accent-soft" to "#DCEAF5","on-accent" to "#FAF7EF","secondary" to "#A43F33","secondary-soft" to "#F9E0D9","tertiary-soft" to "#DCE7ED","highlight" to "#F6DFAC","danger" to "#B01E45","warn" to "#91600D","sh" to "30 43 54","chrome" to "#DFE8ED","chrome-pill" to "#FAF7EF"),
+  "dark" to mapOf("paper" to "#132D42","raised" to "#1C3A53","sunken" to "#0F2537","ink" to "#FAF1E0","ink-2" to "#B7C9D6","ink-3" to "#A7BECE","rule" to "#304B60","rule-strong" to "#3B566B","field" to "#859DAE","accent" to "#9AC7E8","accent-strong" to "#D9EEFF","accent-soft" to "#21496B","on-accent" to "#15334C","secondary" to "#F2A38E","secondary-soft" to "#63362A","tertiary-soft" to "#2C485A","highlight" to "#684924","danger" to "#FF95B0","warn" to "#F2BE64","sh" to "0 0 0","chrome" to "#0F2537","chrome-pill" to "#1C3A53"),
  ),
 )
 object SpuntoSpacing { val s2=2.dp; val s4=4.dp; val s8=8.dp; val s12=12.dp; val s16=16.dp; val s20=20.dp; val s24=24.dp; val s32=32.dp; val s48=48.dp; val s64=64.dp; val s96=96.dp }

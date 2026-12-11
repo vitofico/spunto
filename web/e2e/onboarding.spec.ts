@@ -307,6 +307,7 @@ test("four steps remain reachable at 320px and 200% text in all themes", async (
     "corallo",
     "elettrica",
     "spunto-prugna",
+    "spunto-aegean",
   ]) {
     for (const mode of ["light", "dark"]) {
       await page.evaluate(

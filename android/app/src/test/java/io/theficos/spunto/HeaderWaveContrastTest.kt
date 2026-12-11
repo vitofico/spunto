@@ -14,8 +14,8 @@ class HeaderWaveContrastTest {
    val paper=tokenColor(tokens.getValue("paper"))
    val accent=tokenColor(tokens.getValue("accent"))
    val alpha=headerWaveOpacity(paper,accent)
-   if(name=="spunto-prugna" && mode=="dark") {
-    // The peach accent reaches the white status-bar icon contrast limit before full wave opacity.
+   if(name in setOf("spunto-prugna","spunto-aegean") && mode=="dark") {
+    // These light accents reach the white status-bar icon contrast limit before full wave opacity.
     assertTrue("$name/$mode",alpha>0f && alpha<.65f)
    } else {
     assertEquals("$name/$mode",.65f,alpha,.0001f)

@@ -50,6 +50,7 @@ def test_colour_pack_preserves_builtins_and_ignores_executable_extra_keys(tmp_pa
         "corallo",
         "elettrica",
         "spunto-prugna",
+        "spunto-aegean",
     }
     for key in registry.builtin_ids:
         assert registry.selected(key) == theme_manifest(key)
@@ -115,6 +116,13 @@ async def test_public_css_owner_preferences_manifest_and_safe_ssr(server, tmp_pa
     response = await server.client.get("/api/v1/themes/operator-paper.css?accent=extra")
     assert response.status_code == 200 and response.headers["content-type"].startswith("text/css")
     assert response.headers["cache-control"] == "no-cache"
+    assert "--secondary:" not in response.text
+    aegean = await server.client.get("/api/v1/themes/spunto-aegean.css")
+    assert aegean.status_code == 200
+    for mode in ("light", "dark"):
+        for role in ("secondary", "secondary-soft", "tertiary-soft"):
+            color = theme_manifest("spunto-aegean")[mode][role]
+            assert aegean.text.count(f"--{role}:{color};") == 2  # explicit and system mode
     assert (
         await server.client.get(
             "/api/v1/themes/operator-paper.css?accent=extra",
@@ -157,10 +165,10 @@ async def test_public_css_owner_preferences_manifest_and_safe_ssr(server, tmp_pa
     assert manifest.json()["theme"]["accent"] == "extra"
     assert [card["id"] for card in manifest.json()["theme_catalog"]] == [
         "carta",
-        "ardesia",
         "salvia",
         "elettrica",
         "spunto-prugna",
+        "spunto-aegean",
         "operator-paper",
     ]
     web = tmp_path / "web"

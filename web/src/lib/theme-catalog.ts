@@ -8,7 +8,7 @@ export const themeCatalog = [
   {
     "id": "ardesia",
     "name": "Ardesia",
-    "retired": false
+    "retired": true
   },
   {
     "id": "salvia",
@@ -28,6 +28,11 @@ export const themeCatalog = [
   {
     "id": "spunto-prugna",
     "name": "Prugna",
+    "retired": false
+  },
+  {
+    "id": "spunto-aegean",
+    "name": "Aegean",
     "retired": false
   }
 ] as const;

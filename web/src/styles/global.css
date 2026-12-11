@@ -2101,12 +2101,12 @@ mark[data-match] {
   min-height: 32px;
   padding: 5px 12px;
   border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent-strong);
+  background: var(--secondary-soft, var(--accent-soft));
+  color: var(--secondary, var(--accent-strong));
   font: 500 0.75rem/1.125rem var(--f-sans);
 }
 .overline.day {
-  color: var(--accent-strong);
+  color: var(--secondary, var(--accent-strong));
   letter-spacing: 2.4px;
   font: 600 11px/18px var(--f-sans);
   margin: 0 4px 16px;

@@ -49,7 +49,7 @@ class DistributionScreenshotsTest {
     notes.asReversed().forEach {container.repository.create(it)}
     check(container.repository.search("#imperial").size==2)
    }
-   check(container.preferences.edit().putString("theme","ardesia").putString("mode","dark").commit())
+   check(container.preferences.edit().putString("theme","spunto-aegean").putString("mode","dark").commit())
   }
  }
  // The target/replica guard and theme selection must run before MainActivity composes.

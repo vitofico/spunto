@@ -67,8 +67,9 @@ it("preserves saved retired palettes and offers only current choices when switch
   );
   const first = render(view());
   const user = userEvent.setup();
-  for (const name of ["Carta", "Ardesia", "Salvia", "Elettrica", "Prugna"])
+  for (const name of ["Carta", "Salvia", "Elettrica", "Prugna", "Aegean"])
     expect(screen.getByRole("button", { name })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Ardesia" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Corallo" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Red Ochre" })).toBeNull();
   expect(
@@ -108,6 +109,7 @@ it("preserves saved retired palettes and offers only current choices when switch
   expect(
     screen.getByRole("button", { name: "Elettrica", pressed: false }),
   ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Ardesia" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Corallo" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Prugna" }));
   await waitFor(() =>

@@ -246,7 +246,7 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
      .padding(top=if(notebook) 10.dp else 8.dp,bottom=if(notebook) 8.dp else 16.dp)
      .semantics { heading();contentDescription=row.header }
     Text(row.header.uppercase(),rail.then(if(notebook) Modifier.testTag("notebook-date-header") else Modifier),
-     style=SpuntoType.overline.copy(fontWeight=FontWeight.SemiBold,letterSpacing=2.sp),color=MaterialTheme.colorScheme.primary)
+     style=SpuntoType.overline.copy(fontWeight=FontWeight.SemiBold,letterSpacing=2.sp),color=MaterialTheme.colorScheme.secondary)
    } else item(key=note.id,contentType="entry") {
     if(row.index<page.itemCount) page[row.index] // tells the pager how far the reader has got, so the next page loads
     NoteEntry(model,note,onNote,entryTime(context,note.createdAt,row.group),onActions={ actionsFor=note.id },restore=restore,paneStart=row.index==0 || rows.any {it.header!=null && it.index==row.index},paneEnd=row.index==notes.lastIndex || rows.any {it.header!=null && it.index==row.index+1},notebook=notebook)
@@ -311,7 +311,7 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
     previewActions()
    }
    if(preview.labels.isNotEmpty()) FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-    preview.labels.forEach {path -> Surface(color=MaterialTheme.colorScheme.primaryContainer,contentColor=MaterialTheme.colorScheme.onPrimaryContainer,shape=RoundedCornerShape(50)) {
+    preview.labels.forEach {path -> Surface(color=MaterialTheme.colorScheme.secondaryContainer,contentColor=MaterialTheme.colorScheme.secondary,shape=RoundedCornerShape(50)) {
      Text(path,Modifier.clickable(role=Role.Button) {nav.filter("label:$path")}.padding(horizontal=if(notebook) 8.dp else 12.dp,vertical=if(notebook) 5.dp else 7.dp),style=if(notebook) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium)
     } }
    }

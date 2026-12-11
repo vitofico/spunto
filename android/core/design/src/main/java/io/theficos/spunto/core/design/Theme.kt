@@ -117,12 +117,16 @@ fun blackPalette(theme:String,values:Map<String,String>):Map<String,String> {
 fun paletteColorScheme(values:Map<String,String>,dark:Boolean,pureBlack:Boolean=false,theme:String=""):ColorScheme {
  val palette=if(dark && pureBlack) blackPalette(theme,values) else values
  fun c(name:String)=tokenColor(palette.getValue(name))
+ // Stored palettes and installed packs have only the sixteen v1 roles.
+ // Recover additional colour pairs from the local built-in catalog only.
+ val builtIn=builtInTokens[theme]?.get(if(dark) "dark" else "light") ?: values
+ fun optional(name:String,fallback:String)=builtIn[name]?.let(::tokenColor) ?: c(fallback)
  val paper=c("paper")
  val base=if(dark) darkColorScheme() else lightColorScheme()
  return base.copy(
   primary=c("accent"),onPrimary=c("on-accent"),primaryContainer=c("accent-soft"),onPrimaryContainer=c("accent-strong"),inversePrimary=c("paper"),
-  secondary=c("accent-strong"),onSecondary=c("on-accent"),secondaryContainer=c("accent-soft"),onSecondaryContainer=c("ink"),
-  tertiary=c("accent"),onTertiary=c("on-accent"),tertiaryContainer=c("accent-soft"),onTertiaryContainer=c("ink"),
+  secondary=optional("secondary","accent-strong"),onSecondary=c("on-accent"),secondaryContainer=optional("secondary-soft","accent-soft"),onSecondaryContainer=c("ink"),
+  tertiary=if("tertiary-soft" in builtIn) c("ink-2") else c("accent"),onTertiary=c("on-accent"),tertiaryContainer=optional("tertiary-soft","accent-soft"),onTertiaryContainer=c("ink"),
   background=paper,onBackground=c("ink"),surface=paper,onSurface=c("ink"),surfaceVariant=c("sunken"),onSurfaceVariant=c("ink-2"),surfaceTint=paper,
   inverseSurface=c("ink"),inverseOnSurface=c("paper"),outline=c("field"),outlineVariant=c("rule"),
   // A faint danger tint that equals no surface: Material gives text on a surface that matches errorContainer the danger colour.

@@ -26,8 +26,11 @@ class AppearanceTest {
   compose.onNode(hasScrollAction()).performScrollToNode(hasText("Salvia"))
   compose.onNodeWithText("Using Corallo").assertIsDisplayed()
   compose.onNodeWithText("Corallo").assertDoesNotExist()
+  compose.onNodeWithText("Ardesia").assertDoesNotExist()
   compose.onNodeWithText("Carta").performClick()
   compose.runOnIdle { assertEquals("carta",theme.value);assertTrue(override.value);assertEquals("dark",mode.value) }
+  compose.onNodeWithText("Aegean").performClick().assertIsSelected()
+  compose.runOnIdle { assertEquals("spunto-aegean",theme.value);assertTrue(override.value);assertEquals("dark",mode.value) }
   compose.onNodeWithText("Elettrica").performClick()
   compose.runOnIdle { assertEquals("elettrica",theme.value);assertTrue(override.value);assertEquals("dark",mode.value) }
   compose.onNode(hasScrollAction()).performScrollToNode(hasText("Only on this phone"))

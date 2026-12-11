@@ -21,6 +21,7 @@ def test_all_builtin_themes_match_source_and_pass_unrounded_contrast():
         "corallo",
         "elettrica",
         "spunto-prugna",
+        "spunto-aegean",
     )
     assert theme_catalog() == source["catalog"]
     for theme in theme_ids():
@@ -66,10 +67,10 @@ async def test_new_default_and_saved_retired_selections_survive_fresh_html(serve
     assert 'data-theme="carta"' in (await server.client.get("/")).text
     async with server.services.store.read() as conn:
         assert not await conn.execute_fetchall("SELECT value FROM setting WHERE key='theme'")
-    offered = ["carta", "ardesia", "salvia", "elettrica", "spunto-prugna"]
+    offered = ["carta", "salvia", "elettrica", "spunto-prugna", "spunto-aegean"]
     manifest = (await server.client.get("/api/v1/plugins/manifest")).json()
     assert [card["id"] for card in manifest["theme_catalog"]] == offered
-    for theme in ("carta", "corallo", "elettrica", "spunto-prugna"):
+    for theme in ("carta", "ardesia", "corallo", "elettrica", "spunto-aegean", "spunto-prugna"):
         changed = await server.client.put(
             "/api/v1/settings", json={"theme": theme}, headers={"Origin": PUBLIC_URL}
         )

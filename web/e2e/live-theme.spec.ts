@@ -143,8 +143,11 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
   await page
     .getByRole("button", { name: "Engraved edge", exact: true })
     .click();
-  await page.getByRole("button", { name: "Ardesia", exact: true }).click();
-  await expect.poll(() => settings.theme).toBe("ardesia");
+  await expect(
+    page.getByRole("button", { name: "Ardesia", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Aegean", exact: true }).click();
+  await expect.poll(() => settings.theme).toBe("spunto-aegean");
   await expect(page.locator("html")).toHaveAttribute(
     "data-background",
     "engraved-edge",
@@ -152,7 +155,7 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
   await expect(page.getByText("Using Corallo", { exact: true })).toHaveCount(0);
   await expect(
     page.locator(".rail-heading .wordmark > span:last-child"),
-  ).toHaveCSS("color", rgb(palettes.ardesia!.light!.accent!));
+  ).toHaveCSS("color", rgb(palettes["spunto-aegean"]!.light!.accent!));
   await page
     .getByRole("switch", { name: "Use a different theme on this device" })
     .click();
@@ -185,6 +188,19 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
       "color",
       accent,
     );
+    const secondary = rgb((palette.secondary ?? palette["accent-strong"])!);
+    await expect(page.locator(".overline.day").first()).toHaveCSS(
+      "color",
+      secondary,
+    );
+    await expect(page.locator(".label-pill").first()).toHaveCSS(
+      "color",
+      secondary,
+    );
+    await expect(page.locator(".label-pill").first()).toHaveCSS(
+      "background-color",
+      rgb((palette["secondary-soft"] ?? palette["accent-soft"])!),
+    );
     await page.locator('.rail-foot a[href="/settings/appearance"]').click();
   };
   const chooseMode = async (mode: string) =>
@@ -194,10 +210,10 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
       .click();
   for (const [id, name] of Object.entries({
     carta: "Carta",
-    ardesia: "Ardesia",
     salvia: "Salvia",
     elettrica: "Elettrica",
     "spunto-prugna": "Prugna",
+    "spunto-aegean": "Aegean",
   })) {
     await page.getByRole("button", { name, exact: true }).click();
     for (const mode of ["light", "dark"]) {

@@ -86,7 +86,7 @@ internal fun applyWindowNightMode(context:Context,mode:String) {
     // Three cards across at ordinary phone widths; narrow windows retain readable names.
     val gap=SpuntoSpacing.s8;val columns=if(maxWidth<300.dp) 2 else 3;val width=(maxWidth-gap*(columns-1))/columns-1.dp
     FlowRow(Modifier.selectableGroup(),horizontalArrangement=Arrangement.spacedBy(gap),verticalArrangement=Arrangement.spacedBy(gap),maxItemsInEachRow=columns) {
-     catalog.offered().forEach { card -> ThemeChoiceCard(card,theme==card.id && card.available,if(card.available) resolveThemeSelection(card.id,if(theme==card.id) accent else null,catalog).mode(dark) else null,Modifier.width(width),backgroundStyle) { onTheme(card.id) } }
+     catalog.offered().forEach { card -> ThemeChoiceCard(card,theme==card.id && card.available,if(card.available) builtInTokens[card.id]?.get(if(dark) "dark" else "light") ?: resolveThemeSelection(card.id,if(theme==card.id) accent else null,catalog).mode(dark) else null,Modifier.width(width),backgroundStyle) { onTheme(card.id) } }
     }
    }
    if(onUseInstance!=null || themeOverride || accentChoices.isNotEmpty() && onAccent!=null) AppearanceGroup(Modifier.padding(top=SpuntoSpacing.s8)) {
@@ -149,6 +149,11 @@ internal fun applyWindowNightMode(context:Context,mode:String) {
   if(palette!=null) {
    val accentColor=tokenColor(palette.getValue("accent"))
    Box(Modifier.fillMaxWidth().height(76.dp).spuntoBackground(style=backgroundStyle,paper=paper,accent=accentColor).clearAndSetSemantics {}) {
+    Row(Modifier.align(Alignment.TopStart).padding(SpuntoSpacing.s12),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+     for(color in listOf(accentColor,tokenColor(palette["secondary"] ?: palette.getValue("accent-soft")),ink)) {
+      Box(Modifier.size(10.dp).background(color,CircleShape))
+     }
+    }
     Text(resources.getString(R.string.settings_a_loose_idea),Modifier.align(Alignment.BottomStart).padding(start=SpuntoSpacing.s12,end=SpuntoSpacing.s8,bottom=SpuntoSpacing.s4),style=SpuntoType.readingSmall,color=ink,maxLines=1,overflow=TextOverflow.Ellipsis)
     if(chosen) SelectionMark()
    }

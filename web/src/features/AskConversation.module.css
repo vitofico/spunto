@@ -367,7 +367,7 @@
   margin: var(--s-12) 0 var(--s-16) auto;
   padding: var(--s-8) var(--s-12);
   border-radius: var(--r-12) var(--r-12) var(--r-4) var(--r-12);
-  background: var(--accent-soft);
+  background: var(--secondary-soft, var(--accent-soft));
   color: var(--ink);
   font: var(--t-ui-size) / 1.5 var(--f-sans);
   white-space: pre-line;

@@ -15,13 +15,14 @@ it("lists all built-in themes and preserves the original palette values", () => 
     "corallo",
     "elettrica",
     "spunto-prugna",
+    "spunto-aegean",
   ]);
   for (const id of Object.keys(original))
     expect(source.themes[id]).toEqual(original[id]);
   expect(Object.keys(source.themes)).toEqual(Object.keys(source.catalog));
   expect(
     themeCatalog.filter(({ retired }) => !retired).map(({ id }) => id),
-  ).toEqual(["carta", "ardesia", "salvia", "elettrica", "spunto-prugna"]);
+  ).toEqual(["carta", "salvia", "elettrica", "spunto-prugna", "spunto-aegean"]);
 });
 it("checks all specified semantic pairs in both modes without rounding", () => {
   for (const modes of Object.values(source.themes))
@@ -41,6 +42,29 @@ it("checks all specified semantic pairs in both modes without rounding", () => {
   expect(themeIssues(secondary)).toContain(
     "ink-2 on paper is 1.00:1 in light (requires 4.5:1)",
   );
+});
+it("keeps Aegean actions blue, labels terracotta and supporting text slate", () => {
+  const modes = source.themes["spunto-aegean"];
+  for (const [mode, primary, secondary, slate] of [
+    ["light", "#25578A", "#A43F33", "#4B5D6A"],
+    ["dark", "#9AC7E8", "#F2A38E", "#B7C9D6"],
+  ] as const) {
+    const palette = modes[mode];
+    expect(palette.accent).toBe(primary);
+    expect(palette.secondary).toBe(secondary);
+    expect(palette["ink-2"]).toBe(slate);
+    for (const background of ["paper", "raised", "sunken", "secondary-soft"])
+      expect(contrast(secondary, palette[background])).toBeGreaterThanOrEqual(
+        4.5,
+      );
+    for (const surface of ["secondary-soft", "tertiary-soft"])
+      for (const ink of ["ink", "ink-2", "ink-3"])
+        expect(contrast(palette[ink], palette[surface])).toBeGreaterThanOrEqual(
+          4.5,
+        );
+    for (const fill of [secondary, slate])
+      expect(contrast(palette["on-accent"], fill)).toBeGreaterThanOrEqual(4.5);
+  }
 });
 it("rejects coerced colour arrays and non-object modes before contrast math", () => {
   const arrays = Object.fromEntries(

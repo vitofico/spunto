@@ -209,15 +209,15 @@ jobs:
           retention-days: 3
 
 
-  image:
-    name: Image (${{ matrix.architecture }})
+  # Browser workers consume the scanned amd64 image only. Both image
+  # checks must still pass before the calling release can promote anything.
+  image-amd64:
+    name: Image (amd64)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        architecture: [amd64, arm64]
-    steps:
+    env:
+      ARCHITECTURE: amd64
+    steps: &image-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -238,25 +238,25 @@ jobs:
         with:
           context: .
           file: server/Dockerfile
-          platforms: linux/${{ matrix.architecture }}
+          platforms: linux/${{ env.ARCHITECTURE }}
           outputs: type=oci,dest=${{ runner.temp }}/spunto.oci.tar,compression=gzip,force-compression=true
-          cache-from: type=gha,scope=server-${{ matrix.architecture }}
-          cache-to: type=gha,mode=max,scope=server-${{ matrix.architecture }}
+          cache-from: type=gha,scope=server-${{ env.ARCHITECTURE }}
+          cache-to: type=gha,mode=max,scope=server-${{ env.ARCHITECTURE }}
       - name: Enforce 150 MB compressed image budget
         if: github.event_name != 'schedule'
         run: >-
           python3 scripts/check-image-size.py "$RUNNER_TEMP/spunto.oci.tar"
-          --platform linux/${{ matrix.architecture }}
+          --platform linux/${{ env.ARCHITECTURE }}
       # Load the same architecture from the cache for scanning and hardened smoke.
       - name: Load the image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: server/Dockerfile
-          platforms: linux/${{ matrix.architecture }}
+          platforms: linux/${{ env.ARCHITECTURE }}
           load: true
           tags: spunto:ci
-          cache-from: type=gha,scope=server-${{ matrix.architecture }}
+          cache-from: type=gha,scope=server-${{ env.ARCHITECTURE }}
       - name: Scan OS and Python packages
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -272,10 +272,10 @@ jobs:
       - run: scripts/smoke-selfhost.sh spunto:ci
         if: github.event_name != 'schedule'
       - name: Save the scanned amd64 image for isolated browser jobs
-        if: github.event_name != 'schedule' && matrix.architecture == 'amd64'
+        if: github.event_name != 'schedule' && env.ARCHITECTURE == 'amd64'
         run: docker save spunto:ci -o "$RUNNER_TEMP/spunto.tar"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: github.event_name != 'schedule' && matrix.architecture == 'amd64'
+        if: github.event_name != 'schedule' && env.ARCHITECTURE == 'amd64'
         with:
           name: browser-server
           path: ${{ runner.temp }}/spunto.tar
@@ -283,8 +283,16 @@ jobs:
           overwrite: true
           retention-days: 7
 
+  image-arm64:
+    name: Image (arm64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      ARCHITECTURE: arm64
+    steps: *image-steps
+
   browser:
-    needs: image
+    needs: image-amd64
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 45

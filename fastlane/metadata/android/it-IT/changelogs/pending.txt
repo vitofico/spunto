@@ -1,0 +1,1 @@
+Genera un’immagine in una nota con un server compatibile. Scegli il modello, controlla l’anteprima e aggiungi un testo alternativo o una didascalia prima di inserirla. Il modello riceve solo la descrizione.

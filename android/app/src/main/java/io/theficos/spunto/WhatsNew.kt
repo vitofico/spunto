@@ -32,7 +32,7 @@ import io.theficos.spunto.core.design.SpuntoType
 internal const val WhatsNewRoute = "whats-new"
 internal const val WhatsNewSeenKey = "latest-seen"
 // Advance this ID when adding the next group of updates.
-private const val latestUpdate = "2026-12-12-writing-and-recovery"
+private const val latestUpdate = "2026-12-12-generated-images"
 
 internal fun whatsNewPreferences(context: Context) =
     context.applicationContext.getSharedPreferences(WhatsNewRoute, Context.MODE_PRIVATE)
@@ -67,6 +67,12 @@ internal fun WhatsNewScreen(onAppearance: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(SpuntoSpacing.s8)) {
                 UpdateHeading(
                     stringResource(R.string.whats_new_latest),
+                    stringResource(R.string.whats_new_image_title),
+                    stringResource(R.string.whats_new_image_body),
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(SpuntoSpacing.s8)) {
+                UpdateItem(
                     stringResource(R.string.whats_new_writing_title),
                     stringResource(R.string.whats_new_writing_body),
                 )

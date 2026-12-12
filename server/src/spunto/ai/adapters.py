@@ -1,5 +1,6 @@
 """OpenAI-compatible REST and the official native Anthropic Messages adapter."""
 
+import asyncio
 import base64
 import json
 import logging
@@ -8,6 +9,7 @@ import httpx
 from pydantic import ValidationError
 
 from spunto.ai.errors import AIError
+from spunto.ai.image_output import MAX_IMAGE_BYTES, read_image
 from spunto.ai.quota import sending, used
 
 
@@ -28,11 +30,56 @@ class OpenAI:
     async def close(self):
         await self.client.aclose()
 
-    async def request(self, path, *, require_local=False, **kwargs):
+    def _headers(self, require_local: bool) -> dict[str, str]:
         key = self.profile.api_key.get_secret_value()
         headers = {"Authorization": "Bearer " + key} if key else {}
         if require_local:
             headers["x-svincolo-require-locality"] = "local"
+        return headers
+
+    async def generate_image(
+        self,
+        model: str,
+        prompt: str,
+        *,
+        revision: str | None,
+        limit: int,
+        require_local: bool = False,
+    ) -> tuple[bytes, str]:
+        """One generation attempt, with no redirects, retries or remote image downloads."""
+        if limit <= 0:
+            raise AIError("validation", "ai_image_invalid")
+        headers = self._headers(require_local)
+        headers["Accept-Encoding"] = "identity"
+        body: dict[str, str | int] = {"model": model, "prompt": prompt, "n": 1}
+        if revision is not None:
+            headers["x-svincolo-expect-route-revision"] = revision
+        elif model in ("dall-e-2", "dall-e-3"):
+            body["response_format"] = "b64_json"
+        timeout = min(self.profile.timeout_s, 305)
+        sending()
+        try:
+            async with (
+                asyncio.timeout(timeout),
+                self.client.stream(
+                    "POST",
+                    self.profile.base_url + "/images/generations",
+                    headers=headers,
+                    json=body,
+                    timeout=timeout,
+                    follow_redirects=False,
+                ) as response,
+            ):
+                if response.status_code == 409 and revision is not None:
+                    raise AIError("unavailable", "ai_image_changed", status=409)
+                if not response.is_success:
+                    raise AIError("provider", "ai_image_unavailable", status=response.status_code)
+                return await read_image(response, min(limit, MAX_IMAGE_BYTES))
+        except httpx.HTTPError, httpx.InvalidURL, TimeoutError, OSError, UnicodeError:
+            raise AIError("provider", "ai_image_unavailable") from None
+
+    async def request(self, path, *, require_local=False, **kwargs):
+        headers = self._headers(require_local)
         sending()
         try:
             response = await self.client.post(

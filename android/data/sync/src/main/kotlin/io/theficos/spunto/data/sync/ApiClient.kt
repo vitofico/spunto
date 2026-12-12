@@ -72,6 +72,40 @@ class ApiClient(val config:AuthConfig, client:OkHttpClient=defaultApiHttpClient,
   }
   checkAuthority();result
  }
+ /** A generation may incur a charge. Never redirect, retry, cache or replay its body. */
+ suspend fun generateImage(model:ImageModel,prompt:String,maximum:Long=10_000_000L):GeneratedImage=withContext(Dispatchers.IO) {
+  checkAuthority()
+  val limit=minOf(maximum,10_000_000L)
+  require(limit>0)
+  val payload=model.request(prompt).toString().toRequestBody("application/json".toMediaType())
+  val body=object:RequestBody() {
+   override fun isOneShot()=true
+   override fun contentType()=payload.contentType()
+   override fun contentLength()=payload.contentLength()
+   override fun writeTo(sink:okio.BufferedSink)=payload.writeTo(sink)
+  }
+  val request=Request.Builder().url(config.serverUrl.trimEnd('/')+IMAGE_ENDPOINT)
+   .header("Cache-Control","no-store").header("Accept","image/png, image/jpeg, image/webp").apply {
+    if(config.token.isNotEmpty()) header("Authorization","Bearer "+config.token)
+    language()?.let {header("Accept-Language",it)}
+   }.post(body).build()
+  val oneShot=client.newBuilder().cache(null).retryOnConnectionFailure(false)
+   .readTimeout(310,TimeUnit.SECONDS).callTimeout(310,TimeUnit.SECONDS).build()
+  val image=oneShot.newCall(request).awaitDecodedResponse { response ->
+   if(!response.isSuccessful) throw problem(response,response.peekBody(65536).string(),"ai_image_unavailable")
+   val input=response.body ?: throw ApiException(502,"ai_image_invalid")
+   val mime=input.contentType()?.let {it.type+"/"+it.subtype}
+   if(mime==null || mime !in setOf("image/png","image/jpeg","image/webp") || input.contentLength()>limit)
+    throw ApiException(502,"ai_image_invalid")
+   val source=input.source()
+   if(source.request(limit+1)) throw ApiException(502,"ai_image_invalid")
+   val bytes=source.readByteArray()
+   if(bytes.isEmpty()) throw ApiException(502,"ai_image_invalid")
+   GeneratedImage(bytes,mime)
+  }
+  checkAuthority()
+  image
+ }
  suspend fun signIn(password:String,name:String):DeviceToken = json.decodeFromJsonElement(request("/api/v1/auth/devices","POST",buildJsonObject { put("password",password);put("name",name) }))
  suspend fun pairingExchange(code:String,name:String):DeviceToken = json.decodeFromJsonElement(request("/api/v1/auth/pairing/exchange","POST",buildJsonObject { put("code",code);put("name",name) }))
  /** Revokes this phone's own device credential; false when the server can't be told, so it stays listed under Devices. */

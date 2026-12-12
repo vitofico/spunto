@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="image_generate">Genera immagine</string>
+    <string name="image_prompt">Descrivi l’immagine</string>
+    <string name="image_model">Modello per le immagini</string>
+    <string name="image_default">Modello predefinito per le immagini</string>
+    <string name="image_set_default">Imposta come modello predefinito per le immagini</string>
+    <string name="image_disclosure">Solo la tua richiesta viene inviata a %1$s. La nota resta qui.</string>
+    <string name="image_external">Questo servizio può elaborare la richiesta fuori dalla tua rete.</string>
+    <string name="image_generating">Generazione dell’immagine…</string>
+    <string name="image_preview">Anteprima dell’immagine generata</string>
+    <string name="image_alt">Testo alternativo (facoltativo)</string>
+    <string name="image_caption">Didascalia (facoltativa)</string>
+    <string name="image_insert">Inserisci immagine</string>
+    <string name="image_discard">Scarta anteprima</string>
+    <string name="image_offline">Connettiti al server per generare immagini.</string>
+    <string name="image_unconfigured">Nessun modello per le immagini disponibile. Chiedi al proprietario di configurarne uno sul server.</string>
+    <string name="image_generation_failed">La generazione di immagini non è disponibile su questo server. La nota non è stata modificata.</string>
+    <string name="image_invalid">L’immagine ricevuta non è valida o è troppo grande.</string>
+    <string name="image_changed">Il modello è cambiato. Controlla le opzioni aggiornate prima di inviare di nuovo.</string>
+    <string name="image_quota">Limite di immagini raggiunto. Riprova più tardi.</string>
+    <string name="image_editor_changed">La nota è cambiata. Chiudi l’anteprima e riapri la nota.</string>
+    <string name="image_external_refused">L’elaborazione esterna è disattivata. Scegli un modello locale per le immagini.</string>
+    <string name="image_missing_link">Hai eliminato il collegamento all’immagine. Inseriscila di nuovo o rimuovila prima di salvare.</string>
+</resources>

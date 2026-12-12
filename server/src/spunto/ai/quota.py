@@ -42,6 +42,8 @@ def action(capability, plugin_id):
         return "embed"
     if plugin_id == "core":
         return None
+    if capability == "image":
+        return "chat"  # Other AI actions. Keep the existing hosted policy contract.
     return _PLUGIN_ACTIONS.get(plugin_id, "chat") if capability == "chat" else capability
 
 

@@ -76,7 +76,9 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private v
   lease.privateNote=draft?.privateNote ?: note?.privateNote ?: false
   val origin=if(draft!=null && noteId!=null) dao.replacedSince(noteId,draft.updatedAt) else null
   synchronized(editors) { lease.base=origin?.version ?: note?.serverRev;lease.known=origin?.body ?: note?.body }
-  draft?.body?.takeIf { it.isNotEmpty() } to note?.body
+  val restored=draft?.body?.takeIf {it.isNotEmpty()}
+  val body=if(noteId!=null && restored!=null) resolveEditorImages(noteId,restored,dao.editorImages(noteId,restored)) else restored
+  body to note?.body
  }
  /**
   * What a sync has brought into the note of an editor whose every word is saved (an edit made elsewhere, or the server's
@@ -85,7 +87,9 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private v
  suspend fun syncedForEditor(lease:EditorLease,shown:String):Note? = editorMutex.withLock { db.withTransaction {
   followCopy(lease)
   val (noteId,known)=synchronized(editors) { lease.noteId to lease.known }
-  noteId?.let { dao.get(it) }?.note()?.takeIf { shown==known && !it.pending && it.body!=shown }
+  val matches=shown==known || noteId!=null && "[image:" in shown &&
+   resolveEditorImages(noteId,shown,dao.editorImages(noteId,shown))==known
+  noteId?.let { dao.get(it) }?.note()?.takeIf { matches && !it.pending && it.body!=shown }
  } }
  /** [write] shows [note]'s words in place of the editor's; writes made before it are stale and refused. */
  suspend fun adoptSynced(write:EditorWrite,note:Note):Boolean = editorMutex.withLock {
@@ -110,26 +114,30 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private v
  private suspend fun persistEditorLocked(write:EditorWrite,commit:Boolean):Boolean {
   val lease=write.lease
   if(!synchronized(editors) {lease.active} || write.sequence<lease.accepted) return false
-  val unavailable=db.withTransaction {
+  val (unavailable,committed)=db.withTransaction {
    followCopy(lease)
    val (noteId,draftId)=synchronized(editors) { lease.noteId to lease.draftId }
    val note=noteId?.let { dao.get(it) }
    val missing=commit && noteId!=null && (note==null || dao.tombstone(noteId)!=null)
+   val images=dao.editorImages(noteId,write.body,lease.known)
+   fun resolved(text:String)=if(noteId==null) text else resolveEditorImages(noteId,text,images)
+   val body=resolved(write.body)
+   val known=lease.known?.let(::resolved)
    // Once the server holds the editor's own words they are the new base; newer text a sync brought in is not.
-   synchronized(editors) { if(note!=null && !note.pending && note.body==lease.known) lease.base=note.serverRev }
+   synchronized(editors) { if(note!=null && !note.pending && note.body==known) lease.base=note.serverRev }
    // A disappeared note must not erase the last editor words; only the note/outbox commit is refused.
-   dao.putDraft(write.draft())
+   dao.putDraft(write.copy(body=body).draft())
    if(commit && !missing && noteId!=null) {
     // Words the editor never changed must not replace newer text a sync brought in.
-    if(note!!.body!=write.body && write.body!=lease.known) { save(write.body,noteId,baseVersion=lease.base);lease.known=write.body;lease.saved=true }
+    if(note!!.body!=body && body!=known) { save(body,noteId,baseVersion=lease.base);lease.known=body;lease.saved=true }
     // The note holds these words now; a draft left behind would reopen over newer synced text.
-    dao.clearDraft(draftId,write.body)
+    dao.clearDraft(draftId,body)
    }
-   missing
+   missing to body
   }
   lease.accepted=write.sequence
   requireLocal(!unavailable,LocalOperationProblem.NoteUnavailable) { "This note is no longer available." }
-  if(commit && lease.noteId!=null) lease.committedBody=write.body
+  if(commit && lease.noteId!=null) lease.committedBody=committed
   return true
  }
  /** Read/Save awaits this commit before the UI exposes Restore. Disposal may safely repeat it. */
@@ -234,7 +242,9 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private v
  /** A capture closes only after its words, image markers and exact draft acknowledgement commit together. */
  suspend fun capture(write:EditorWrite,sourceRef:String?=null):String = editorMutex.withLock {
   val id=inCaptureTransaction(write.lease) {draftId ->
-   requireLocal(write.body.isNotBlank() || dao.draftImageSnapshots(draftId).isNotEmpty(),LocalOperationProblem.EditorChanged)
+   val images=dao.draftImageSnapshots(draftId)
+   requireLocal((write.body.isNotBlank() || images.isNotEmpty()) &&
+    images.none {it.missingImageMarker(write.body)},LocalOperationProblem.EditorChanged)
    val saved=save(write.body,sourceRef=sourceRef,decisionJournal=write.decisionJournal,privateNote=write.privateNote)
    transferDraftImages(draftId,saved)
    dao.acknowledgeCapture(draftId,write.body,write.decisionJournal?.let {Json.encodeToString(it)},write.privateNote,write.disabledDecision?.let {Json.encodeToString(it)})
@@ -244,7 +254,15 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private v
   id
  }
  internal suspend fun transferDraftImages(draftId:String,noteId:String) {
-  for(image in dao.draftImageSnapshots(draftId)) queueImage(noteId,image.localPath,image.mime)
+  for(image in dao.draftImageSnapshots(draftId)) {
+   if(image.localPath.endsWith(".inline.image")) {
+    val marker="[image:${image.id}]"
+    // Recording retention also reaches this transaction. Never clear a thumbnail
+    // whose marker was edited away while its draft was still open.
+    requireLocal(!image.missingImageMarker(requireNotNull(dao.get(noteId)).body),LocalOperationProblem.EditorChanged)
+    dao.putAttachment(AttachmentEntity(image.id,noteId,image.localPath,image.mime,marker=marker,serverUrl=dao.state()?.serverUrl.orEmpty()))
+   } else queueImage(noteId,image.localPath,image.mime)
+  }
   dao.clearDraftImages(draftId)
  }
  suspend fun create(body: String, sourceUrl: String? = null, sourceKind: String = "android", sourceRef: String? = null): String = save(body,sourceUrl=sourceUrl,sourceKind=sourceKind,sourceRef=sourceRef)
@@ -481,6 +499,50 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private v
    enqueue(OutboxOperation(type="suggestion.decide",noteId=noteId,suggestionId=id,decision=decision,affectedNoteIds=affected.toList(),reviewedVersion=reviewedVersion))
   }; if(!unchangedDecision) onChange();rejection?.let {throw it};return !unchangedDecision
  }
+ /** Inline capture markers use the ordinary attachment queue after a save.
+  * Existing notes publish the editor text and attachment together. */
+ internal suspend fun insertGenerated(
+  write:EditorWrite,expectedNoteId:String?,id:String,file:java.io.File,mime:String,size:Long,
+  authorize:suspend ()->Unit,publish:()->Unit,
+ )=editorMutex.withLock {
+  val lease=write.lease
+  fun current()=ownsEditor(lease) && !lease.privateNote && !write.privateNote &&
+    lease.noteId==expectedNoteId && lease.sequence.get()==write.sequence
+  val marker="[image:$id]"
+  require("]($marker)" in write.body)
+  requireLocal(write.body.toByteArray().size<=1_000_000,LocalOperationProblem.NoteTooLarge)
+  val committed=db.withTransaction {
+   requireLocal(current(),LocalOperationProblem.EditorChanged)
+   val linked=dao.editorImages(expectedNoteId,write.body,lease.known)
+   fun resolved(text:String)=if(expectedNoteId==null) text else resolveEditorImages(expectedNoteId,text,linked)
+   val body=resolved(write.body)
+   val state=dao.state()
+   require(size in 1..minOf(state?.maxUploadBytes ?: GENERATED_IMAGE_LIMIT,GENERATED_IMAGE_LIMIT))
+   require(dao.attachment(id)==null)
+   if(expectedNoteId==null) {
+    val images=dao.draftImageSnapshots(lease.draftId)
+    requireLocal(images.size<10,LocalOperationProblem.DraftImageLimit)
+    dao.putDraftImage(DraftImageEntity(id,lease.draftId,file.absolutePath,mime,images.size))
+    dao.putDraft(write.draft())
+   } else {
+    val note=dao.get(expectedNoteId)
+    requireLocal(note!=null && !note.privateNote && !note.trashed && note.body==lease.known?.let(::resolved) &&
+     dao.tombstone(expectedNoteId)==null,LocalOperationProblem.EditorChanged)
+    save(body,expectedNoteId,baseVersion=lease.base)
+    dao.putDraft(write.copy(body=body).draft())
+    dao.clearDraft(lease.draftId,body)
+    dao.putAttachment(AttachmentEntity(id,expectedNoteId,file.absolutePath,mime,marker=marker,serverUrl=state?.serverUrl.orEmpty()))
+   }
+   authorize()
+   requireLocal(current(),LocalOperationProblem.EditorChanged)
+   publish()
+   body
+  }
+  lease.accepted=write.sequence
+  if(expectedNoteId!=null) {
+   lease.known=committed;lease.committedBody=committed;lease.saved=true
+  }
+ }
  suspend fun queueImage(noteId:String,path:String,mime:String):String = db.withTransaction {
   val note=dao.get(noteId);requireLocal(note!=null && !note.trashed && dao.tombstone(noteId)==null,LocalOperationProblem.NoteUnavailable) {"This note is no longer available."}
   require(mime.startsWith("image/"))
@@ -551,7 +613,7 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private v
  suspend fun discardAttachment(id:String)=db.withTransaction {
   val item=dao.attachment(id)?:return@withTransaction
   dao.removeAttachment(id)
-  dao.get(item.noteId)?.takeIf {dao.tombstone(it.id)==null && item.marker.isNotEmpty() && item.marker in it.body}?.let {save(it.body.replace(item.marker,""),it.id)}
+  dao.get(item.noteId)?.takeIf {dao.tombstone(it.id)==null && item.marker.isNotEmpty() && item.marker in it.body}?.let {save(if(item.kind=="image") withoutImageMarker(it.body,item.marker) else it.body.replace(item.marker,""),it.id)}
   onChange()
  }
  suspend fun record(outcome: String,reason: String?=null) = db.withTransaction { dao.log(SyncLogEntity(at=System.currentTimeMillis(),outcome=outcome,reason=reason)); dao.trimLog() }

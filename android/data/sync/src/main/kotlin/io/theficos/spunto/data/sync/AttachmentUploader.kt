@@ -25,7 +25,7 @@ class AttachmentUploader(
     val state=dao.state()?:SyncStateEntity()
     if(state.serverUrl!=root || candidate.serverUrl.isNotEmpty() && candidate.serverUrl!=root) continue
     if(candidate.kind=="recording" && !recordingPluginFacts(state).captureAllowed) {pause(candidate,"voice_memos_disabled");continue}
-    val maximum=if(candidate.kind=="image") minOf(state.maxUploadBytes,IMAGE_IMPORT_LIMIT) else state.maxUploadBytes
+    val maximum=if(candidate.kind=="image") minOf(state.maxUploadBytes,GENERATED_IMAGE_LIMIT) else state.maxUploadBytes
     require(candidate.kind in setOf("image","recording"))
     val source=File(candidate.localPath)
     require(source.isFile && source.length() in 1..maximum) {"attachment_unavailable"}
@@ -63,9 +63,15 @@ class AttachmentUploader(
      if(item.kind=="recording" && !recordingPluginFacts(dao.state()).captureAllowed) {dao.putAttachment(item.copy(status="paused",error="voice_memos_disabled"));return@withTransaction}
      val seconds=item.durationMs/1000
      val snippet=(response["snippet"] as? JsonPrimitive)?.takeIf {it.isString}?.content
-     val markdown=if(item.kind=="recording") "[Recording ${seconds/60}:${(seconds%60).toString().padStart(2,'0')}](/a/$remote)" else snippet?.takeIf {it.startsWith("![") && it.endsWith("](/a/$remote)")}?:"![Image](/a/$remote)"
+     // Inline markers sit inside Markdown image destinations. Preserve the owner's alt text.
+     val markdown=if(item.kind=="image" && "]("+sent.marker+")" in note.body) "/a/$remote" else if(item.kind=="recording") "[Recording ${seconds/60}:${(seconds%60).toString().padStart(2,'0')}](/a/$remote)" else snippet?.takeIf {it.startsWith("![") && it.endsWith("](/a/$remote)")}?:"![Image](/a/$remote)"
      repository.update(note.id,note.body.replace(sent.marker,markdown))
-     dao.putAttachment(item.copy(remoteId=remote,status="uploaded",marker=markdown,error=null,serverEpoch=dao.state()?.epoch.orEmpty()))
+     val uploaded=item.copy(remoteId=remote,status="uploaded",marker=markdown,error=null,serverEpoch=dao.state()?.epoch.orEmpty())
+     dao.putAttachment(uploaded)
+     if(item.kind=="image") dao.draftSnapshot(note.id)?.let {draft ->
+      val resolved=resolveEditorImages(note.id,draft.body,listOf(uploaded))
+      if(resolved!=draft.body) dao.putDraft(draft.copy(body=resolved))
+     }
     }
    } catch(cancelled:CancellationException) {withContext(NonCancellable) {claimed?.let {pause(it,"interrupted")}};throw cancelled}
    catch(error:Exception) {

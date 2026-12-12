@@ -68,6 +68,62 @@ class AttachmentUploaderTest {
   val upload=async(Dispatchers.Default) {AttachmentUploader(repo,config,ApiClient(config)).uploadAll()};withContext(Dispatchers.IO) {server.takeRequest()};repo.dao.putState(repo.dao.state()!!.copy(manifest="{\"plugins\":[]}",catalog="{\"plugins\":[]}"));gate.complete(Unit);withTimeout(3000) {upload.await()}
   assertTrue(item.marker in repo.dao.get(item.noteId)!!.body);assertEquals("paused",repo.dao.attachment(item.id)!!.status);assertTrue(File(item.localPath).exists())
  }
+ @Test fun generatedImageUsesTheSameAttachmentUploadAndPreservesAltAndCaption()=runBlocking {
+  repo.dao.putState(SyncStateEntity(epoch="e",serverUrl=config.serverUrl,maxUploadBytes=10_000_000))
+  val note=repo.create("Initial")
+  val lease=repo.beginEditor(note)
+  repo.openEditor(lease)
+  val id=uuidV7()
+  val body="Typed\n\n![Hill \\[A\\]]([image:$id])\n\nSpring"
+  DraftImageStore(repo,folder).insertGenerated(repo.editorWrite(lease,body),note,id,"image/webp",byteArrayOf(1,2,3)) {}
+  val remote=uuidV7()
+  server.enqueue(response(remote))
+  AttachmentUploader(repo,config,ApiClient(config)).uploadAll()
+  assertEquals(body.replace("[image:$id]","/a/$remote"),repo.dao.get(note)!!.body)
+  assertEquals("uploaded",repo.dao.attachment(id)!!.status)
+  assertEquals("/api/v1/attachments",server.takeRequest().path)
+ }
+ @Test fun dirtyEditorAfterImageUploadKeepsNewWordsAndOnlyItsOwnExactImageDestination()=runBlocking {
+  repo.dao.putState(SyncStateEntity(epoch="e",serverUrl=config.serverUrl))
+  val note=repo.create("Initial")
+  val lease=repo.beginEditor(note)
+  repo.openEditor(lease)
+  val id=uuidV7()
+  val remote=uuidV7()
+  val marker="[image:$id]"
+  val body="Initial\n\n![Hill]($marker)"
+  DraftImageStore(repo,folder).insertGenerated(repo.editorWrite(lease,body),note,id,"image/png",byteArrayOf(1,2,3)) {}
+  val other=uuidV7()
+  repo.dao.putAttachment(AttachmentEntity(other,repo.create("Other"),"/synthetic","image/png",remoteId=uuidV7(),status="uploaded",marker="/a/elsewhere"))
+  val foreign="![Foreign]([image:$other])"
+  val unfinished="New words\n\n![Revised hill]($marker)\n\n$foreign\n\n[image:$id-extra]"
+  val earlier=repo.editorWrite(lease,unfinished)
+  assertTrue(repo.persistEditor(earlier))
+  val later=repo.editorWrite(lease,unfinished+"\nLast edit")
+  server.enqueue(response(remote))
+  AttachmentUploader(repo,config,ApiClient(config)).uploadAll()
+  val resolved=unfinished.replace(marker,"/a/$remote")
+  assertEquals(resolved,repo.dao.draftSnapshot(note)!!.body)
+  assertTrue(repo.persistEditor(later))
+  assertEquals(resolved+"\nLast edit",repo.dao.draftSnapshot(note)!!.body)
+  assertTrue(repo.finishEditor(later))
+  assertEquals(resolved+"\nLast edit",repo.dao.get(note)!!.body)
+  assertNull(repo.dao.draftSnapshot(note))
+ }
+ @Test fun explicitImageRemovalBeforeUploadAcknowledgementCannotBeUndoneBySaving()=runBlocking {
+  repo.dao.putState(SyncStateEntity(epoch="e",serverUrl=config.serverUrl))
+  val note=repo.create("Initial")
+  val lease=repo.beginEditor(note)
+  repo.openEditor(lease)
+  val id=uuidV7()
+  val body="Initial\n\n![Image]([image:$id])"
+  DraftImageStore(repo,folder).insertGenerated(repo.editorWrite(lease,body),note,id,"image/png",byteArrayOf(1,2,3)) {}
+  val removed=repo.editorWrite(lease,"Initial\n\nNew words only")
+  server.enqueue(response())
+  AttachmentUploader(repo,config,ApiClient(config)).uploadAll()
+  assertTrue(repo.finishEditor(removed))
+  assertEquals(removed.body,repo.dao.get(note)!!.body)
+ }
  @Test fun legacyImageQueueConsumesServerSnippetWithoutAudioOrImageLinkDuplication()=runBlocking {
   repo.dao.putState(SyncStateEntity(epoch="e",serverUrl=config.serverUrl))
   val id=uuidV7();repo.putNote(Note(id,"Existing image comment"));val file=File(folder,"synthetic.jpg").apply {writeBytes(byteArrayOf(-1,-40,-1,0))}

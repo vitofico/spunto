@@ -9,9 +9,9 @@ internal fun noteImages(body:String,attachments:List<AttachmentEntity>):List<Not
  val images=attachments.filter {it.kind=="image" && it.mime.startsWith("image/")}
  return imageAttachmentReferences(body).mapNotNull { (target,offset) ->
   if(target.startsWith("/a/")) {
-   val local=images.firstOrNull {it.remoteId==target.substringAfterLast('/') || it.marker.isNotEmpty() && body.startsWith(it.marker,offset)}
+   val local=images.firstOrNull {it.remoteId==target.substringAfterLast('/') || it.marker==target || it.marker.isNotEmpty() && body.startsWith(it.marker,offset)}
    NoteImage(target,local,imageAltAt(body,offset))
-  } else images.firstOrNull {it.remoteId==null && it.marker==target}?.let {NoteImage(null,it)}
+  } else images.firstOrNull {it.remoteId==null && it.marker==target}?.let {NoteImage(null,it,imageAltAt(body,offset))}
  }
 }
 

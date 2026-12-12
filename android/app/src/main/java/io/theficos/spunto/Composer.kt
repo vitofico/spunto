@@ -113,6 +113,8 @@ import kotlinx.coroutines.flow.flowOf
  var permissionAction by remember {mutableStateOf("dictation")}
  var startingVoice by remember {mutableStateOf(false)}
  var value by remember(id) { mutableStateOf(TextFieldValue(initial,TextRange(initial.length))) }
+ val missingImages=remember(images,value.text) {images.orEmpty().filter {it.missingImageMarker(value.text)}}
+ val linkedImageCount=imageCount-missingImages.size
  val labelCounts by model.labels.collectAsState()
  val focus=remember { FocusRequester() }
  val preferences=model.container.preferences
@@ -421,34 +423,6 @@ import kotlinx.coroutines.flow.flowOf
   val caret=value.selection.max;val lineStart=value.text.lastIndexOf('\n',caret-1)+1;val lineEnd=value.text.indexOf('\n',caret).let {if(it<0) value.text.length else it}
   if(value.text.substring(lineStart,lineEnd).isBlank()) insertAtCaret("- [ ] ",lineStart,lineEnd) else insertAtCaret("\n- [ ] ",lineEnd,lineEnd)
  }
- suspend fun attachImage(uri:Uri,pickedLease:EditorLease) {
-  model.requireWorkspaceWrite()
-  val mime=context.contentResolver.getType(uri)?.takeIf {it.startsWith("image/")} ?: "image/jpeg"
-  if(imageStore!=null) {
-   imageStore.add(pickedLease,mime,authorize={model.requireWorkspaceWrite()}) {
-    requireNotNull(context.contentResolver.openInputStream(uri)) {context.getString(R.string.core_image_missing)}
-   }
-   return
-  }
-  val file=java.io.File(model.container.privateDirectory("pending-attachments"),java.util.UUID.randomUUID().toString())
-  var queued=false
-  try {
-   withContext(Dispatchers.IO) {
-    requireNotNull(context.contentResolver.openInputStream(uri)) {context.getString(R.string.core_image_missing)}.use {copyPickedImage(it,file)}
-   }
-   model.requireWorkspaceWrite()
-   if(pickedLease.noteId!=id || !model.repository.ownsEditor(pickedLease)) return
-   val attachment=model.repository.queueImage(id,file.absolutePath,mime)
-   queued=true
-   if(pickedLease.noteId==id && model.repository.ownsEditor(pickedLease)) {
-    ownerValue(value.withImageAttachment(attachment))
-   }
-  } finally {
-   if(!queued) withContext(NonCancellable+Dispatchers.IO) {
-    if(model.repository.dao.attachmentReferences(file.absolutePath)==0) file.delete()
-   }
-  }
- }
  var photoPickerKeyboard by rememberSaveable(id,draftId) { mutableStateOf<Boolean?>(null) }
  var photoPickerLease by remember { mutableStateOf<EditorLease?>(null) }
  val pickImage=rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) {uri ->
@@ -467,7 +441,7 @@ import kotlinx.coroutines.flow.flowOf
   if(uri!=null && !imageBusy && !saving && !closing) {
    imageBusy=true
    imageImport=scope.launch {
-    try {attachImage(uri,pickedLease)}
+    try {attachPickedImage(model,uri,pickedLease,id,imageStore) {ownerValue(value.withImageAttachment(it))}}
     catch(cancelled:CancellationException) {throw cancelled}
     catch(error:Exception) {model.message.value=if(error is LocalOperationException) localOperationMessage(context.resources,error) else (error as? IllegalArgumentException)?.message ?: context.getString(R.string.core_image_add_failed)}
     finally {imageBusy=false}
@@ -475,7 +449,7 @@ import kotlinx.coroutines.flow.flowOf
   }
  }
  fun saveNow() {
-    if(!decisionValid || startingVoice || saving || imageBusy || imageStore!=null && images==null) return
+    if(!decisionValid || startingVoice || saving || imageBusy || missingImages.isNotEmpty() || imageStore!=null && images==null) return
     val tappedRevision=ownerRevision
     val tappedWrite=model.repository.editorWrite(lease,value.text)
     retaining=recordingActive(voice.state.value.phase) || voice.state.value.recording!=null || pendingRecording!=null
@@ -503,7 +477,7 @@ import kotlinx.coroutines.flow.flowOf
       onRecordingSaved(noteId)
      } else {
       val body=if(listening) session.stopForSave() else value.text
-      if(body.isNotBlank() || canSaveEmpty || imageCount>0) {
+      if(body.isNotBlank() || canSaveEmpty || linkedImageCount>0) {
        model.requireWorkspaceWrite()
        if(id!="capture") check(model.repository.finishEditor(model.repository.editorWrite(lease,body))) { context.getString(R.string.core_editor_inactive) }
        val dictated=dictatedText || listening && body.isNotBlank() && body!=dictationInitial
@@ -524,7 +498,7 @@ import kotlinx.coroutines.flow.flowOf
     finally { saving=false;retaining=false }
    }
  }
- val canSave=decisionValid && canWrite && ready && !closing && !saving && !imageBusy && (imageStore==null || images!=null) && (value.text.isNotBlank() || imageCount>0 || listening || recordingActive(recording.phase) || pendingRecording!=null || canSaveEmpty)
+ val canSave=missingImages.isEmpty() && decisionValid && canWrite && ready && !closing && !saving && !imageBusy && (imageStore==null || images!=null) && (value.text.isNotBlank() || linkedImageCount>0 || listening || recordingActive(recording.phase) || pendingRecording!=null || canSaveEmpty)
  val switchLanguage:()->Unit={scope.launch {
   val restart=listening || dictation.phase==DictationPhase.NeedsLanguage;session.stopAndKeep()
   val tags=if(autoAvailable) spokenLanguageTags+"auto" else spokenLanguageTags
@@ -579,15 +553,21 @@ import kotlinx.coroutines.flow.flowOf
  }
  val attachmentsAndVoice:@Composable ()->Unit={
   if(imageStore!=null && imageCount>0) Column(verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
-   Text(context.resources.getQuantityString(R.plurals.core_images_to_attach,imageCount,imageCount),style=MaterialTheme.typography.bodySmall,color=SpuntoColors.ink3)
+   if(linkedImageCount>0) Text(context.resources.getQuantityString(R.plurals.core_images_to_attach,linkedImageCount,linkedImageCount),style=MaterialTheme.typography.bodySmall,color=SpuntoColors.ink3)
    images.orEmpty().forEachIndexed {index,image ->
+    if(image in missingImages) MissingImageMarker(canWrite && ready && !imageBusy && !saving && !closing) {
+     if(model.repository.ownsEditor(lease) && image.missingImageMarker(value.text)) ownerValue(value.insertGeneratedImage(image.id,"",""))
+    }
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
      InspectableImage(java.io.File(image.localPath),context.getString(R.string.image_number,index+1),Modifier.weight(1f))
      TextButton(onClick={
       if(!imageBusy && !saving) {
        val selectedLease=lease;imageBusy=true
        scope.launch {
-        try {imageStore.remove(selectedLease,image.id)}
+        try {
+         imageStore.remove(selectedLease,image.id)
+         if(lease===selectedLease && image.localPath.endsWith(".inline.image")) ownerValue(value.removeInlineImage(image.id))
+        }
         catch(cancelled:CancellationException) {throw cancelled}
         catch(error:Exception) {model.message.value=if(error is LocalOperationException) localOperationMessage(context.resources,error) else context.getString(R.string.core_save_failed)}
         finally {imageBusy=false}
@@ -644,6 +624,10 @@ import kotlinx.coroutines.flow.flowOf
   if(model.container.manifest.enabled("links") && model.repository.ownsEditor(editorLease) && !saving && !closing) insertAtCaret(canonicalNoteLink(target))
   choosingLink=false
  }
+ val generatedImage=GeneratedImageTool(model,editorLease,id.takeUnless {plainCapture},
+  tools && canWrite && !privateCapture && !existingPrivate && (plainCapture || id!="capture"),
+  ready && !closing && !saving && !imageBusy && photoPickerKeyboard==null && !voice.hasSession && !startingVoice && !listening,
+  {value},::closeToolTray) {next ->ownerValue(next);if(!plainCapture) committed=next.text}
  val footer:@Composable (Dp)->Unit={ trayHeight ->
   if(toolTray==ComposerToolTray.Insert && tools && groupedInsert && !listening) {
    ComposerInsertTray(trayHeight,ready && !closing,recordAvailable,recordEnabled,::closeToolTray,
@@ -710,6 +694,7 @@ import kotlinx.coroutines.flow.flowOf
      }
     },enabled=canWrite && ready && !closing && !saving && !imageBusy && photoPickerKeyboard==null) {Icon(painterResource(if(groupedInsert) R.drawable.ic_attach else R.drawable.ic_image),contentDescription=context.getString(R.string.core_add_image),modifier=Modifier.size(24.dp))}
     if(mic) ComposerDictationAction(ready && !closing && !voice.hasSession && pendingRecording==null,false,startingVoice) {closeToolTray();micTap()}
+    generatedImage?.invoke()
     if(!groupedInsert && offerTemplates) ComposerTrayAction(R.drawable.ic_copy,R.string.capture_templates,recordEnabled && canWrite) {closeToolTray();toolTray=ComposerToolTray.Templates}
     if(!groupedInsert && recordAvailable) TextButton(onClick={closeToolTray();recordTap()},enabled=recordEnabled,modifier=Modifier.heightIn(min=48.dp)) {Text(context.getString(R.string.core_record))}
    }

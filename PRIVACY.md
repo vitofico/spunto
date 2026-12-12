@@ -28,6 +28,12 @@ optional integrations are controlled by your operator.
   the configured provider. That provider may run locally or use a cloud service.
   Notes marked private are excluded from built-in AI processing. Check your
   operator's configuration before enabling AI for sensitive content.
+- **Image generation.** The server looks up image models when you open the
+  tool. Creating a preview sends your description and model choice to the
+  selected provider. Spunto does not include the note, existing photos, alt
+  text or caption. The provider may retain the request or bill for it even
+  if you discard the result. Spunto keeps the preview in memory. An inserted
+  image follows the note's usual attachment, sharing and backup rules.
 - **Sign-in:** optional SSO redirects you to the configured identity provider.
   That provider handles its own credentials and supplies the identity claims
   needed to sign in. Local password accounts are also supported by multi-user

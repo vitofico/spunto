@@ -37,6 +37,73 @@ class CaptureSaveTest {
  @After fun close() {db.close();context.deleteDatabase(databaseName);directory.deleteRecursively()}
  private suspend fun pick(lease:EditorLease) {images.add(lease,"image/png") {byteArrayOf(1,2,3).inputStream()}}
 
+ @Test fun generatedCaptureSurvivesReopeningWithoutDuplicatingTheInlineMarker()=runBlocking {
+  val lease=notes.beginEditor(null)
+  val id=java.util.UUID.randomUUID().toString()
+  val body="Before\n\n![A hill]([image:$id])\n\nCaption\n\nAfter"
+  images.insertGenerated(notes.editorWrite(lease,body),null,id,"image/png",byteArrayOf(1,2,3)) {}
+  db.close();open();images.recover()
+  val restored=notes.beginEditor(null)
+  assertEquals(body,notes.openEditor(restored).first)
+  val saved=notes.capture(notes.editorWrite(restored,body))
+  assertEquals(body,notes.dao.get(saved)!!.body)
+  val image=notes.dao.attachments(saved).first().single()
+  assertEquals("[image:$id]",image.marker)
+  assertArrayEquals(byteArrayOf(1,2,3),File(image.localPath).readBytes())
+ }
+ @Test fun deletingGeneratedMarkupCannotCreateAnEmptyNoteOrDiscardAnImageBehindOtherWords()=runBlocking {
+  val lease=notes.beginEditor(null)
+  val id=java.util.UUID.randomUUID().toString()
+  val original="![A hill]([image:$id])"
+  images.insertGenerated(notes.editorWrite(lease,original),null,id,"image/png",byteArrayOf(1,2,3)) {}
+  val row=notes.dao.draftImageSnapshots("capture").single()
+  for(body in listOf("", "   ", "Other words")) {
+   val write=notes.editorWrite(lease,body)
+   assertTrue(notes.persistEditor(write))
+   assertTrue(runCatching {notes.capture(write)}.exceptionOrNull() is LocalOperationException)
+   assertTrue(notes.dao.all().isEmpty())
+   assertTrue(notes.dao.outbox().isEmpty())
+   assertEquals(body,notes.dao.draftSnapshot("capture")!!.body)
+   assertEquals(listOf(row),notes.dao.draftImageSnapshots("capture"))
+   images.recover()
+   assertArrayEquals(byteArrayOf(1,2,3),File(row.localPath).readBytes())
+  }
+  val restored="Other words\n\n![]([image:$id])"
+  val saved=notes.capture(notes.editorWrite(lease,restored))
+  assertEquals(restored,notes.dao.get(saved)!!.body)
+  assertEquals(id,notes.dao.attachments(saved).first().single().id)
+ }
+ @Test fun removingGeneratedThumbnailAlsoRemovesItsDraftMarkerAndLocalBytes()=runBlocking {
+  val lease=notes.beginEditor(null)
+  val id=java.util.UUID.randomUUID().toString()
+  val body="Before\n\n![A hill \\[A\\]]([image:$id])\n\nCaption"
+  images.insertGenerated(notes.editorWrite(lease,body),null,id,"image/jpeg",byteArrayOf(1,2,3)) {}
+  images.remove(lease,id)
+  assertEquals("Before\n\n\n\nCaption",notes.dao.draftSnapshot("capture")!!.body)
+  assertTrue(directory.listFiles().orEmpty().isEmpty())
+  assertTrue(notes.dao.draftImageSnapshots("capture").isEmpty())
+ }
+ @Test fun refusedStaleAndPrivateInsertionsCannotChangeTheEditorOrLeaveFiles()=runBlocking {
+  val note=notes.create("Original")
+  val lease=notes.beginEditor(note)
+  notes.openEditor(lease)
+  val id=java.util.UUID.randomUUID().toString()
+  val body="![Alt]([image:$id])"
+  val write=notes.editorWrite(lease,body)
+  suspend fun insert(refuse:Boolean=false)=images.insertGenerated(write,note,id,"image/png",byteArrayOf(1)) {check(!refuse)}
+  assertTrue(runCatching {insert(true)}.isFailure)
+  assertEquals("Original",notes.dao.get(note)!!.body)
+  notes.setFlags(note,privateNote=true)
+  assertTrue(runCatching {insert()}.isFailure)
+  notes.setFlags(note,privateNote=false)
+  notes.update(note,"Changed")
+  assertTrue(runCatching {insert()}.isFailure)
+  notes.abandonEditor(lease)
+  assertTrue(runCatching {insert()}.isFailure)
+  assertTrue(directory.listFiles().orEmpty().isEmpty())
+  assertTrue(notes.dao.attachments(note).first().isEmpty())
+  assertEquals("Changed",notes.dao.get(note)!!.body)
+ }
  @Test fun imageOnlyAndTextCapturesSurviveReopenAndCommitAllMarkersOutboxAndExactDraftAcknowledgement()=runBlocking {
   for(body in listOf("","Synthetic thought")) {
    val key="capture:$body"

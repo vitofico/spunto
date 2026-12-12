@@ -82,6 +82,21 @@ Cloud chat and local embeddings are independent capability choices. For example,
 
 Vectors share the SQLite database and its backups. Private, trashed and machine-written notes are excluded. Changing an embedding model or prefix backfills a separate coherent index before switching queries. Disabling the last embedding consumer stops updates and keeps the index on disk. Reindex from Settings → AI, or stop the server and run `spunto ai reindex`; add `--drop` to discard retained vectors before rebuilding. Profile outages pause jobs without spending their retry budget; malformed output fails closed. Retry a failed plugin through its plugin settings. AI statistics count calls and the tokens each provider reports. A self-hosted server sets no monthly AI allowance, so use the provider's own spending limit; hosted servers have [monthly allowances](hosted.md#monthly-ai-allowances).
 
+### Image generation
+
+Use an OpenAI-compatible profile that lists image routes at `/models` and returns embedded PNG, JPEG or WebP data from `/images/generations`. Svincolo must offer the caller a raw images route. The operator controls the profile and credentials. If there are already profiles, include their names in `SPUNTO_AI_PROFILES` too.
+
+```dotenv
+SPUNTO_AI_PROFILES=studio
+SPUNTO_AI_STUDIO_BASE_URL=https://images.example.org/v1
+SPUNTO_AI_STUDIO_API_KEY_FILE=/run/secrets/studio
+SPUNTO_AI_STUDIO_TIMEOUT_S=300
+```
+
+For direct endpoints that list a custom ID without capability metadata, set `SPUNTO_AI_STUDIO_IMAGE_MODEL` to that exact ID. Advertised capabilities take precedence. Choose **Settings → AI → Choose image model** on the web to save a default for the current space. Android space owners can also set a default in the image dialog. Changing this choice leaves the writing and image-reading models alone.
+
+To test discovery without creating a billable image, open **Generate image** in the editor and check the listed model and destination. Generation requires a connection. A provider can charge for a preview even after cancellation. Hosted requests count against the space owner's **Other AI actions** allowance. A provider URL instead of embedded data, an animated result, a file larger than 10 MB or the upload limit, or an image above 16,777,216 pixels is rejected. Set an appropriate proxy response timeout for slower models. Spunto waits at most 305 seconds and respects a shorter profile timeout.
+
 ## Backup and restore
 
 Daily backups default to 03:30 in the configured `TZ` (UTC when unset), with seven daily and four weekly retained. `SPUNTO_BACKUP_DIR` defaults to `/data/backups`; pre-migration snapshots have separate retention. Snapshots use `VACUUM INTO` and include a `.sha256` sidecar. Back up the attachment volume separately; a database snapshot is not an attachment-volume backup.

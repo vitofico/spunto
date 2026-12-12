@@ -60,7 +60,7 @@ fun imageAttachmentReferences(body:String):List<Pair<String,Int>> {
  val starts=listOf(0)+Regex("\\r\\n|\\n|\\r").findAll(body).map {it.range.last+1}.toList()
  fun walk(node:Node) {
   if(node is Code || node is FencedCodeBlock || node is IndentedCodeBlock || node is HtmlBlock || node is HtmlInline) return
-  if(node is Image && attachmentTarget.matches(node.destination)) {
+  if(node is Image && (attachmentTarget.matches(node.destination) || Regex("""\[image:[0-9a-f-]{36}]""").matches(node.destination))) {
    val span=node.sourceSpans.firstOrNull()
    result.add(node.destination to (span?.let {starts[it.lineIndex]+it.columnIndex} ?: 0))
    return

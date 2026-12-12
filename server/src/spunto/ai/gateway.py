@@ -704,6 +704,25 @@ class Gateway:
             quota_seconds=measured,
         )
 
+    async def generate_image(self, route, prompt):
+        async def invoke(profile, adapter):
+            preview = await adapter.generate_image(
+                route.model,
+                prompt,
+                revision=route.route_revision,
+                limit=min(self.settings.max_upload_bytes, 10_000_000),
+                require_local=route.route_revision is not None and not route.remote,
+            )
+            return preview, False
+
+        return await self._call(
+            "image",
+            invoke,
+            plugin_id="image-generation",
+            priority=0,
+            profile=route.profile.with_model("image", route.model),
+        )
+
     async def status(self):
         async with self.store.read() as conn:
             rows = await conn.execute_fetchall("SELECT * FROM ai_stat ORDER BY day DESC")

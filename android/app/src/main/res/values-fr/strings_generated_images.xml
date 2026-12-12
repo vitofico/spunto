@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="image_generate">Générer une image</string>
+    <string name="image_prompt">Décrivez l’image</string>
+    <string name="image_model">Modèle d’image</string>
+    <string name="image_default">Modèle d’image par défaut</string>
+    <string name="image_set_default">Définir par défaut pour les images</string>
+    <string name="image_disclosure">Seule votre demande est envoyée à %1$s. La note reste ici.</string>
+    <string name="image_external">Ce service peut traiter votre demande en dehors de votre réseau.</string>
+    <string name="image_generating">Génération de l’image…</string>
+    <string name="image_preview">Aperçu de l’image générée</string>
+    <string name="image_alt">Texte alternatif (facultatif)</string>
+    <string name="image_caption">Légende (facultative)</string>
+    <string name="image_insert">Insérer l’image</string>
+    <string name="image_discard">Supprimer l’aperçu</string>
+    <string name="image_offline">Connectez-vous à votre serveur pour générer des images.</string>
+    <string name="image_unconfigured">Aucun modèle d’image disponible. Demandez au propriétaire d’en configurer un sur le serveur.</string>
+    <string name="image_generation_failed">La génération d’images est indisponible sur ce serveur. La note est intacte.</string>
+    <string name="image_invalid">L’image reçue est incorrecte ou trop grande.</string>
+    <string name="image_changed">Le modèle a changé. Vérifiez les nouveaux choix avant de renvoyer votre demande.</string>
+    <string name="image_quota">La limite d’images est atteinte. Réessayez plus tard.</string>
+    <string name="image_editor_changed">La note a changé. Fermez l’aperçu et rouvrez l’éditeur.</string>
+    <string name="image_external_refused">Le traitement externe est désactivé. Choisissez un modèle d’image local.</string>
+    <string name="image_missing_link">Vous avez supprimé le lien de l’image. Réinsérez ou supprimez l’image avant d’enregistrer.</string>
+</resources>

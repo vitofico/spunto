@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="image_generate">Bild generieren</string>
+    <string name="image_prompt">Bild beschreiben</string>
+    <string name="image_model">Bildmodell</string>
+    <string name="image_default">Standardbildmodell</string>
+    <string name="image_set_default">Als Standardbildmodell festlegen</string>
+    <string name="image_disclosure">Nur deine Beschreibung wird an %1$s gesendet. Die Notiz bleibt hier.</string>
+    <string name="image_external">Dieser Dienst kann deine Beschreibung außerhalb deines Netzwerks verarbeiten.</string>
+    <string name="image_generating">Bild wird generiert…</string>
+    <string name="image_preview">Vorschau des generierten Bildes</string>
+    <string name="image_alt">Alternativtext (optional)</string>
+    <string name="image_caption">Bildunterschrift (optional)</string>
+    <string name="image_insert">Bild einfügen</string>
+    <string name="image_discard">Vorschau verwerfen</string>
+    <string name="image_offline">Verbinde dich mit deinem Server, um Bilder zu generieren.</string>
+    <string name="image_unconfigured">Keine Bildmodelle verfügbar. Bitte den Eigentümer, ein Modell auf dem Server einzurichten.</string>
+    <string name="image_generation_failed">Die Bilderzeugung ist auf diesem Server nicht verfügbar. Deine Notiz bleibt unverändert.</string>
+    <string name="image_invalid">Das erhaltene Bild ist ungültig oder zu groß.</string>
+    <string name="image_changed">Das Bildmodell wurde geändert. Prüfe vor dem erneuten Senden die aktualisierte Auswahl.</string>
+    <string name="image_quota">Das Bildlimit ist erreicht. Versuche es später erneut.</string>
+    <string name="image_editor_changed">Die Notiz wurde geändert. Schließe die Vorschau und öffne den Editor erneut.</string>
+    <string name="image_external_refused">Externe Verarbeitung ist deaktiviert. Wähle ein lokales Bildmodell.</string>
+    <string name="image_missing_link">Du hast den Bildlink gelöscht. Füge das Bild vor dem Speichern erneut ein oder entferne es.</string>
+</resources>

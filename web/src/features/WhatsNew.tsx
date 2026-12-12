@@ -6,7 +6,7 @@ import styles from "./Feature.module.css";
 
 const seenKey = "spunto:whats-new-seen";
 // Advance this ID when adding the next group of updates.
-const latestUpdate = "2026-12-12-writing-and-recovery";
+const latestUpdate = "2026-12-12-generated-images";
 
 export function useUnreadWhatsNew(isOpen: boolean) {
   const [seen, setSeen] = useState(() => {
@@ -46,6 +46,10 @@ export function WhatsNew() {
       <h1>{t("whatsnew.title")}</h1>
       <article>
         <h2 className="overline">{t("whatsnew.latest")}</h2>
+        <h3>{t("images.what_new_title")}</h3>
+        <p>{t("images.what_new_body")}</p>
+      </article>
+      <article>
         <h3>{t("whatsnew.search_title")}</h3>
         <p>{t("whatsnew.search_body")}</p>
         <Link href="/search">{t("whatsnew.open_search")}</Link>

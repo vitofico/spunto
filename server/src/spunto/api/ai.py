@@ -1,10 +1,12 @@
-"""Owner-only AI destination inspection and fixed-content provider checks."""
+"""AI model choices, provider checks and prompt-only image previews."""
 
+import asyncio
 from typing import Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from spunto.ai import images
 from spunto.ai.errors import AIError
 from spunto.api.deps import PrincipalDep, ServicesDep, SessionDep
 from spunto.api.errors import Problem
@@ -153,3 +155,109 @@ async def estimate(
         "unlimited": allowance is None or allowance["limit"] is None,
         "resets_at": quota["resets_at"] if quota else None,
     }
+
+
+class ImageChoice(ModelChoice):
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class GenerateImage(ImageChoice):
+    prompt: str = Field(min_length=1, max_length=4000, pattern=r"\S")
+
+
+def require_image_editor(principal):
+    if not principal.owner or not principal.writable:
+        raise Problem(403, "owner_required", "Use an editable session or paired device.")
+
+
+def image_problem(exc):
+    if exc.code == "ai_image_changed":
+        return Problem(409, exc.code, "The image route changed. Choose a model again.")
+    if exc.code == "ai_quota_exhausted":
+        return Problem(429, exc.code, "The monthly allowance for AI actions has been used.")
+    if exc.code == "ai_image_invalid":
+        return Problem(502, exc.code, "The provider did not return a supported image.")
+    return Problem(503, "ai_image_unavailable", "Image generation is unavailable.")
+
+
+def image_gateway(services):
+    if services.ai is None:
+        raise Problem(503, "ai_image_unavailable", "Image generation is unavailable.")
+    return services.ai
+
+
+@router.get("/images")
+async def image_models(services: ServicesDep, principal: PrincipalDep):
+    require_image_editor(principal)
+    gateway = image_gateway(services)
+    try:
+        return await images.catalog(gateway, can_manage=can_manage(principal))
+    except AIError as exc:
+        raise image_problem(exc) from None
+
+
+@router.put("/images")
+async def select_image(body: ImageChoice, services: ServicesDep, principal: PrincipalDep):
+    require_manage(principal)
+    gateway = image_gateway(services)
+    try:
+        route = await images.resolve(gateway, body.profile, body.model, body.revision)
+        return await images.save_default(gateway, route)
+    except AIError as exc:
+        raise image_problem(exc) from None
+
+
+async def while_connected(request, operation):
+    # FastAPI has consumed the JSON body. Uvicorn may keep the handler alive
+    # after a disconnect, even while a paid request waits for a provider slot.
+    async def disconnected():
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+
+    watcher = asyncio.create_task(disconnected())
+    job = asyncio.create_task(operation)
+    try:
+        done, _ = await asyncio.wait((watcher, job), return_when=asyncio.FIRST_COMPLETED)
+        if job in done:
+            return job.result()
+        watcher.result()
+        raise Problem(408, "ai_image_cancelled", "The client disconnected.")
+    finally:
+        for task in (watcher, job):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(watcher, job, return_exceptions=True)
+
+
+@router.post(
+    "/images",
+    response_class=Response,
+    responses={
+        200: {
+            "content": {
+                mime: {"schema": {"type": "string", "format": "binary"}}
+                for mime in ("image/png", "image/jpeg", "image/webp")
+            }
+        }
+    },
+)
+async def generate_image(
+    request: Request, body: GenerateImage, services: ServicesDep, principal: PrincipalDep
+):
+    require_image_editor(principal)
+    gateway = image_gateway(services)
+
+    async def generate():
+        route = await images.resolve(gateway, body.profile, body.model, body.revision)
+        if route.remote and not principal.external_ok:
+            raise Problem(403, "ai_external_refused", "Choose a local image model.")
+        return await gateway.generate_image(route, body.prompt.strip())
+
+    try:
+        async with asyncio.timeout(305):
+            data, mime = await while_connected(request, generate())
+    except TimeoutError:
+        raise Problem(503, "ai_image_unavailable", "Image generation timed out.") from None
+    except AIError as exc:
+        raise image_problem(exc) from None
+    return Response(data, media_type=mime, headers={"Cache-Control": "no-store"})

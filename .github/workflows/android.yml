@@ -2,7 +2,7 @@ name: Android
 
 on:
   pull_request:
-    paths: ["LICENSE", "PRIVACY.md", "android/**", "server/**", ".dockerignore", "spec/**", "scripts/check-ci", "scripts/require-sync-test.py", "scripts/check-real-rollback.py", "scripts/recovery-fixture.py", "scripts/check-android-native", "scripts/check-generated.py", "scripts/check-apk-size.py", "scripts/android-version.py", "scripts/android-release.py", "scripts/publish-release.py", "scripts/check-apk-reproducibility.py", "scripts/reproducibility-requirements.txt", "scripts/tests/**", "scripts/check-translations.py", "scripts/new-translation", "distribution/**", "fastlane/**", ".github/workflows/android.yml", ".github/workflows/release.yml", ".github/workflows/android-recovery.yml"]
+    paths: ["LICENSE", "PRIVACY.md", "android/**", "server/**", ".dockerignore", "spec/**", "scripts/check-ci", "scripts/require-sync-test.py", "scripts/check-real-rollback.py", "scripts/recovery-fixture.py", "scripts/check-android-native", "scripts/check-android-release-startup", "scripts/check-generated.py", "scripts/check-apk-size.py", "scripts/android-version.py", "scripts/android-release.py", "scripts/publish-release.py", "scripts/check-apk-reproducibility.py", "scripts/reproducibility-requirements.txt", "scripts/tests/**", "scripts/check-translations.py", "scripts/new-translation", "distribution/**", "fastlane/**", ".github/workflows/android.yml", ".github/workflows/release.yml", ".github/workflows/android-recovery.yml"]
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -140,7 +140,7 @@ jobs:
 
           # Only assembly uses the runner's additional workers. Stop it on
           # setup errors and require a successful build before starting ADB.
-          ./gradlew --no-daemon --max-workers=4 --parallel --no-watch-fs :app:assembleDebug :app:assembleDebugAndroidTest &
+          ./gradlew --no-daemon --max-workers=4 --parallel --no-watch-fs :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease &
           build_pid=$!
           trap 'kill "$build_pid" 2>/dev/null || true' EXIT
 
@@ -175,7 +175,7 @@ jobs:
 
           wait "$build_pid"
           trap - EXIT
-      - name: Native capture and Room integration
+      - name: Optimized release startup, native capture and Room integration
         run: |
           set -euo pipefail
           df -h "$ANDROID_AVD_HOME"
@@ -221,6 +221,7 @@ jobs:
           for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
             adb -s emulator-5554 shell settings put global "$setting" 0
           done
+          ANDROID_SERIAL=emulator-5554 ../scripts/check-android-release-startup
           ANDROID_SERIAL=emulator-5554 ../scripts/check-android-native --ci-app-lock
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()

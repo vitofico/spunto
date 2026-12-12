@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Exercise the real R8 release APK on a dedicated, booted emulator.
+
+Build :app:assembleRelease first. Outside CI explicitly set ANDROID_SERIAL and
+pass --disposable-avd NAME. The installed release identity must be unused.
+"""
+import argparse
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+
+PACKAGE = "io.theficos.spunto"
+APK = Path(__file__).resolve().parents[1] / "android/app/build/outputs/apk/release/app-release-unsigned.apk"
+
+
+def run(*args, timeout=60):
+    return subprocess.run(args, check=True, timeout=timeout, stdout=subprocess.PIPE, text=True).stdout.strip()
+
+
+def device(serial, *args):
+    return run("adb", "-s", serial, *args)
+
+
+def preflight(serial, avd):
+    if not re.fullmatch(r"emulator-[0-9]+", serial) or not avd:
+        raise RuntimeError("Select a disposable emulator with ANDROID_SERIAL and --disposable-avd")
+    for prop, expected in (("ro.boot.qemu.avd_name", avd), ("ro.kernel.qemu", "1"), ("sys.boot_completed", "1")):
+        if device(serial, "shell", "getprop", prop) != expected:
+            raise RuntimeError(f"Unexpected emulator property: {prop}")
+    packages = device(serial, "shell", "pm", "list", "packages", "-u").splitlines()
+    if "package:android" not in packages or f"package:{PACKAGE}" in packages:
+        raise RuntimeError("Cannot establish a fresh release identity on this AVD")
+
+
+def sign_copy(tools, folder):
+    info = run(tools / "aapt", "dump", "badging", APK)
+    if not info.startswith(f"package: name='{PACKAGE}'") or "application-debuggable" in info:
+        raise RuntimeError("Expected the non-debuggable release APK")
+    key, signed = folder / "test.p12", folder / "startup.apk"
+    # Disposable test material only. No release credentials or persistent key store.
+    run("keytool", "-genkeypair", "-noprompt", "-storetype", "PKCS12", "-alias", "startup",
+        "-keystore", key, "-storepass", "ephemeral", "-dname", "CN=Spunto startup test",
+        "-keyalg", "RSA", "-keysize", "2048", "-validity", "1")
+    run(tools / "apksigner", "sign", "--ks", key, "--ks-pass", "pass:ephemeral", "--out", signed, APK)
+    return signed
+
+
+def editor(serial, focused=False):
+    # Never accept am start's success alone. ART can reject Composer after the activity launches.
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        pid = device(serial, "shell", "pidof", PACKAGE)
+        if not pid:
+            raise RuntimeError("Release process exited")
+        path = f"/data/local/tmp/spunto-startup-{secrets.token_hex(8)}.xml"
+        try:
+            result = device(serial, "shell", "uiautomator", "dump", path)
+            if path not in result:
+                time.sleep(1)
+                continue
+            root = ET.fromstring(device(serial, "exec-out", "cat", path))
+        finally:
+            device(serial, "shell", "rm", "-f", path)
+        for node in root.iter("node"):
+            if node.get("package") != PACKAGE or node.get("class") != "android.widget.EditText":
+                continue
+            bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
+            if not bounds or node.get("enabled") != "true" or (focused and node.get("focused") != "true"):
+                continue
+            x, y, right, bottom = map(int, bounds.groups())
+            if right > x and bottom > y:
+                return pid, str((x + right) // 2), str((y + bottom) // 2)
+        time.sleep(1)
+    raise RuntimeError("Release composer did not become usable")
+
+
+def launch(serial):
+    # An explicit component without ACTION_MAIN enters the notebook directly,
+    # avoiding a false pass on the onboarding pages of a clean installation.
+    result = device(serial, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-n", f"{PACKAGE}/.MainActivity")
+    if "Status: ok" not in result:
+        raise RuntimeError(f"Release activity failed to start: {result}")
+    pid, x, y = editor(serial)
+    device(serial, "shell", "input", "tap", x, y)
+    current, _, _ = editor(serial, focused=True)
+    windows = device(serial, "shell", "dumpsys", "window")
+    if current != pid or not any("mCurrentFocus=" in line and f"{PACKAGE}/" in line for line in windows.splitlines()):
+        raise RuntimeError("Release process restarted or lost foreground focus")
+    print("Release startup passed: optimized MainActivity retained foreground focus with an active editor")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--disposable-avd")
+    args = parser.parse_args()
+    serial = os.environ.get("ANDROID_SERIAL", "")
+    avd = args.disposable_avd
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        if serial != "emulator-5554" or avd is not None:
+            parser.error("CI requires its own emulator-5554")
+        avd = "spunto-ci"
+    preflight(serial, avd)
+    tools = Path(os.environ["ANDROID_HOME"]) / "build-tools/34.0.0"
+    with tempfile.TemporaryDirectory(prefix="spunto-startup-") as directory:
+        signed = sign_copy(tools, Path(directory))
+        if "Success" not in device(serial, "install", "-R", signed):
+            raise RuntimeError("Release test install failed")
+        try:
+            launch(serial)
+        except Exception:
+            crash = device(serial, "logcat", "-d", "-b", "crash", "-t", "80")
+            for line in crash.splitlines():
+                if PACKAGE in line or "VerifyError" in line:
+                    print(line, file=sys.stderr)
+            raise
+        finally:
+            if device(serial, "shell", "getprop", "ro.boot.qemu.avd_name") != avd:
+                raise RuntimeError("AVD changed, refusing cleanup")
+            device(serial, "uninstall", PACKAGE)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,1 @@
+Fixes a crash that could close Spunto immediately after updating. Install this update over the previous version to keep your notes and drafts. No need to uninstall.

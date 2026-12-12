@@ -1,0 +1,1 @@
+Risolto un problema che poteva causare la chiusura di Spunto subito dopo l’aggiornamento. Installa questa versione senza disinstallare la precedente per conservare le note e le bozze.

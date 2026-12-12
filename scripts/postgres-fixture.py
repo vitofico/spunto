@@ -15,15 +15,14 @@ with psycopg.connect(admin) as connection, open(os.environ["GITHUB_ENV"], "a") a
         ("spunto_runtime", "SPUNTO_TEST_POSTGRES_URL"),
         ("spunto_identity", "SPUNTO_TEST_IDENTITY_URL"),
     ):
-        password = secrets.token_urlsafe(32)
-        print(f"::add-mask::{password}")
+        # Actions supplies pre-masked values. Local runs generate them in memory.
+        password = os.environ.get(f"{variable}_PASSWORD") or secrets.token_urlsafe(32)
         connection.execute(sql.SQL(
             "CREATE ROLE {} LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB "
             "NOCREATEROLE NOINHERIT NOBYPASSRLS"
         ).format(sql.Identifier(role), sql.Literal(password)))
         authority = f"{role}:{quote(password, safe='')}@{parsed.hostname}:{parsed.port}"
         url = urlunsplit((parsed.scheme, authority, parsed.path, "", ""))
-        print(f"::add-mask::{url}")
         output.write(f"{variable}={url}\n")
     connection.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
     connection.execute("REVOKE ALL ON DATABASE spunto_ci FROM PUBLIC")

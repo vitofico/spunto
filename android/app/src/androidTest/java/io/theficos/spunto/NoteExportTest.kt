@@ -137,7 +137,8 @@ class NoteExportTest {
    assertEquals("text/markdown",picker.get()!!.type);assertTrue(picker.get()!!.hasCategory(Intent.CATEGORY_OPENABLE))
    assertEquals(markdownFileName(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext,note.title),picker.get()!!.getStringExtra(Intent.EXTRA_TITLE))
    assertNull(picker.get()!!.data)
-   compose.waitUntil(10000) {model.message.value.isNotBlank()}
+   val changed=instrumentation.targetContext.getString(R.string.core_export_changed)
+   compose.waitUntil(10000) {model.message.value==changed}
    compose.onNodeWithText("Save selected Markdown?").assertDoesNotExist()
    assertFalse(model.message.value.contains("Markdown saved"))
    runBlocking {assertNull(readNoteForExport(model,note.id));assertEquals(note.body,model.repository.dao.get(note.id)!!.body);assertEquals("A separate unsaved synthetic edit",model.repository.dao.draftSnapshot(note.id)!!.body)}

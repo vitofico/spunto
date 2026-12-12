@@ -86,11 +86,19 @@ class CaptureImageSaveTest {
     compose.waitUntil(10_000) {compose.onAllNodesWithText(attached).fetchSemanticsNodes().size==1}
    }
    if(removeMiddle) {
-    val middle=runBlocking {model.repository.dao.draftImageSnapshots(key)[1]}
-    compose.onNodeWithContentDescription(context.getString(R.string.image_remove,2)).performSemanticsAction(SemanticsActions.OnClick)
-    compose.waitUntil(10_000) {runBlocking {model.repository.dao.draftImageSnapshots(key).size==count}}
+    val selected=runBlocking {model.repository.dao.draftImageSnapshots(key)}
+    val middle=selected[1]
+    val remove=context.getString(R.string.image_remove,2)
+    compose.waitUntil(10_000) {compose.onAllNodes(hasContentDescription(remove) and isEnabled()).fetchSemanticsNodes().size==1}
+    compose.onNodeWithContentDescription(remove).performSemanticsAction(SemanticsActions.OnClick)
+    // The row transaction commits before the separate reference check and file deletion.
+    compose.waitUntil(10_000) {
+     !File(middle.localPath).exists() && compose.onAllNodes(hasContentDescription(add) and isEnabled()).fetchSemanticsNodes().size==1
+    }
+    val remaining=runBlocking {model.repository.dao.draftImageSnapshots(key)}
+    assertEquals(listOf(selected.first(),selected.last().copy(position=1)),remaining)
     assertFalse(File(middle.localPath).exists())
-    assertTrue(runBlocking {model.repository.dao.draftImageSnapshots(key).none {it.id==middle.id}})
+    assertTrue(remaining.none {it.id==middle.id})
    }
    val attached=context.resources.getQuantityString(R.plurals.core_images_to_attach,count,count)
    if(reopen) {

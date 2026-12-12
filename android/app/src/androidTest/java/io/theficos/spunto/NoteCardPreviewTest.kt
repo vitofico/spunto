@@ -108,7 +108,8 @@ class NoteCardPreviewTest {
    assertEquals(taskBody,runBlocking {repository.dao.get(id)!!.body})
    assertEquals(Note(id,taskBody).title,runBlocking {repository.dao.get(id)!!.title})
    compose.onNode(hasText("Find the synthetic cafe",substring=true) and isToggleable()).assertIsOff().performClick()
-   val expected=taskBody.lines().toMutableList().apply {this[2]=this[2].replaceFirst("[ ]","[x]")}.joinToString("\n")
+   // The toggle changes only the chosen marker, including in an imported CRLF note.
+   val expected=taskBody.replace("[ ] Find","[x] Find")
    compose.waitUntil(5_000) {runBlocking {repository.dao.get(id)?.body==expected}}
    val saved=runBlocking {repository.dao.get(id)!!}
    assertEquals("- [ ] Book the synthetic train #travel/rail",saved.body.lines()[0])

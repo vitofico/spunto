@@ -192,7 +192,13 @@ jobs:
         env:
           # Disposable fixture only. Requests use the two restricted roles.
           SPUNTO_TEST_POSTGRES_ADMIN_URL: postgresql://spunto_admin:${{ github.run_id }}-${{ github.run_attempt }}-ci-postgres@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/spunto_ci
-        run: uv run python ../scripts/postgres-fixture.py
+        run: |
+          for name in SPUNTO_TEST_POSTGRES_URL_PASSWORD SPUNTO_TEST_IDENTITY_URL_PASSWORD; do
+            value=$(openssl rand -hex 32)
+            echo "::add-mask::$value"
+            export "$name=$value"
+          done
+          uv run python ../scripts/postgres-fixture.py
       - name: Run operator migration and grant minimal access
         env:
           SPUNTO_DATABASE_ADMIN_URL: ${{ env.SPUNTO_TEST_POSTGRES_ADMIN_URL }}

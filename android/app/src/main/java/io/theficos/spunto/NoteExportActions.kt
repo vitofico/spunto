@@ -75,7 +75,12 @@ private data class SelectedDocument(val request:NoteExportSession.Request,val ur
  fun allowed(expected:NoteExportStamp)=currentEnabled && currentStamp==expected && model.container.appLock.state.value.unlocked
  fun changed() {cancel();model.message.value=context.getString(R.string.core_export_changed)}
  DisposableEffect(session) {onDispose {session.cancel()}}
- LaunchedEffect(stamp,enabled) {if(!enabled || request?.stamp?.let {it!=stamp}==true || approval?.stamp?.let {it!=stamp}==true) cancel()}
+ LaunchedEffect(stamp,enabled) {
+  // Room may invalidate the draft before or after the picker callback. Both paths
+  // must retire the stale request and tell the owner why nothing was exported.
+  val expected=request?.stamp ?: approval?.stamp ?: return@LaunchedEffect
+  if(!enabled || expected!=stamp) changed()
+ }
  val documentContract=remember {object:ActivityResultContracts.CreateDocument("text/markdown") {
   override fun createIntent(context:Context,input:String)=super.createIntent(context,input).addCategory(Intent.CATEGORY_OPENABLE)
  }}

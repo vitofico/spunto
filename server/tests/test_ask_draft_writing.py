@@ -98,3 +98,22 @@ async def test_writing_rechecks_privacy_before_returning_preview(ai_host):
     with pytest.raises(AIError, match="ai_note_refused"):
         await polish(host, note["body"], note_id=note["id"])
     assert len(provider.chat_bodies) == 1
+
+
+@pytest.mark.parametrize("replacement", ["- [ ] Done\n\n```\nx\n```", "- [x] Done\n\n```\ny\n```"])
+async def test_structural_change_requires_copy_only_preview(ai_host, replacement):
+    from spunto.api.errors import Problem
+
+    host, provider = ai_host
+    original = "- [x] Done\n\n```\nx\n```"
+    provider.output = {"body": replacement}
+    with pytest.raises(Problem) as failure:
+        await polish(host, original)
+    assert failure.value.code == "writing_structure_changed"
+    args = {"writing": {"action": "polish", "draft": original, "preview_structure": True}}
+    result = await host.invoke_command("ask", "ask", args, principal=OWNER, details=True)
+    assert result["structure_changed"] and result["text"] == replacement
+    provider.output = {"body": original.replace("Done", "Finished")}
+    assert "structure_changed" not in await host.invoke_command(
+        "ask", "ask", args, principal=OWNER, details=True
+    )

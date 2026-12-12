@@ -54,7 +54,13 @@ class ComposerSaveTest {
    compose.onNodeWithContentDescription(app.getString(R.string.core_add_label)).performClick()
    field.assertIsFocused().performTextInput("inline-toolbar")
    compose.onNodeWithText(app.getString(R.string.core_new_label,"inline-toolbar")).assertIsDisplayed()
-   compose.onNodeWithContentDescription(insert).assertIsDisplayed()
+   compose.onNodeWithContentDescription(insert).assertIsDisplayed().performClick()
+   compose.onNodeWithText(app.getString(R.string.core_private)).performClick()
+   compose.onNodeWithText(app.getString(R.string.decision_privacy_hint)).assertExists()
+   compose.waitUntil(10_000) {runBlocking {model.repository.dao.draftSnapshot(draftId)?.privateNote==true}}
+   compose.onNodeWithContentDescription(insert).performClick()
+   compose.onNodeWithText(app.getString(R.string.core_private)).assertIsSelected().performClick()
+   compose.onNodeWithText(app.getString(R.string.decision_privacy_hint)).assertDoesNotExist()
   } finally {
    compose.runOnIdle {mounted.value=false}
    compose.waitForIdle()
@@ -144,6 +150,16 @@ class ComposerSaveTest {
    compose.waitUntil(10_000) {runBlocking {model.repository.dao.draftSnapshot(draftId)?.decisionJournal?.contains("2027-02-28")==true}}
    compose.runOnIdle {mounted.value=true}
    compose.waitUntil(10_000) {compose.onAllNodes(rationale).fetchSemanticsNodes().isNotEmpty()}
+   compose.onNode(rationale).assertTextContains(reason)
+   compose.onNode(date).assertTextContains("2027-02-28")
+   compose.onNodeWithText("Decision").performScrollTo().performClick()
+   compose.onNode(rationale).assertDoesNotExist()
+   compose.runOnIdle {mounted.value=false}
+   compose.waitUntil(10_000) {runBlocking {model.repository.dao.draftSnapshot(draftId)?.disabledDecision?.contains("2027-02-28")==true}}
+   compose.runOnIdle {mounted.value=true}
+   compose.waitUntil(10_000) {compose.onAllNodes(hasContentDescription("Note text") and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
+   compose.onNode(rationale).assertDoesNotExist()
+   compose.onNodeWithText("Decision").performScrollTo().performClick()
    compose.onNode(rationale).assertTextContains(reason)
    compose.onNode(date).assertTextContains("2027-02-28")
    compose.onNodeWithContentDescription("Note text").assertTextContains(body)

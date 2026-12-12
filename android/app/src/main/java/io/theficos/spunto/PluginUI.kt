@@ -481,7 +481,6 @@ internal fun withoutRepeatedResultHeading(component:JsonObject,header:String):Js
  val journal=plugin==DecisionJournalId
  val initial=wrapper["command_args"] as? JsonObject ?: JsonObject(emptyMap())
  val components=outputComponents(data)
- val translating=plugin=="translate" && command=="translate"
  val translatedLanguage=initial.string("language")
  val translatedBody=translationPreviewBody(data,components)
  val translationPreview=translatedLanguage in translationLanguages && translatedBody!=null
@@ -490,20 +489,7 @@ internal fun withoutRepeatedResultHeading(component:JsonObject,header:String):Js
  val deskPickerChanged=deskPicker && (initial.string("add_id").isNotBlank() || initial.string("remove").isNotBlank() || initial["refresh"]==JsonPrimitive(true))
  val contextPacks=plugin=="context-packs"
  val packLibraryRows=if(contextPacks && command=="packs") contextPackLibraryRows(components) else emptyMap()
- val packPrimary=if(contextPacks) components.firstOrNull { component ->
-  val args=component["args"] as? JsonObject
-  component.string("type")=="command" && when(component.string("id")) {
-   "edit" -> args?.string("action") in setOf("start","finish","save-note")
-   "sources" -> args?.get("expected_revision")!=null
-   "packs" -> args?.bool("export")==true
-   else -> false
-  }
- } else null
- val deskPrimary=when {
-  deskPicker -> components.takeWhile {it.string("type")!="form"}.firstOrNull {it.string("type")=="command" && it.string("id")=="desk"}
-  plugin=="thinking-desk" -> components.firstOrNull(::thinkingDeskWorkAction)
-  else -> null
- }
+ val primary=outputPrimary(plugin,components,deskPicker)
  val pickerSupported=plugin in setOf("thinking-desk","context-packs") && supportsNotePicker(model.manifest.collectAsState().value,plugin)
  val pickerSession=if(pickerSupported) remember(plugin) {NotePickerSession.open(model,plugin)} else null
  val ownsPicker=if(pickerSession==null || !canWrite) false else {
@@ -591,15 +577,10 @@ internal fun withoutRepeatedResultHeading(component:JsonObject,header:String):Js
    Vocabulary(output,onNote,review,run,online=online && canWrite && !running,
     choiceLabel={field,value -> pluginFormChoice(resources,plugin,field,value)},
     formSubmitOnChange=deskPicker,
-    formLabel=when {
-     translating -> resources.getString(R.string.settings_bundled_title_6)
-     plugin=="translate" && command=="language-settings" -> resources.getString(R.string.core_save)
-     else -> contextPackFormLabel(plugin,output) ?: thinkingDeskFormLabel(plugin,output)
-    },
+    formLabel=outputFormLabel(resources,plugin,command,output),
     primaryCommand=when {
      translationPreview -> "save-translation"
-     component === packPrimary -> component.string("id")
-     component === deskPrimary || plugin=="thinking-desk" && thinkingDeskStartAction(component) -> component.string("id")
+     component === primary || plugin=="thinking-desk" && thinkingDeskStartAction(component) -> component.string("id")
      else -> null
     },
     onForm=if(canWrite && command.isNotBlank()) { args -> run(command,sourcePicker?.update(args) ?: JsonObject(initial+args)) } else null,

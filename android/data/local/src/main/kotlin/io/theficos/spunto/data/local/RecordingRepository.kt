@@ -40,11 +40,11 @@ class RecordingRepository(private val notes:NotesRepository,directory:File) {
  private val dao=notes.dao
  val drafts=dao.recordings()
  private fun owned(path:String):File {val file=File(path).canonicalFile;requireLocal(file.parentFile==folder,LocalOperationProblem.RecordingPathInvalid) {"Recording path is outside this phone's recording store."};return file}
- suspend fun begin(draftId:String="capture",noteId:String?=null):RecordingDraftEntity=notes.db.withTransaction {
+ suspend fun begin(draftId:String="capture",noteId:String?=null,language:String?=null):RecordingDraftEntity=notes.db.withTransaction {
   val state=dao.state();requireLocal(recordingPluginFacts(state).captureAllowed,LocalOperationProblem.VoiceMemosDisabled) {"Enable Voice memos before recording."}
   if(noteId!=null) requireLocal(dao.get(noteId)!=null && dao.tombstone(noteId)==null && dao.get(noteId)?.trashed==false,LocalOperationProblem.NoteUnavailable) {"This note is no longer available."}
   val initial=noteId?.let {dao.get(it)?.note()}
-  val id=uuidV7();val row=RecordingDraftEntity(id,draftId,noteId,File(folder,"$id.ogg.partial").absolutePath,File(folder,"$id.ogg").absolutePath,state?.serverUrl.orEmpty(),"capturing",System.currentTimeMillis(),maximumBytes=state?.maxUploadBytes?:LEGACY_UPLOAD_LIMIT,baseBodyHash=initial?.bodyHash,baseVersion=initial?.serverRev)
+  val id=uuidV7();val row=RecordingDraftEntity(id,draftId,noteId,File(folder,"$id.ogg.partial").absolutePath,File(folder,"$id.ogg").absolutePath,state?.serverUrl.orEmpty(),"capturing",System.currentTimeMillis(),maximumBytes=state?.maxUploadBytes?:LEGACY_UPLOAD_LIMIT,baseBodyHash=initial?.bodyHash,baseVersion=initial?.serverRev,language=language?.takeIf {it in setOf("it-IT","en-US","fr-FR","de-DE","es-ES")})
   dao.putRecording(row);row
  }
  suspend fun complete(id:String,capturedText:Boolean=false):RecordingDraftEntity=withContext(Dispatchers.IO) {
@@ -89,10 +89,10 @@ class RecordingRepository(private val notes:NotesRepository,directory:File) {
    val target=noteId?:before.noteId
    if(target!=null) {val current=dao.get(target);requireLocal(current!=null && dao.tombstone(target)==null && !current.trashed,LocalOperationProblem.NoteUnavailable) {"This note is no longer available."};requireLocal(targetBefore!=null && current.body==targetBefore.body && current.serverRev==targetBefore.serverRev,LocalOperationProblem.NoteChangedWhileSaving) {"The note changed while the recording was being saved."};if(before.noteId==target && before.baseBodyHash!=null) requireLocal(current.note().bodyHash==before.baseBodyHash || current.body==body || editorWrite?.lease?.committedBody==current.body,LocalOperationProblem.NoteChangedDuringRecording) {"The note changed during recording. Keep the current text before attaching the clip."}}
    val marker="[recording:$id]";val text=if(marker in body) body else if(body.isEmpty()) marker else body+"\n\n"+marker
-   val saved=notes.save(text,target,sourceKind=sourceKind,sourceRef=if(target==null && sourceKind=="android" && before.capturedText) "dictation" else null,decisionJournal=editorWrite?.decisionJournal)
-   if(target==null && privateNote) notes.setFlags(saved,privateNote=true)
+   val saved=notes.save(text,target,sourceKind=sourceKind,sourceRef=if(target==null && sourceKind=="android" && before.capturedText) "dictation" else null,decisionJournal=editorWrite?.decisionJournal,
+    privateNote=target==null && (privateNote || editorWrite?.privateNote==true || captureDraft?.privateNote==true))
    val enabled=recordingPluginFacts(dao.state()).captureAllowed
-   dao.putAttachment(AttachmentEntity(id,saved,file.absolutePath,"audio/ogg",kind="recording",durationMs=metadata.durationMs,byteSize=metadata.byteSize,sha256=metadata.sha256,serverUrl=before.serverUrl.ifEmpty {root},marker=marker,status=if(enabled) "queued" else "paused"))
+   dao.putAttachment(AttachmentEntity(id,saved,file.absolutePath,"audio/ogg",kind="recording",durationMs=metadata.durationMs,byteSize=metadata.byteSize,sha256=metadata.sha256,serverUrl=before.serverUrl.ifEmpty {root},language=before.language,marker=marker,status=if(enabled) "queued" else "paused"))
    if(target==null && editorWrite!=null) notes.transferDraftImages(before.draftId,saved)
    dao.putRecording(before.copy(state="retained",noteId=saved))
    captureDraft?.takeIf {it.id==before.draftId && it.body==body}?.let {dao.clearDraftSnapshot(it.id,it.body,it.updatedAt)}

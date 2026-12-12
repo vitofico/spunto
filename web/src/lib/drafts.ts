@@ -1,6 +1,7 @@
 import { ApiError, safeError } from "./errors";
 import type { DecisionFields, Note } from "./types";
-interface CaptureDraft {
+export interface CaptureDraft {
+  private?: boolean;
   body: string;
   decision?: DecisionFields;
   decisionOff?: boolean;
@@ -30,10 +31,17 @@ export interface DraftStorage {
   removeItem(key: string): void;
 }
 export interface DraftTransport {
-  create(body: string, key: string, decision?: DecisionFields): Promise<Note>;
-  update(id: string, body: string, version: number): Promise<Note>;
+  create(
+    body: string,
+    key: string,
+    decision?: DecisionFields,
+    privateNote?: boolean,
+  ): Promise<Note>;
+  update(id: string, body: string, version: number, key: string): Promise<Note>;
 }
 export interface DraftSnapshot {
+  private: boolean;
+  privateNote?: boolean;
   body: string;
   decision?: DecisionFields;
   hasNextDraft?: boolean;
@@ -55,8 +63,31 @@ export function createIdempotencyKey() {
     .join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
+// Every browser document owns a separate slot. Older, unsuffixed drafts
+// remain discoverable and revisions from other tabs stay independently recoverable.
+const writer = (() => {
+  const fresh = createIdempotencyKey();
+  // A reload resumes the same tab. A new tab can inherit a copy of
+  // sessionStorage from its opener, so generate a fresh writer for navigation.
+  try {
+    const key = "spunto:draft-writer";
+    const previous = sessionStorage.getItem(key);
+    const navigation = performance.getEntriesByType?.("navigation")[0] as
+      PerformanceNavigationTiming | undefined;
+    if (
+      navigation?.type === "reload" &&
+      previous &&
+      /^[a-f0-9-]{36}$/i.test(previous)
+    )
+      return previous;
+    sessionStorage.setItem(key, fresh);
+  } catch {
+    /* The editor also supports restricted storage. */
+  }
+  return fresh;
+})();
 export function draftStorageKey(owner: string, draftKey: string) {
-  return `spunto:draft:v1:${encodeURIComponent(owner)}:${encodeURIComponent(draftKey)}`;
+  return `spunto:draft:v1:${encodeURIComponent(owner)}:${encodeURIComponent(draftKey)}${draftKey ? ":" + writer : ""}`;
 }
 export function carryRotatedDrafts(
   storage: Storage,
@@ -131,6 +162,7 @@ export function eraseOwnerDrafts(storage: Storage, owner: string) {
 const validCapture = (p: CaptureDraft) =>
   !!p &&
   typeof p.body === "string" &&
+  (p.private === undefined || typeof p.private === "boolean") &&
   (p.decisionOff === undefined || typeof p.decisionOff === "boolean") &&
   (p.decision === undefined ||
     (p.decision !== null &&
@@ -142,7 +174,10 @@ const validSave = (p: PendingSave) =>
   validCapture(p) &&
   Number.isSafeInteger(p.revision) &&
   /^[a-f0-9-]{36}$/i.test(p.key);
-function load(storage: DraftStorage, key: string): Draft | undefined {
+export function loadDraft(
+  storage: DraftStorage,
+  key: string,
+): Draft | undefined {
   try {
     const value: unknown = JSON.parse(storage.getItem(key) ?? "null");
     if (!value || typeof value !== "object") return;
@@ -172,6 +207,18 @@ function load(storage: DraftStorage, key: string): Draft | undefined {
     return;
   }
 }
+function slotRoot(key: string) {
+  return key.replace(/:[a-f0-9-]{36}$/i, "");
+}
+export function draftSlots(storage: Storage, key: string) {
+  const root = slotRoot(key),
+    result: string[] = [];
+  for (let i = 0; i < storage.length; i++) {
+    const k = storage.key(i);
+    if (k && slotRoot(k) === root && loadDraft(storage, k)) result.push(k);
+  }
+  return result;
+}
 /**
  * A revision ACK can remove only the exact draft sent; pending creates keep their original payload/key.
  * The composer hands each capture to its outbox and starts a fresh draft at once, so typing during a
@@ -184,6 +231,8 @@ export class DraftController {
   private flight: Promise<Note | undefined> | undefined;
   private allowed = true;
   private composer: boolean;
+  private stored: string | null = null;
+  private inherited = false;
   constructor(
     private storage: DraftStorage,
     private key: string,
@@ -192,9 +241,26 @@ export class DraftController {
     private uuid = createIdempotencyKey,
     private onSaved?: (note: Note) => void,
     private onQueued?: (capture: PendingSave, queued: boolean) => void,
+    private moved?: (
+      oldKey: string,
+      newKey: string,
+      controller: DraftController,
+    ) => void,
   ) {
     this.composer = !note;
-    const restored = load(storage, key);
+    try {
+      if (!loadDraft(storage, key) && "key" in storage) {
+        this.key = draftSlots(storage as Storage, key)[0] ?? key;
+      }
+    } catch {
+      /* Storage may be disabled. */
+    }
+    const restored = loadDraft(storage, this.key);
+    if (restored) {
+      this.stored = storage.getItem(this.key);
+      this.inherited =
+        slotRoot(this.key) !== this.key && !this.key.endsWith(":" + writer);
+    }
     this.draft = restored ?? {
       body: note?.body ?? "",
       revision: 0,
@@ -228,6 +294,8 @@ export class DraftController {
   };
   private captureState() {
     return {
+      private: this.draft.private === true,
+      privateNote: this.draft.private,
       decision: this.draft.decisionOff ? undefined : this.draft.decision,
       hasNextDraft: !!this.draft.nextDrafts?.length,
     };
@@ -240,9 +308,35 @@ export class DraftController {
   private queued() {
     return this.composer && !this.draft.pending && !this.draft.noteId;
   }
+  private moveTo(key: string) {
+    const from = this.key;
+    this.key = key;
+    this.stored = null;
+    this.inherited = false;
+    this.moved?.(from, key, this);
+  }
+  // Another tab can still own the recovered text. Keep its exact snapshot
+  // until that writer saves it or the user explicitly discards that slot.
+  private beginEdit() {
+    if (!this.inherited) return;
+    const key = slotRoot(this.key) + ":" + writer;
+    try {
+      if (!this.storage.getItem(key)) {
+        this.moveTo(key);
+        return;
+      }
+    } catch {
+      /* persist reports storage failure */
+    }
+    this.moveTo(slotRoot(this.key) + ":" + createIdempotencyKey());
+  }
   private clear() {
     try {
-      this.storage.removeItem(this.key);
+      if (this.storage.getItem(this.key) === this.stored)
+        this.storage.removeItem(this.key);
+      this.stored = null;
+      if (typeof window !== "undefined")
+        window.dispatchEvent(new Event("spunto:drafts"));
     } catch {
       /* A recovered ACKed draft remains safe to re-open. */
     }
@@ -250,7 +344,18 @@ export class DraftController {
   persist() {
     if (!this.allowed || !this.snapshot.dirty) return;
     try {
-      this.storage.setItem(this.key, JSON.stringify(this.draft));
+      const value = JSON.stringify(this.draft);
+      const current = this.storage.getItem(this.key);
+      if (current !== this.stored && current !== value) {
+        // A reopened editor or second controller has written newer content.
+        // Never replace it with an old ACK or an unmount flush.
+        if (value === this.stored) return;
+        this.moveTo(slotRoot(this.key) + ":" + createIdempotencyKey());
+      }
+      this.storage.setItem(this.key, value);
+      this.stored = value;
+      if (typeof window !== "undefined")
+        window.dispatchEvent(new Event("spunto:drafts"));
       if (this.snapshot.storageFailed) this.emit({ storageFailed: false });
     } catch {
       this.emit({ storageFailed: true });
@@ -258,7 +363,7 @@ export class DraftController {
   }
   /** The view closed mid-save: settle only the stored copy of what was sent, never newer typing. */
   private settleStored(sent: PendingSave, note: Note) {
-    const stored = load(this.storage, this.key);
+    const stored = loadDraft(this.storage, this.key);
     let next: Draft | undefined;
     if (stored?.outbox?.some((p) => p.key === sent.key))
       next = {
@@ -294,6 +399,7 @@ export class DraftController {
   }
   setBody = (body: string) => {
     if (body === this.draft.body || !this.allowed) return;
+    this.beginEdit();
     this.draft = { ...this.draft, body, revision: this.draft.revision + 1 };
     this.emit({
       body,
@@ -304,8 +410,20 @@ export class DraftController {
     // Persist synchronously too: a closed tab never depends on the idle timer firing.
     this.persist();
   };
+  setPrivate = (value: boolean) => {
+    if (!this.allowed || !this.queued()) return;
+    this.beginEdit();
+    this.draft = {
+      ...this.draft,
+      private: value,
+      revision: this.draft.revision + 1,
+    };
+    this.emit({ dirty: true, state: "unsaved", error: null });
+    this.persist();
+  };
   setDecision = (decision?: DecisionFields) => {
     if (!this.allowed || !this.queued()) return;
+    this.beginEdit();
     // Disabling the type leaves its fields in this draft until it is submitted.
     this.draft = {
       ...this.draft,
@@ -322,10 +440,12 @@ export class DraftController {
   switchDraft = () => {
     const [next, ...rest] = this.draft.nextDrafts ?? [];
     if (!this.allowed || !next) return;
+    this.beginEdit();
     if (this.draft.body || this.draft.decision) rest.push(this.capture());
     this.draft = {
       ...this.draft,
       body: next.body,
+      private: next.private,
       decision: next.decision,
       decisionOff: next.decisionOff,
       nextDrafts: rest,
@@ -451,8 +571,8 @@ export class DraftController {
   save = (): Promise<Note | undefined> =>
     this.queued() ? this.submit() : this.send();
   private capture(): CaptureDraft {
-    const { body, decision, decisionOff } = this.draft;
-    return { body, decision, decisionOff };
+    const { body, decision, decisionOff, private: privateNote } = this.draft;
+    return { body, decision, decisionOff, private: privateNote };
   }
   private submit(): Promise<Note | undefined> {
     if (!this.allowed) return Promise.resolve(undefined);
@@ -465,6 +585,7 @@ export class DraftController {
       const [next, ...rest] = this.draft.nextDrafts ?? [];
       this.draft = {
         body: next?.body ?? "",
+        private: next?.private,
         decision: next?.decision,
         decisionOff: next?.decisionOff,
         nextDrafts: rest.length ? rest : undefined,
@@ -485,6 +606,13 @@ export class DraftController {
     return this.flush();
   }
   private create(sent: PendingSave) {
+    if (sent.private)
+      return this.transport.create(
+        sent.body,
+        sent.key,
+        sent.decisionOff ? undefined : sent.decision,
+        true,
+      );
     return sent.decision && !sent.decisionOff
       ? this.transport.create(sent.body, sent.key, sent.decision)
       : this.transport.create(sent.body, sent.key);
@@ -527,7 +655,9 @@ export class DraftController {
         if (!safe.retryable) {
           // The server refused this capture: its text returns to the composer instead of retrying forever.
           const keepSeparate =
-            (sent.decision || this.draft.decision) &&
+            (sent.decision ||
+              this.draft.decision ||
+              !!sent.private !== !!this.draft.private) &&
             (this.draft.body || this.draft.decision);
           const nextDrafts = keepSeparate
             ? [this.capture(), ...(this.draft.nextDrafts ?? [])]
@@ -539,6 +669,7 @@ export class DraftController {
           this.draft = {
             ...this.draft,
             body,
+            private: sent.private,
             decision: sent.decision,
             decisionOff: sent.decisionOff,
             nextDrafts,
@@ -590,7 +721,7 @@ export class DraftController {
       retryBlocked: false,
     });
     const operation = sent.noteId
-      ? this.transport.update(sent.noteId, sent.body, sent.version!)
+      ? this.transport.update(sent.noteId, sent.body, sent.version!, sent.key)
       : this.create(sent);
     this.flight = operation
       .then((note) => {
@@ -671,7 +802,7 @@ export function keptDrafts(storage: Storage, owner: string) {
     unsent = 0;
   for (let index = 0; index < storage.length; index++) {
     const key = storage.key(index);
-    const draft = key?.startsWith(prefix) ? load(storage, key) : undefined;
+    const draft = key?.startsWith(prefix) ? loadDraft(storage, key) : undefined;
     if (!draft) continue;
     const queued = draft.outbox?.length ?? 0;
     waiting += queued + (draft.pending ? 1 : 0);
@@ -681,4 +812,29 @@ export function keptDrafts(storage: Storage, owner: string) {
       (draft.pending || draft.body.trim() || draft.decision ? 1 : 0);
   }
   return { waiting, unsent };
+}
+
+/** Valid drafts belonging only to the active account and space. Never expose other owners. */
+export function listDrafts(storage: Storage, owner: string) {
+  const prefix = draftStorageKey(owner, "");
+  const items: { key: string; origin: string; draft: Draft }[] = [];
+  for (let index = 0; index < storage.length; index++) {
+    const key = storage.key(index);
+    if (!key?.startsWith(prefix)) continue;
+    const draft = loadDraft(storage, key);
+    if (
+      draft &&
+      (draft.body.trim() ||
+        draft.pending ||
+        draft.outbox?.length ||
+        draft.nextDrafts?.length ||
+        draft.decision)
+    )
+      items.push({
+        key,
+        origin: decodeURIComponent(slotRoot(key).slice(prefix.length)),
+        draft,
+      });
+  }
+  return items;
 }

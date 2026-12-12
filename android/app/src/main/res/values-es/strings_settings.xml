@@ -344,7 +344,7 @@
     <string name="settings_of_eligible_notes_indexed_private_and_machine">%1$d de %2$d notas aptas indexadas. Se excluyen las notas privadas y las escritas por máquinas.</string>
     <string name="settings_dismiss_message">Descartar mensaje</string>
     <string name="settings_not_signed_in_sign_in_to_sync">Sin sesión · Inicia sesión para sincronizar</string>
-    <string name="settings_edited_on_two_devices_both_versions_are">Editado en dos dispositivos. Se conservan ambas versiones</string>
+    <string name="settings_edited_on_two_devices_both_versions_are">Esta nota tiene dos versiones. Compáralas para elegir qué conservar.</string>
     <string name="settings_offline_notes_stay_on_this_phone">Sin conexión · las notas se quedan en este teléfono</string>
     <string name="settings_not_encrypted_this_server_uses_plain_http">Sin cifrar · Este servidor usa HTTP.</string>
     <string name="settings_kept_as_a_new_note">Guardado como nota nueva</string>
@@ -573,4 +573,6 @@
         <item quantity="one">Cambiará %1$d nota, incluidas las etiquetas anidadas.</item>
         <item quantity="other">Cambiarán %1$d notas, incluidas las etiquetas anidadas.</item>
     </plurals>
+    <string name="settings_bundled_mentions">Buscar menciones</string>
+    <string name="settings_bundled_snooze">Pausar recuerdos</string>
 </resources>

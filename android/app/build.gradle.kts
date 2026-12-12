@@ -17,7 +17,10 @@ android {
  defaultConfig { applicationId = "io.theficos.spunto"; minSdk = 26; targetSdk = 35; versionCode = spuntoVersionCode; versionName = spuntoVersionName; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"; testInstrumentationRunnerArguments["timeout_msec"] = "600000"; resourceConfigurations += listOf("en", "it", "fr", "es", "de") }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget = "17" }
- buildFeatures { compose = true }
+ buildFeatures { compose = true; buildConfig = true }
+ val sourceRoot=providers.gradleProperty("spuntoSourceUrl").getOrElse("https://github.com/vitofico/spunto")
+ require(sourceRoot.matches(Regex("https://[a-zA-Z0-9._:/-]+")))
+ defaultConfig { buildConfigField("String","SOURCE_URL","\"$sourceRoot\"") }
  androidResources { generateLocaleConfig = true }
  testOptions { unitTests.isIncludeAndroidResources = true }
  // Compile original profiles with the R8 mapping; synthetic profile rewriting can race.
@@ -63,3 +66,21 @@ val verifyApkBudget by tasks.registering {
 }
 tasks.configureEach { if(name.matches(Regex("assemble(?!.*AndroidTest)[A-Z].*"))) finalizedBy(verifyApkBudget) }
 tasks.register("checkApkSize") { group="verification";dependsOn("assembleDebug",verifyApkBudget) }
+
+// Package only the shared vocabulary for instrumentation. Keep the fixture tree out of release APKs.
+val testVocabulary by tasks.registering(Sync::class) {
+ from(rootProject.file("../spec/fixtures")) { include("vocabulary/*.json") }
+ into(layout.buildDirectory.dir("generated/testVocabulary"))
+}
+android.sourceSets["androidTest"].assets.srcDir(layout.buildDirectory.dir("generated/testVocabulary"))
+
+val aboutDocuments by tasks.registering(Sync::class) {
+ from(rootProject.file("../LICENSE"),rootProject.file("../PRIVACY.md"))
+ into(layout.buildDirectory.dir("generated/aboutDocuments"))
+}
+android.sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/aboutDocuments"))
+
+tasks.named("preBuild") { dependsOn(aboutDocuments) }
+tasks.configureEach {
+ if(name.startsWith("pre") && name.endsWith("AndroidTestBuild")) dependsOn(testVocabulary)
+}

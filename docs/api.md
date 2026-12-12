@@ -4,10 +4,18 @@ This is the implementation reference for local and hosted modes. The original de
 
 ## Hosted authentication and collaboration
 
-`GET /auth/options` returns `{mode: "local"}` for SQLite. Hosted mode returns
-`{mode: "hosted", password_enabled: true, registration_enabled: boolean, oidc_enabled: boolean}`,
-with `login_url: "/api/v1/auth/oidc/start"` and `label` only when optional SSO is
-configured. Clients must load these options before presenting signup or SSO.
+`GET /auth/options` returns `{mode: "local"}` for SQLite. Hosted clients should
+read these options before rendering signup and show SSO only when `oidc_enabled`
+is true and `login_url` is usable. Treat both SSO fields as nullable. The two
+hosted responses below illustrate disabled and enabled SSO.
+
+```json
+{"mode":"hosted","password_enabled":true,"registration_enabled":false,"oidc_enabled":false,"login_url":null,"label":null}
+```
+
+```json
+{"mode":"hosted","password_enabled":true,"registration_enabled":false,"oidc_enabled":true,"login_url":"/api/v1/auth/oidc/start","label":"SSO"}
+```
 
 | Method and path | Hosted browser contract |
 |---|---|
@@ -113,21 +121,28 @@ The command prints the token once. Store it in the agent's secret configuration 
 |---|---|
 | `GET /notes` | Timeline, archive, trash or conflicts; label/date filters; cursor pagination |
 | `POST /notes` | Create plain Markdown; optional UUID `Idempotency-Key` |
+| `POST /notes/daily-entry` | Append one timestamped thought to a running note for the selected local day. Requires an owner session or paired device with write access. |
 | `GET /notes/{id}` | Read a note; optional `render=html` |
 | `PATCH /notes/{id}` | Replace body with `If-Match: "<version>"`; nonoverlapping stale edits merge |
 | `POST /notes/{id}/append` | Append text; optional expected version and paragraph/line separator |
 | `POST /notes/{id}/adopt` | Accept the saved text of a machine-written note. Send its displayed `base_version`. Returns the note. |
 | `POST /notes/{id}/flags` | Pin, archive, trash or mark private; optional per-flag clocks |
 | `DELETE /notes/{id}` | Permanently delete; owner session required |
-| `POST /trash/empty` | Empty trash; owner session required |
+| `POST /trash/empty` | Empty the reviewed selection using the `revision` from `GET /trash/preview`. Requires an owner session. |
 | `GET /notes/{id}/revisions` | Revision history |
-| `POST /notes/{id}/revisions/{version}/restore` | Restore saved body; owner session required |
-| `GET /search` | Folded keyword search, labels/date filters, relevance or recent order; semantic mode reports off through M3 |
+| `POST /notes/{id}/revisions/{version}/restore` | Restore a historical body from an owner session. Send the reviewed current `expected_version` in the body or query string. |
+| `GET /search` | Folded keyword search with labels, dates, relevance or recent order, plus optional hybrid ranking |
 | `GET /labels` | Label vocabulary, optional prefix |
 | `POST /labels/rename`, `POST /labels/remove` | Rewrite recognized inline labels; owner session required |
 | `GET /export` | Markdown ZIP export with metadata; owner session or authorized PAT, never a device token |
 | `GET /status` | Operational counts, database/backup state and active credentials; owner session or status token only |
 | `GET /meta` | Public version, public URL, setup state, encryption flag and sync epoch |
+
+On direct and shared edits, send a UUID `Idempotency-Key` header. Retry the same target, body and version with that key if the response is lost. A repeated conflict points to the original copy while access remains valid. Use a new key for changed text. A stale `expected_version` on restore or a flag update returns 409. Reload and review the current revision before retrying.
+
+Send `POST /notes/daily-entry` with `entry_id` (UUID), `text` (1–20,000 characters), `captured_at` (ISO timestamp including offset) and `day` (YYYY-MM-DD). The chosen boundary can assign a capture to its local calendar day or the preceding day. Retry the same entry unchanged. The result includes `id`, `version`, `entry_id` and `day`. These receipts and browser edit receipts follow the ordinary 30-day cleanup policy.
+
+`GET /export?exclude_private=true` limits the ZIP to visible non-private notes. Check `X-Spunto-Excluded-Private` and `X-Spunto-Missing-Attachments` before treating it as complete. `manifest.json` lists missing attachment references by ID. Status identifies the active `backend` and `schema`. SQLite also reports `backup.incomplete` separately from the last complete pair.
 
 New captures require a nonempty body; edits can leave an existing note empty, including when removing its final inline label. Writes update the note, revision, labels and FTS index in the same short transaction. A missing/malformed `If-Match` returns 428. Overlapping stale edits return 409 with `conflict_id`: the incoming text is preserved in a separate note. Errors use `application/problem+json` with a stable `code`. Clients must retain their edited text until a successful save or resolve the returned conflict; replacing it with the server's body would lose their work.
 
@@ -203,7 +218,9 @@ claude mcp add --transport http spunto http://localhost:8080/mcp \
 
 The command flags were checked against the installed CLIs. Environment-backed bearer authentication follows [OpenAI's MCP documentation](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) and [Claude Code's header expansion documentation](https://code.claude.com/docs/en/mcp#environment-variable-expansion-in-mcp-json). Use read tokens for read-only work; keep confirmation enabled for edit tools. The [real-client verification](development/mcp-client-verification.md) records the tested Codex session and the remaining Claude check.
 
-A read token exposes exactly three core tools: `search_notes`, `get_notes`, `list_labels`. A write token exposes those plus `create_note`, `append_to_note`, `set_labels`, `archive_note` (seven total). A status token cannot read notes through MCP. Private notes are excluded unless explicitly granted; external-origin notes can also be excluded. External-origin note contents are fenced as untrusted data, and answers have bounded size. `create_note` accepts a `request_id` for retry deduplication; writes are rate-limited. Appends do not accept that key, so retrying an append after an uncertain response requires checking the note first.
+A read token exposes exactly three core tools: `search_notes`, `get_notes`, `list_labels`. A write token exposes those plus `create_note`, `append_to_note`, `set_labels`, `archive_note` (seven total). A status token cannot read notes through MCP. Private notes are excluded unless explicitly granted; external-origin notes can also be excluded. External-origin note contents are fenced as untrusted data, and answers have bounded size. `create_note` and `append_to_note` accept a `request_id` of 8–64 characters. Retry an uncertain append with the identical arguments, including its initial expected version. An identical retry returns the saved receipt. New requests use new IDs. Receipts age out after 30 days. Check the note first if the receipt may have expired or the original call omitted the key.
+
+To continue a truncated `get_notes` response, send the same single note ID and pass `next_cursor` as `cursor`. A version change requires a fresh read from the beginning. Older clients may use the returned `version` and `next_offset` as `version` and `offset` instead. For multiple notes, continue each truncated item individually. Each answer is bounded to 28,000 characters including JSON escaping and source fences.
 
 `search_notes` accepts `mode: "keyword"` to restrict results to text matches, or `mode: "hybrid"` (the default) to include enabled semantic search sources. Results preserve each hit's `match` (`keyword`, `meaning`, or `both`) and report semantic search availability as `off`, `on`, or `unavailable`.
 
@@ -291,7 +308,7 @@ The eight organization/development plugins (`title-summary`, `tidy`, `duplicates
 
 Voice memos, image text, link enrichment and webhooks also default off. Native retained recordings use Ogg Opus links such as `[Recording 0:30](/a/{id})`. Voice memos must be switched on with all declared grants; a Waiting transcription profile still allows native recording-only capture. Recording and ordinary offline Dictate are separate actions. Transcription requires a configured healthy binding and supported linked audio, rechecks privacy/source eligibility, and produces an owner-accepted proposal. Native validation and server transcription support bounded Ogg Opus; the server also recognizes PCM WAV, with a maximum one-hour transcription duration and the configured attachment-byte cap. Other uploaded media is retained without implying transcription support. See [capture contracts](development/M7-capture.md).
 
-Note import uses the owner-session multipart `POST /plugins/markdown-import/upload` with one `file` part. Its optional `source_format` query is `markdown` (the default ZIP behavior), `obsidian`, `notion`, or `evernote` (ENEX). An `.enex` filename also selects Evernote under the default. The upload stages the file and returns `{archive_id, report}` with note and attachment totals, predicted changes in `planned`, `missing_links` and `unsupported_items`. Explicitly queue `POST /plugins/markdown-import/import` with that `archive_id`, then read the report after the durable job finishes. The 20 MB file cap and 64 MB expanded cap apply independently of the ordinary upload limit. Each linked asset must fit the smaller of 5 MB and `max_upload_bytes`. [Import formats and limits](operations.md#import-notes-from-other-apps)
+Note import uses the owner-session multipart `POST /plugins/markdown-import/upload` with one `file` part. Its optional `source_format` query is `markdown` (the default ZIP behavior), `obsidian`, `notion`, or `evernote` (ENEX). An `.enex` filename also selects Evernote under the default. The upload stages the file and returns `{archive_id, report}` with note and attachment totals, predicted changes in `planned`, `missing_links` and `unsupported_items`. Explicitly queue `POST /plugins/markdown-import/import` with that `archive_id`, then read the report after the durable job finishes. The 20 MB file cap and 64 MB expanded cap apply independently of the ordinary upload limit. Linked files in Spunto exports must fit the configured upload and account limits. Other imports also cap each file at 5 MB. [Import formats and limits](operations.md#import-notes-from-other-apps)
 
 Catalog cards report authoritative `origin` (`bundled`, `operator`, `unknown`), safe `source_kind`, `has_settings` (a declared plugin settings schema has fields), `can_enable`, `can_delete_data` and scoped `data_count`/`data_counts`/`data_size_bytes`. A retained missing plugin is `state=removed`, `switch=off`, `can_enable=false`; no missing code is imported or dispatched. A known retained ID can remain `pinned_by_env` when listed in `SPUNTO_PLUGINS`; truly unknown IDs still reject startup. Removed settings/enable/commands return 404. Unpinned Removed disable returns its actual Off receipt; environment-pinned disable returns 409 `pinned_by_environment`. Owner-session+Origin `DELETE /plugins/{id}/data` remains available for a known Removed card, preserves its notes and metadata card, and clears only scoped plugin data. Devices use the web owner-sign-in management action rather than receiving DELETE authority.
 
@@ -310,6 +327,13 @@ The following routes require a device token; owner cookies and personal agent to
 | `POST /sync/push` | `{epoch, ops}` with at most 100 ordered operations; successful operations commit independently with durable idempotent receipts, while rejected operations do not block later entries. Returns `{epoch, results}`. Types are `note.create`, `note.update`, `note.flags`, `note.restore` and `suggestion.decide`. |
 | `GET /sync/pull` | Accepts optional `cursor` and `limit` (1–500, default 500). Returns `{epoch, cursor, has_more, plugins_rev, items}` with ordered notes, stored plugin output and tombstones; pages also have a 2,000,000-byte payload target. Treat the epoch/sequence cursor as opaque. |
 | `POST /sync/reconcile` | Accepts `{epoch, notes: [{id, body_hash, updated_at}]}` using the current server epoch and a timezone-qualified ISO `updated_at`, up to 1,000 entries. Returns `{epoch, restore_ids}` for missing, locally newer or equal-time body-divergent notes; known purge tombstones are excluded. |
+
+For a known base, include `base_version` and its `base_hash` in the reconciliation row. When `unverified_ids` is present, restore those IDs without a base version. Divergent text then becomes a recoverable conflict copy.
+
+Deletion tombstones and paired devices’ sync operation receipts do not expire, so long-offline
+phones can converge deletions and retry lost acknowledgements. This retains
+historical metadata and original operation results; see the [storage tradeoff
+and upgrade limitation](development/sync-retention.md).
 
 Offline body updates carry `body` and `base_version`; the server loads the base body from revision history. Operation action clocks (`at` and optional `pinned_at`, `archived_at`, `trashed_at`, `private_at`) and `created_at` use integer milliseconds. Push results distinguish `applied`, `merged`, `conflict`, `duplicate` (with its saved `original` result) and `rejected` (with `code`) operations. An outdated epoch returns 409 `resync_required`; the phone must fetch the current epoch before reconciliation. Restore preserves validated source/machine provenance and independent flag intent. The phone freezes sent operations; later typing remains queued when an acknowledgement or pull arrives. A rejected operation stays visible instead of being silently discarded. Golden contracts and scenarios are in `spec/fixtures/sync-api.json` and `sync-scenarios.json`.
 

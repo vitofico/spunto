@@ -7,8 +7,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 
 import android.content.*
-import android.content.pm.ShortcutInfo
-import android.content.pm.ShortcutManager
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -97,15 +95,7 @@ import kotlinx.serialization.json.*
  LaunchedEffect(canViewStats) {if(!canViewStats) statsOpen=false}
  val navigationLabel=context.getString(if(deskAvailable || canViewStats || canManageCollections || canManageDecisions) R.string.core_open_navigation else R.string.core_choose_labels)
  val deskSession=if(deskAvailable && nav.contains(ThinkingDeskRoute)) remember(auth,epoch) { ThinkingDeskSession() } else null
- LaunchedEffect(manifest) {
-  model.container.manifest.withCurrentPublication {
-  val quick=model.container.manifest.enabled("quick-capture"); val dictate=model.container.manifest.enabled("dictation")
-  CaptureSurfaces.apply(model.container.context,quick,dictate)
-  val manager=model.container.context.getSystemService(ShortcutManager::class.java)
-  val share=ShortcutInfo.Builder(model.container.context,"share-note").setShortLabel("spunto").setCategories(setOf("io.theficos.spunto.SHARE")).setIntent(CaptureSurfaces.intent(model.container.context).setAction(Intent.ACTION_SEND)).build()
-  manager.dynamicShortcuts=listOf(share)+if(dictate) listOf(ShortcutInfo.Builder(model.container.context,"dictate").setShortLabel(context.getString(R.string.core_dictate_note)).setIntent(CaptureSurfaces.intent(model.container.context,true).setAction(Intent.ACTION_VIEW)).build()) else emptyList()
-  }
- }
+ LaunchedEffect(manifest,model) {model.container.refreshCaptureShortcuts()}
  // While a note is being edited, Back finishes the edit before leaving.
  fun navigateBack() {
   when {
@@ -257,7 +247,9 @@ import kotlinx.serialization.json.*
       onExpandCapture={ captureExpanded=true;focusCapture=true },onCollapseCapture=::closeCapture,
       snackbarContent={SnackbarHost(snackbar)},compactCapture=compactCapture)
      route.substringBefore(':') in setOf("note","note-edit") -> NoteScreen(model,route.substringAfter(':'),onClose={nav.back()},onNote=openNote,onBackReady={noteBack=it},startEditing=route.startsWith("note-edit:"))
-     route=="search" -> SearchScreen(model,onNote=openNote,from=createdFrom,to=createdTo)
+     route=="library-transfer" -> LocalLibraryTransfer(model)
+     route=="repairs" -> SyncRepairsScreen(model)
+     route=="search" -> SearchScreen(model,onNote=openNote,from=createdFrom,to=createdTo,applyDates={start,end -> createdFrom=start;createdTo=end})
      route=="tools" -> if(owner) GlobalToolsScreen(model)
      route.substringBefore(':')==CollectionsRoute -> CollectionsScreen(model,route,onNote=openNote)
      route==ThinkingDeskRoute -> if(deskSession!=null) ThinkingDeskScreen(model,deskSession,openNote)
@@ -283,7 +275,7 @@ import kotlinx.serialization.json.*
       val selected=resolveThemeSelection(requestedTheme,choice,appearanceManifest?.catalog)
       applyDeviceTheme(model.container.preferences,requestedTheme,choice,selected,manifestFingerprint,clearWallpaper=true);theme=requestedTheme;accent=choice;themeOverride=true;wallpaper=false
      },instanceName=appearanceManifest?.let { value -> value.catalog.cards.firstOrNull { it.id==value.instance.id }?.name } ?: builtInThemes.firstOrNull { it.id==instance?.string("id") }?.name ?: defaultTheme.name,readingFace=readingFace,readingSize=readingSize,onReadingFace={readingFace=it;model.container.preferences.edit().putString("reading-face",it).apply()},onReadingSize={readingSize=it;model.container.preferences.edit().putString("reading-size",it).apply()},backgroundStyle=backgroundStyle,onBackgroundStyle={backgroundStyle=it;model.container.preferences.edit().putString("background-style",it).apply()},
-      compactCapture=compactCapture,onCompactCapture={
+      dailyEntrySettings={DailyEntrySettings(model)},writingOptions={ LocalWordSettings(model) },compactCapture=compactCapture,onCompactCapture={
        compactCapture=it
        model.container.preferences.edit().putBoolean("quick-capture-compact",it).apply()
       })

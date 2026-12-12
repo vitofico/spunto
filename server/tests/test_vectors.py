@@ -626,3 +626,170 @@ async def test_explicit_drop_invalidates_pending_query_then_retires_pinned_table
                 "SELECT name FROM sqlite_master WHERE name=?", (table_name(old),)
             )
             assert not await conn.execute_fetchall("SELECT * FROM embedding_model")
+
+
+@pytest.mark.anyio
+async def test_current_backlog_and_exact_reuse_after_edit_and_reorder(tmp_path, monkeypatch):
+    async with indexed(tmp_path) as (notes, _, index, gateway, _):
+        parts = [f"paragraph {i} " + "x" * 700 for i in range(20)]
+        note = await notes.create("\n\n".join(parts))
+        await index.sync_routes({"related": "local"})
+        await index.backfill()
+        assert sum(len(call[2]) for call in gateway.calls) == 20
+        gateway.calls.clear()
+        queued = []
+
+        async def batch(ids, guard):
+            guard()
+            queued.extend(ids)
+
+        async def no_activation(**kwargs):
+            pytest.fail("active route must not be scanned again")
+
+        index.enqueue_batch = batch
+        monkeypatch.setattr(index, "_activate", no_activation)
+        await index.backlog()
+        await index.index_note(note["id"])
+        assert queued == [] and gateway.calls == []
+        parts[5] = "coffee " + "x" * 700
+        note = await notes.edit(note["id"], "\n\n".join(parts), note["version"])
+        await index.backlog()
+        assert queued == [note["id"]]
+        await index.index_note(note["id"])
+        assert [item for call in gateway.calls for item in call[2]] == [parts[5]]
+        gateway.calls.clear()
+        await notes.edit(note["id"], "\n\n".join([parts[0], *reversed(parts)]), note["version"])
+        await index.index_note(note["id"])
+        assert not gateway.calls
+
+
+@pytest.mark.anyio
+async def test_edit_reuses_unchanged_chunk_vectors_and_keeps_ordinals(tmp_path):
+    import hashlib
+
+    async with indexed(tmp_path) as (notes, store, index, gateway, _):
+        body = "\n\n".join(character * 900 for character in "abcd")
+        note = await notes.create(body)
+        await index.sync_routes({"related": "local"})
+        await index.backfill()
+        gateway.calls.clear()
+        changed = body.replace("b" * 900, "z" * 900)
+        await notes.edit(note["id"], changed, base_version=note["version"])
+        await index.index_note(note["id"])
+        document_inputs = [
+            text for call in gateway.calls if call[1] == "document" for text in call[2]
+        ]
+        assert document_inputs == ["z" * 900]
+        async with store.read() as conn:
+            rows = await conn.execute_fetchall(
+                "SELECT ordinal,text_hash FROM chunk WHERE note_id=? ORDER BY ordinal",
+                (note["id"],),
+            )
+        assert [row["text_hash"] for row in rows] == [
+            hashlib.sha256(text.encode()).hexdigest() for text in chunks(changed)
+        ]
+        await notes.flags(note["id"], {"private": True})
+        async with store.read() as conn:
+            assert not await conn.execute_fetchall(
+                "SELECT id FROM chunk WHERE note_id=?", (note["id"],)
+            )
+
+
+@pytest.mark.anyio
+async def test_scoped_vector_ranking_finds_sources_beyond_global_candidate_limit(tmp_path):
+    async with indexed(tmp_path) as (notes, store, index, gateway, _):
+        for _ in range(55):
+            await notes.create("Coffee repeated distractor #other")
+        target = await notes.create("Tea and the requested plan #focus/child")
+        await index.sync_routes({"ask": "local"})
+        await index.backfill()
+        global_ids = {row["id"] for row in await index.nearest(text="coffee", k=50)}
+        assert target["id"] not in global_ids
+        assert [
+            row["id"] for row in await index.nearest(text="coffee", k=50, labels=["focus"])
+        ] == [target["id"]]
+        assert [
+            row["id"] for row in await index.nearest(text="coffee", k=50, note_ids=[target["id"]])
+        ] == [target["id"]]
+        assert (await notes.search("plan", mode="keyword", note_ids=[target["id"]]))["hits"][0][
+            "id"
+        ] == target["id"]
+        assert not await index.nearest(text="coffee", note_ids=[])
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("seed_chunks", "corpus_notes"), [(1, 10), (12, 10), (1, 100), (12, 100)])
+async def test_exact_related_workload_keeps_full_seed_recall(
+    tmp_path, seed_chunks, corpus_notes, monkeypatch
+):
+    from contextlib import asynccontextmanager
+
+    async with indexed(tmp_path) as (notes, store, index, gateway, _):
+        seed = await notes.create("\n\n".join(chr(97 + i) * 900 for i in range(seed_chunks)))
+        for i in range(corpus_notes):
+            await notes.create(f"Coffee corpus note {i}")
+        await index.sync_routes({"related": "local"})
+        await index.backfill()
+        queries = 0
+        original = store.read
+
+        class Counted:
+            def __init__(self, conn):
+                self.conn = conn
+
+            async def execute_fetchall(self, statement, args=()):
+                nonlocal queries
+                queries += "v.embedding MATCH ?" in statement
+                return await self.conn.execute_fetchall(statement, args)
+
+        @asynccontextmanager
+        async def counted():
+            async with original() as conn:
+                yield Counted(conn)
+
+        monkeypatch.setattr(store, "read", counted)
+        result = await index.nearest(note_id=seed["id"], k=5)
+        assert result
+        assert queries == len(chunks(seed["body"]))
+
+
+def test_scoped_postgres_distance_translation_keeps_vector_and_scope_arguments():
+    from spunto.store.postgres import _translate
+
+    key = "a" * 64
+    vector = vector_blob([1.0, 0.1, 0.1], 3)
+    sql, args, _ = _translate(
+        f"SELECT n.id,vec_distance_cosine(v.embedding,?) AS distance FROM {table_name(key)} v "  # noqa: S608
+        "JOIN chunk c ON c.id=v.rowid JOIN note n ON n.id=c.note_id "
+        "WHERE c.model_key=? AND n.id IN (?) ORDER BY distance LIMIT ?",
+        [vector, key, "allowed-note", 50],
+    )
+    assert "vec_distance_cosine" not in sql and "v.embedding <=> CAST(%s AS vector)" in sql
+    assert sql.count("%s") == len(args) == 4
+    assert args[1:] == [key, "allowed-note", 50]
+    import struct
+
+    assert isinstance(args[0], str)
+    assert json.loads(args[0]) == list(struct.unpack("<3f", vector))
+
+
+@pytest.mark.anyio
+async def test_first_hosted_route_reuses_startup_dimension_only_once(tmp_path):
+    from unittest.mock import AsyncMock
+
+    from spunto.ai.gateway import StartupProbes
+
+    async with indexed(tmp_path) as (_, _, index, gateway, _):
+        pool = StartupProbes()
+        gateway._probe = AsyncMock(return_value=3)
+        gateway.dimension = AsyncMock(return_value=3)
+        await pool.run(gateway, "embed", gateway.profile)
+        index.startup_probes = pool
+        try:
+            await index.sync_routes({"related": "local"})
+            assert gateway._probe.await_count == 1
+            assert not gateway.dimension.await_count
+            await index.sync_routes({"related": "local"})
+            assert gateway.dimension.await_count == 1
+        finally:
+            await pool.close()

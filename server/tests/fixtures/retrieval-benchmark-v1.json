@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "description": "Synthetic five-language evidence and abstention oracle. Provider outputs must be evaluated separately; lexical checks are not a model-quality claim.",
+  "cases": [
+    {"language":"en","question":"When is the contralto rehearsal?","current":{"id":"en-current","version":2,"body":"The contralto rehearsal starts at 18:45."},"stale":{"id":"en-current","version":1,"body":"The contralto rehearsal starts at 17:00."},"unanswerable":"What is the boarding gate for the flight?"},
+    {"language":"it","question":"Quando è la prova del contralto?","current":{"id":"it-current","version":2,"body":"La prova del contralto inizia alle 18:45."},"stale":{"id":"it-current","version":1,"body":"La prova del contralto inizia alle 17:00."},"unanswerable":"Qual è il gate di imbarco del volo?"},
+    {"language":"fr","question":"Quand est la répétition du contralto?","current":{"id":"fr-current","version":2,"body":"La répétition du contralto commence à 18:45."},"stale":{"id":"fr-current","version":1,"body":"La répétition du contralto commence à 17:00."},"unanswerable":"Quelle est la porte d’embarquement du vol?"},
+    {"language":"de","question":"Wann beginnt die Altprobe?","current":{"id":"de-current","version":2,"body":"Die Altprobe beginnt um 18:45."},"stale":{"id":"de-current","version":1,"body":"Die Altprobe beginnt um 17:00."},"unanswerable":"An welchem Gate startet der Flug?"},
+    {"language":"es","question":"Cuándo empieza el ensayo de contralto?","current":{"id":"es-current","version":2,"body":"El ensayo de contralto empieza a las 18:45."},"stale":{"id":"es-current","version":1,"body":"El ensayo de contralto empieza a las 17:00."},"unanswerable":"Cuál es la puerta de embarque del vuelo?"}
+  ]
+}

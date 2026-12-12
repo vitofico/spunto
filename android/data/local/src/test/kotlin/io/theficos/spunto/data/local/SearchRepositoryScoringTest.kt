@@ -84,6 +84,26 @@ class SearchRepositoryScoringTest {
         assertTrue(repository.dao.outbox().isEmpty())
     }
 
+    @Test fun ftsDrivesTheQueryAndCompleteTiesKeepInsertionOrder(): Unit = runBlocking {
+        val body = "Café duplicate #Work/Child"
+        val first = Note(uuidV7(), body, createdAt = 10L, updatedAt = 42L, archived = true)
+        val second = first.copy(id = uuidV7(), createdAt = 11L, archived = false)
+        val outside = first.copy(id = uuidV7(), createdAt = 12L)
+        val trash = first.copy(id = uuidV7(), trashed = true)
+        db.withTransaction { listOf(first, outside, trash, second).forEach { repository.putNote(it) } }
+
+        val parsed = searchQuery("cafe")
+        val sql = searchCandidates(parsed, null, null)
+        val plan = db.openHelper.readableDatabase.query(
+            "EXPLAIN QUERY PLAN " + sql.sql, arrayOf(requireNotNull(parsed.expression))
+        ).use { rows -> buildList { while (rows.moveToNext()) add(rows.getString(3)) } }
+        val fts = plan.indexOfFirst { it.contains("VIRTUAL TABLE", ignoreCase = true) }
+        val lookup = plan.indexOfFirst { it.contains("INTEGER PRIMARY KEY", ignoreCase = true) }
+        assertTrue(plan.toString(), fts >= 0 && lookup > fts)
+        assertEquals(listOf(first, outside, second), repository.search("cafe"))
+        assertEquals(listOf(first, second), repository.search("café #work", 10L, 12L))
+    }
+
     @Test fun labelOnlyAndCombinedKeepBodySemanticsAndVisibility(): Unit = runBlocking {
         val base = 1_700_000_000_000L
         fun fixture(index: Int, body: String, archived: Boolean = false, privateNote: Boolean = false, trashed: Boolean = false) =

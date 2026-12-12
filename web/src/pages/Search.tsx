@@ -1,10 +1,11 @@
 import { t, useLanguage } from "../lib/i18n";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation, useSearch as useLocationSearch } from "wouter";
-import { fold, useSearch } from "../lib";
+import { useManifest, useOwner, fold, useSearch } from "../lib";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
 import { searchExcerpt, searchMatchRanges } from "../lib/searchExcerpt";
 import { NoteCard } from "../components/core/NoteCard";
+import { SavedSearches } from "../features/SavedSearches";
 import { Icon } from "../components/core/Icon";
 
 const LIMIT = 500;
@@ -37,7 +38,14 @@ function highlight(text: string, words: string[]): ReactNode {
 export default function SearchPage() {
   useLanguage();
   const [, navigate] = useLocation();
-  const params = new URLSearchParams(useLocationSearch());
+  const address = useLocationSearch();
+  const [temporary, setTemporary] = useState<string | null>(null);
+  const owner = useOwner();
+  const manifest = useManifest();
+  const sources = manifest.data?.plugins.some(
+    (p) => (!p.state || p.state === "enabled") && p.contributes?.search_source,
+  );
+  const params = new URLSearchParams(temporary ?? address);
   const [q, setQ] = useState(params.get("q") ?? "");
   const submitted = params.get("q") ?? "";
   const from = params.get("from") ?? "";
@@ -48,16 +56,20 @@ export default function SearchPage() {
   const filtersRef = useRef<HTMLDetailsElement>(null);
   const count = Number(!!(from || to)) + Number(archived) + Number(recent);
   useDocumentTitle(
-    submitted.trim()
+    temporary === null && submitted.trim()
       ? `“${submitted.trim()}” · ${t("app.search")}`
       : t("app.search"),
   );
   /** Filters live in the address, so Back, reload and shared links keep them. */
   function update(next: Record<string, string>) {
-    const merged = new URLSearchParams(window.location.search);
+    const merged = new URLSearchParams(temporary ?? window.location.search);
     for (const [key, value] of Object.entries(next))
       if (value) merged.set(key, value);
       else merged.delete(key);
+    if (temporary !== null) {
+      setTemporary(merged.toString());
+      return;
+    }
     navigate("/search?" + merged, { replace: true, state: history.state });
   }
   // A search started elsewhere (the palette) fills the field unless it is in use.
@@ -70,12 +82,23 @@ export default function SearchPage() {
     if (q === submitted || q.length > LIMIT) return;
     const timer = setTimeout(() => update({ q }), 300);
     return () => clearTimeout(timer);
-  }, [q]);
+  }, [q, submitted, temporary]);
   useEffect(() => {
     if (badDates && filtersRef.current) filtersRef.current.open = true;
   }, [badDates]);
   const tooLong = q.length > LIMIT;
   const validSearch = !badDates && submitted.length <= LIMIT;
+  const unsupported =
+    tooLong ||
+    badDates ||
+    Array.from(params.keys()).some(
+      (key) =>
+        !["q", "from", "to", "archived", "sort"].includes(key) ||
+        params.getAll(key).length > 1 ||
+        (key === "sort" &&
+          !["recent", "relevance"].includes(params.get(key)!)) ||
+        (key === "archived" && !["0", "1"].includes(params.get(key)!)),
+    );
   const enabled = validSearch && !!submitted.trim();
   const filters = {
     from: from || undefined,
@@ -89,9 +112,25 @@ export default function SearchPage() {
     { ...filters, mode: "keyword" },
     validSearch,
   );
-  const hybrid = useSearch(submitted, { ...filters, mode: "hybrid" }, enabled);
-  const semantic = hybrid.data?.pages[0]?.semantic;
-  const shown = semantic === "on" ? hybrid : keyword;
+  const hybrid = useSearch(
+    submitted,
+    { ...filters, mode: "hybrid" },
+    enabled && !!sources,
+  );
+  const semantic = sources ? hybrid.data?.pages[0]?.semantic : undefined;
+  const searchKey = JSON.stringify([submitted, from, to, archived, recent]);
+  const [interaction, setInteraction] = useState({
+    key: "",
+    hold: false,
+    accepted: false,
+  });
+  const holding =
+    interaction.key === searchKey && interaction.hold && !interaction.accepted;
+  const shown = semantic === "on" && !holding ? hybrid : keyword;
+  const holdKeyword = () => {
+    if (shown === keyword)
+      setInteraction({ key: searchKey, hold: true, accepted: false });
+  };
   const all = shown.data?.pages.flatMap((page) => page.hits) ?? [];
   const words = terms(submitted);
   const resultCount =
@@ -116,6 +155,7 @@ export default function SearchPage() {
             ref={field}
             className="field"
             type="search"
+            autoComplete={temporary === null ? undefined : "off"}
             aria-label={t("search.search_notes")}
             aria-invalid={tooLong || undefined}
             aria-describedby={tooLong ? "search-too-long" : undefined}
@@ -126,6 +166,21 @@ export default function SearchPage() {
           />
           <button className="button primary">{t("app.search")}</button>
         </div>
+        <label>
+          <input
+            type="checkbox"
+            checked={temporary !== null}
+            onChange={(e) => {
+              setTemporary(e.target.checked ? "" : null);
+              setQ("");
+              navigate("/search", { replace: true, state: history.state });
+            }}
+          />
+          {t("search.temporary")}
+        </label>
+        {temporary !== null && (
+          <p className="muted">{t("search.temporaryHint")}</p>
+        )}
         {tooLong && (
           <p id="search-too-long" className="error" role="alert">
             {t("search.too_long", { limit: LIMIT, count: q.length })}
@@ -204,6 +259,26 @@ export default function SearchPage() {
           </div>
         </details>
       </form>
+      {owner && temporary === null && (
+        <SavedSearches
+          unsupported={unsupported}
+          key={owner}
+          search={new URLSearchParams({
+            ...Object.fromEntries(params),
+            q,
+          }).toString()}
+        />
+      )}
+      {holding && semantic === "on" && (
+        <button
+          className="button"
+          onClick={() =>
+            setInteraction({ key: searchKey, hold: false, accepted: true })
+          }
+        >
+          {t("search.update_meaning")}
+        </button>
+      )}
       {!submitted.trim() && (
         <p className="page-status">
           {t("search.search_for_a_word_a_phrase_or_a")}
@@ -239,7 +314,11 @@ export default function SearchPage() {
       >
         {resultCount}
       </p>
-      <div className="search-results">
+      <div
+        className="search-results"
+        onFocusCapture={holdKeyword}
+        onPointerDownCapture={holdKeyword}
+      >
         {all.map((note) => (
           <NoteCard
             key={note.id}

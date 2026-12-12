@@ -37,8 +37,20 @@ export function LinkPicker({
         insert: true,
       });
       const message = outputText(result);
-      if (message === "Link inserted.") return t("notepicker.inserted");
-      if (message === "This note already links to the selected note.")
+      const outcome =
+        result && typeof result === "object" && "outcome" in result
+          ? result.outcome
+          : undefined;
+      if (
+        outcome === "link_inserted" ||
+        (outcome === undefined && message === "Link inserted.")
+      )
+        return t("notepicker.inserted");
+      if (
+        outcome === "already_linked" ||
+        (outcome === undefined &&
+          message === "This note already links to the selected note.")
+      )
         return t("notepicker.already_linked");
       throw new Error(message || t("notepicker.failed"));
     },

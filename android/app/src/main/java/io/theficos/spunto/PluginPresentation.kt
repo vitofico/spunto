@@ -86,7 +86,8 @@ internal fun noteTools(
 internal fun pluginApi(config:AuthConfig,resources:Resources)=ApiClient(config,language={resources.configuration.locales[0].toLanguageTag()})
 
 internal fun pluginApiError(resources:Resources,error:ApiException,command:String=""):String {
- if(!error.contentLanguage.isNullOrBlank() && Locale.forLanguageTag(error.contentLanguage).language==resources.configuration.locales[0].language && error.detail.isNotBlank()) return error.detail
+ val language=error.contentLanguage
+ if(!language.isNullOrBlank() && Locale.forLanguageTag(language).language==resources.configuration.locales[0].language && error.detail.isNotBlank()) return error.detail
  val message=when(error.code) {
   "decision_conflict" -> if(command=="record-decision") R.string.plugin_capture_conflict else R.string.decision_conflict
   "not_found" -> R.string.settings_this_command_is_unavailable
@@ -107,6 +108,8 @@ internal fun pluginPillCaption(resources:Resources,plugin:String,caption:String)
   "title-summary" to "Use title", "link-enrichment" to "Use page title" -> R.string.plugin_accept_title
   "tidy" to "Apply changes" -> R.string.settings_apply_changes
   "links" to "Link to note" -> R.string.settings_bundled_title_11
+  "links" to "Find mentions" -> R.string.settings_bundled_mentions
+  "resurface" to "Snooze resurfacing" -> R.string.settings_bundled_snooze
   else -> null
  }
  return label?.let(resources::getString) ?: caption
@@ -291,6 +294,8 @@ internal fun localizedPluginCommand(resources:Resources,plugin:JsonObject,item:J
   "title-summary" to "summarize" -> R.string.settings_bundled_title_9
   "tidy" to "tidy" -> R.string.settings_bundled_title_10
   "links" to "link" -> R.string.settings_bundled_title_11
+  "links" to "mentions" -> R.string.settings_bundled_mentions
+  "resurface" to "snooze" -> R.string.settings_bundled_snooze
   "decision-journal" to "record-decision" -> R.string.settings_bundled_title_12
   "decision-journal" to "review-decision" -> R.string.settings_bundled_title_13
   "decision-journal" to "journal" -> R.string.settings_bundled_title_14
@@ -334,7 +339,7 @@ internal fun localizedPluginSettingTitle(resources:Resources,plugin:JsonObject,k
   "digest" to "weekday" -> R.string.settings_metadata_digest_settings_weekday_title
   "digest" to "time" -> R.string.settings_metadata_digest_settings_time_title
   "digest" to "min_notes" -> R.string.settings_metadata_digest_settings_min_notes_title
-  "digest" to "leave_out" -> R.string.settings_metadata_digest_settings_leave_out_title
+  "resurface" to "leave_out", "digest" to "leave_out" -> R.string.settings_metadata_digest_settings_leave_out_title
   "duplicates" to "threshold" -> R.string.settings_metadata_duplicates_settings_threshold_title
   "email-in" to "url" -> R.string.settings_metadata_email_in_settings_url_title
   "email-in" to "username" -> R.string.settings_metadata_email_in_settings_username_title
@@ -372,4 +377,29 @@ internal fun localizedPluginToolDescription(resources:Resources,plugin:JsonObjec
   else -> null
  } else null
  return text?.let {resources.getString(it)} ?: item.pluginText("description").orEmpty()
+}
+
+internal fun outputFormLabel(resources:Resources,plugin:String,command:String,output:JsonObject):String? =
+ when {
+  plugin=="translate" && command=="translate" -> resources.getString(R.string.settings_bundled_title_6)
+  plugin=="translate" && command=="language-settings" -> resources.getString(R.string.core_save)
+  else -> contextPackFormLabel(plugin,output) ?: thinkingDeskFormLabel(plugin,output)
+ }
+
+internal fun outputPrimary(plugin:String,components:List<JsonObject>,deskPicker:Boolean):JsonObject? {
+ val packPrimary=if(plugin=="context-packs") components.firstOrNull { component ->
+  val args=component["args"] as? JsonObject
+  component.string("type")=="command" && when(component.string("id")) {
+   "edit" -> args?.string("action") in setOf("start","finish","save-note")
+   "sources" -> args?.get("expected_revision")!=null
+   "packs" -> args?.bool("export")==true
+   else -> false
+  }
+ } else null
+ val deskPrimary=when {
+  deskPicker -> components.takeWhile {it.string("type")!="form"}.firstOrNull {it.string("type")=="command" && it.string("id")=="desk"}
+  plugin=="thinking-desk" -> components.firstOrNull(::thinkingDeskWorkAction)
+  else -> null
+ }
+ return packPrimary ?: deskPrimary
 }

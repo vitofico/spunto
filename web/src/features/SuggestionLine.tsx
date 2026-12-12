@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
+import type { AcceptedEdit } from "./SelectiveEdits";
 import { t, useLanguage } from "../lib/i18n";
 import { invalidateContentFor } from "../lib/query";
 import type { Note, Suggestion } from "../lib/types";
@@ -15,7 +16,7 @@ import {
   suggestionTitle,
   suggestionReason,
 } from "./suggestionTitle";
-import { labelChangeImpact } from "./labelChange";
+import { useLabelChangeImpact } from "./labelChange";
 import { plural } from "./format";
 import styles from "./Feature.module.css";
 
@@ -40,6 +41,7 @@ export default function SuggestionLine({
   });
   const { acknowledge, undo } = useSuggestionFeedback();
   const [preview, setPreview] = useState<Suggestion | null>(null);
+  const [acceptedEdit, setAcceptedEdit] = useState<AcceptedEdit | null>(null);
   const opener = useRef<HTMLElement>(null);
   const describe = useId();
   const toast = useToast();
@@ -54,29 +56,20 @@ export default function SuggestionLine({
     press.current.shown = true;
     toast.show({ message: provenance });
   };
-  const impact = useQuery({
-    queryKey: [
-      "label-impact",
-      preview?.payload.old,
-      preview?.payload.new,
-      preview?.payload.note_ids,
-    ],
-    queryFn: () =>
-      api.request<{ notes: number }>("/api/v1/labels/impact", {
-        method: "POST",
-        body: labelChangeImpact(preview?.payload),
-      }),
-    enabled: preview?.action === "label_change",
-    retry: false,
-  });
+  const impact = useLabelChangeImpact(preview);
   const decision = useMutation({
     mutationFn: ({
       s,
       action,
+      edit,
     }: {
       s: Suggestion;
       action: "accept" | "dismiss";
-    }) => api.decideSuggestion(s.id, action),
+      edit?: AcceptedEdit | null;
+    }) =>
+      edit && action === "accept" && edit.body !== String(s.payload.body ?? "")
+        ? api.decideSuggestion(s.id, action, edit.body, edit.version)
+        : api.decideSuggestion(s.id, action),
     onSuccess: (result, { s, action }) => {
       setPreview(null);
       void invalidateContentFor(client);
@@ -287,7 +280,11 @@ export default function SuggestionLine({
                   (preview.action === "label_change" && !impact.data)
                 }
                 onClick={() =>
-                  decision.mutate({ s: preview, action: "accept" })
+                  decision.mutate({
+                    s: preview,
+                    action: "accept",
+                    edit: acceptedEdit,
+                  })
                 }
               >
                 {t("review.apply")}
@@ -295,7 +292,11 @@ export default function SuggestionLine({
             </>
           }
         >
-          <SuggestionPreview suggestion={preview} />
+          <SuggestionPreview
+            key={preview.id}
+            suggestion={preview}
+            onEdit={setAcceptedEdit}
+          />
         </Dialog>
       )}
     </div>

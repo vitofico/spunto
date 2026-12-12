@@ -7,6 +7,21 @@ on:
   pull_request:
     paths:
       - "server/**"
+      - "LICENSE"
+      - "PRIVACY.md"
+      - "spec/fixtures/**"
+      - "android/app/src/androidTest/assets/plugin-workflow-forms.json"
+      - "android/core/model/**"
+      - "scripts/benchmark-server.py"
+      - "scripts/check-unicode.py"
+      - "scripts/postgres-fixture.py"
+      - "scripts/check-postgres*"
+      - "scripts/hosted-browser*"
+      - "scripts/check-hosted-browser.py"
+      - "scripts/fixtures/**"
+      - "scripts/check-type-ratchet.py"
+      - "scripts/recovery-fixture.py"
+      - "scripts/upgrade-fixture.py"
       - "web/**"
       - ".dockerignore"
       - "scripts/smoke-selfhost.sh"
@@ -41,6 +56,31 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  benchmark:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.release_tree == '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
+        with:
+          version: "0.13.0"
+      - name: Measure keyword and MCP on 50,000 notes
+        run: |
+          uv run --locked --project server python scripts/benchmark-server.py --output "$RUNNER_TEMP/search.json" || {
+            test -s "$RUNNER_TEMP/search.json"
+            uv run --locked --project server python scripts/benchmark-server.py --output "$RUNNER_TEMP/search-retry.json"
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: search-${{ github.sha }}
+          path: ${{ runner.temp }}/search*.json
+          if-no-files-found: error
+          retention-days: 60
+
   web:
     if: github.event_name != 'schedule'
     name: Web types, tests and budgets
@@ -69,11 +109,12 @@ jobs:
       - name: Local and hosted web preflight
         run: ../scripts/check-ci web --reporter=default --reporter=junit --outputFile.junit="$RUNNER_TEMP/web.xml"
       - name: Retain web test results
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: web-unit-results
           path: ${{ runner.temp }}/web.xml
-          if-no-files-found: error
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'ignore' }}
           retention-days: 3
 
   test:
@@ -152,36 +193,12 @@ jobs:
           # Disposable fixture only. Requests use the two restricted roles.
           SPUNTO_TEST_POSTGRES_ADMIN_URL: postgresql://spunto_admin:${{ github.run_id }}-${{ github.run_attempt }}-ci-postgres@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/spunto_ci
         run: |
-          uv run python - <<'PY'
-          import os
-          import secrets
-          from urllib.parse import quote, urlsplit, urlunsplit
-          import psycopg
-          from psycopg import sql
-
-          admin = os.environ["SPUNTO_TEST_POSTGRES_ADMIN_URL"]
-          parsed = urlsplit(admin)
-          with psycopg.connect(admin) as connection, open(os.environ["GITHUB_ENV"], "a") as output:
-              output.write(f"SPUNTO_TEST_POSTGRES_ADMIN_URL={admin}\n")
-              for role, variable in (
-                  ("spunto_runtime", "SPUNTO_TEST_POSTGRES_URL"),
-                  ("spunto_identity", "SPUNTO_TEST_IDENTITY_URL"),
-              ):
-                  password = secrets.token_urlsafe(32)
-                  print(f"::add-mask::{password}")
-                  connection.execute(sql.SQL(
-                      "CREATE ROLE {} LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB "
-                      "NOCREATEROLE NOINHERIT NOBYPASSRLS"
-                  ).format(sql.Identifier(role), sql.Literal(password)))
-                  authority = f"{role}:{quote(password, safe='')}@{parsed.hostname}:{parsed.port}"
-                  url = urlunsplit((parsed.scheme, authority, parsed.path, "", ""))
-                  print(f"::add-mask::{url}")
-                  output.write(f"{variable}={url}\n")
-              connection.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
-              connection.execute("REVOKE ALL ON DATABASE spunto_ci FROM PUBLIC")
-              connection.execute("GRANT CONNECT ON DATABASE spunto_ci TO spunto_runtime,spunto_identity")
-              connection.execute("GRANT TEMPORARY ON DATABASE spunto_ci TO spunto_runtime")
-          PY
+          for name in SPUNTO_TEST_POSTGRES_URL_PASSWORD SPUNTO_TEST_IDENTITY_URL_PASSWORD; do
+            value=$(openssl rand -hex 32)
+            echo "::add-mask::$value"
+            export "$name=$value"
+          done
+          uv run python ../scripts/postgres-fixture.py
       - name: Run operator migration and grant minimal access
         env:
           SPUNTO_DATABASE_ADMIN_URL: ${{ env.SPUNTO_TEST_POSTGRES_ADMIN_URL }}
@@ -191,14 +208,23 @@ jobs:
       - name: Exercise real PostgreSQL fixtures
         run: |
           uv run pytest -m postgres --junitxml="$RUNNER_TEMP/postgres.xml" -ra
-          python3 - <<'PY'
-          import os
-          import xml.etree.ElementTree as ET
-          report = ET.parse(os.path.join(os.environ["RUNNER_TEMP"], "postgres.xml"))
-          cases = report.findall(".//testcase")
-          assert cases, "PostgreSQL acceptance collected no tests"
-          assert not report.findall(".//skipped"), "Real PostgreSQL acceptance must not skip"
-          PY
+          python3 ../scripts/check-postgres-results.py "$RUNNER_TEMP/postgres.xml"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "26.9.0"
+      - name: Exercise a hosted share in two Chromium sessions
+        working-directory: web
+        run: |
+          npm install --global pnpm@12.11.2
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+          bash ../scripts/hosted-browser.sh
+      - name: Build packaged hosted acceptance image
+        working-directory: ${{ github.workspace }}
+        run: docker build -t spunto:hosted-ci -f server/Dockerfile .
+      - name: Real hosted Chromium, PostgreSQL and synthetic OIDC
+        working-directory: ${{ github.workspace }}
+        run: server/.venv/bin/python scripts/check-hosted-browser.py spunto:hosted-ci
       - name: Retain PostgreSQL JUnit results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -271,6 +297,22 @@ jobs:
           timeout: 10m0s
       - run: scripts/smoke-selfhost.sh spunto:ci
         if: github.event_name != 'schedule'
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
+        if: github.event_name != 'schedule'
+        with:
+          version: "0.13.0"
+      - name: Recover onto fresh storage with source volumes removed
+        if: github.event_name != 'schedule'
+        run: uv run --project server --locked python scripts/recovery-fixture.py spunto:ci --output "$RUNNER_TEMP/recovery-${{ env.ARCHITECTURE }}.json"
+      - name: Retain recovery manifest
+        if: github.event_name != 'schedule'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: recovery-${{ env.ARCHITECTURE }}
+          overwrite: true
+          path: ${{ runner.temp }}/recovery-${{ env.ARCHITECTURE }}.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Save the scanned amd64 image for isolated browser jobs
         if: github.event_name != 'schedule' && env.ARCHITECTURE == 'amd64'
         run: docker save spunto:ci -o "$RUNNER_TEMP/spunto.tar"

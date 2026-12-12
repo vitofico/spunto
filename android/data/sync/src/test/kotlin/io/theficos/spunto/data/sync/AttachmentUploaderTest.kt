@@ -29,10 +29,10 @@ class AttachmentUploaderTest {
  }
  private fun response(remote:String=uuidV7())=MockResponse().setBody("""{"id":"$remote","snippet":"[synthetic.ogg](/a/$remote)"}""")
  @Test fun immutableAudioUploadUsesBearerAndRecordingDurationLinkWithPrivateFlagPreserved()=runBlocking {
-  val item=item(true);val remote=uuidV7();server.enqueue(response(remote));AttachmentUploader(repo,config,ApiClient(config)).uploadAll()
+  val item=item(true);repo.dao.putAttachment(item.copy(language="fr-FR"));val remote=uuidV7();server.enqueue(response(remote));AttachmentUploader(repo,config,ApiClient(config)).uploadAll()
   val note=repo.dao.get(item.noteId)!!;assertTrue(note.privateNote);assertEquals("Owner comment\n\n[Recording 0:02](/a/$remote)",note.body)
   assertEquals("uploaded",repo.dao.attachment(item.id)!!.status);assertEquals("e",repo.dao.attachment(item.id)!!.serverEpoch)
-  val request=server.takeRequest();assertEquals("/api/v1/attachments",request.path);assertEquals("Bearer synthetic-token",request.getHeader("Authorization"));assertEquals(item.noteId,request.getHeader("X-Spunto-Recording-Note"));assertTrue(request.body.readUtf8().contains("audio/ogg"))
+  val request=server.takeRequest();assertEquals("fr-FR",request.getHeader("X-Spunto-Recording-Language"));assertEquals("/api/v1/attachments",request.path);assertEquals("Bearer synthetic-token",request.getHeader("Authorization"));assertEquals(item.noteId,request.getHeader("X-Spunto-Recording-Note"));assertTrue(request.body.readUtf8().contains("audio/ogg"))
   assertTrue(folder.listFiles()!!.none {it.name.startsWith("spunto-upload-")})
  }
  @Test fun concurrentTypingIsPreservedWhileOnlyTheExactMarkerIsAcknowledged()=runBlocking {
@@ -89,7 +89,47 @@ class AttachmentUploaderTest {
  @Test fun changedLocalBlobCannotUploadOrReplaceItsNoteMarker()=runBlocking {
   val item=item();File(item.localPath).appendBytes(byteArrayOf(0));val body=repo.dao.get(item.noteId)!!.body
   AttachmentUploader(repo,config,ApiClient(config)).uploadAll()
-  assertEquals(0,server.requestCount);assertEquals("failed",repo.dao.attachment(item.id)!!.status);assertEquals(body,repo.dao.get(item.noteId)!!.body);assertNull(repo.dao.attachment(item.id)!!.remoteId)
+  assertEquals(0,server.requestCount);assertEquals("blocked",repo.dao.attachment(item.id)!!.status);assertEquals(body,repo.dao.get(item.noteId)!!.body);assertNull(repo.dao.attachment(item.id)!!.remoteId)
+ }
+
+ @Test fun permanentUploadRefusalDoesNotBlockUnrelatedPushAndPull()=runBlocking {
+  val item=item();val voiceCatalog=repo.dao.state()!!.catalog;val outgoing=repo.create("Unrelated outgoing words");val incoming=uuidV7()
+  server.dispatcher=object:Dispatcher() {override fun dispatch(request:RecordedRequest):MockResponse=when(request.requestUrl!!.encodedPath) {
+   "/api/v1/meta" -> MockResponse().setBody("""{"sync_epoch":"e","max_upload_bytes":20000000}""")
+   "/api/v1/plugins/manifest" -> MockResponse().setBody("""{"plugins":[]}""")
+   "/api/v1/plugins" -> MockResponse().setBody(voiceCatalog)
+   "/api/v1/attachments" -> MockResponse().setResponseCode(413).setBody("""{"code":"attachment_too_large"}""")
+   "/api/v1/sync/push" -> {
+    val ops=Json.parseToJsonElement(request.body.readUtf8()).jsonObject.getValue("ops").jsonArray
+    MockResponse().setBody(buildJsonObject {put("epoch","e");put("results",JsonArray(ops.map {op ->buildJsonObject {put("op_id",op.jsonObject.getValue("op_id"));put("status","applied");put("version",1)}}))}.toString())
+   }
+   "/api/v1/sync/pull" -> MockResponse().setBody("""{"epoch":"e","cursor":"e.3","has_more":false,"plugins_rev":0,"items":[{"kind":"note","change_seq":3,"data":{"id":"$incoming","body":"Incoming server words","version":1}}]}""")
+   else -> MockResponse().setResponseCode(404)
+  }}
+  assertTrue(SyncEngine(repo,{config}).sync() is SyncStatus.Complete)
+  assertEquals("refused",repo.dao.attachment(item.id)!!.status)
+  assertEquals("attachment_too_large",repo.dao.attachment(item.id)!!.error)
+  assertTrue(File(item.localPath).isFile)
+  assertFalse(repo.dao.get(outgoing)!!.pending)
+  assertEquals("Incoming server words",repo.dao.get(incoming)!!.body)
+  assertTrue(SyncEngine(repo,{config}).sync() is SyncStatus.Complete)
+  assertEquals(1,generateSequence {server.takeRequest(50,java.util.concurrent.TimeUnit.MILLISECONDS)}.count {it.requestUrl!!.encodedPath=="/api/v1/attachments"})
+ }
+ @Test fun smallAndZeroAccountUploadCapsAreAcceptedAndDoNotPreventNoteSync()=runBlocking {
+  for(maximum in listOf(0L,500_000L)) {
+   val item=item();repo.dao.putAttachment(item.copy(kind="image",mime="image/jpeg"))
+   server.dispatcher=object:Dispatcher() {override fun dispatch(request:RecordedRequest):MockResponse=when(request.requestUrl!!.encodedPath) {
+    "/api/v1/meta" -> MockResponse().setBody("""{"sync_epoch":"e","max_upload_bytes":$maximum}""")
+    "/api/v1/plugins/manifest","/api/v1/plugins" -> MockResponse().setBody("""{"plugins":[]}""")
+    "/api/v1/attachments" -> response()
+    "/api/v1/sync/push" -> {val ops=Json.parseToJsonElement(request.body.readUtf8()).jsonObject.getValue("ops").jsonArray;MockResponse().setBody(buildJsonObject {put("epoch","e");put("results",JsonArray(ops.map {op ->buildJsonObject {put("op_id",op.jsonObject.getValue("op_id"));put("status","applied");put("version",1)}}))}.toString())}
+    "/api/v1/sync/pull" -> MockResponse().setBody("""{"epoch":"e","cursor":"e.3","has_more":false,"plugins_rev":0,"items":[]}""")
+    else -> MockResponse().setResponseCode(404)
+   }}
+   assertTrue(SyncEngine(repo,{config}).sync() is SyncStatus.Complete)
+   assertEquals(maximum,repo.dao.state()!!.maxUploadBytes)
+   if(maximum==0L) assertEquals("blocked",repo.dao.attachment(item.id)!!.status)
+  }
  }
 
 }

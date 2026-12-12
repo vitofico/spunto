@@ -17,6 +17,7 @@ import {
   activeLabel,
   continueList,
   highlightedParts,
+  sourceOffset,
 } from "../src/components/core/Editor";
 import {
   groupedNotes,
@@ -162,4 +163,63 @@ describe("editing at the caret (WW-02, WW-21, CA-34, WV-41)", () => {
     expect(continueList("- item", 0)).toBeNull();
     expect(continueList("12. item", 1)).toBeNull();
   });
+});
+
+it.each(["", "😀 ", "[go](https://example.org) "])(
+  "skips link destinations after %s",
+  (prefix) => {
+    const link = "[go](https://example.org)";
+    const body = prefix + link + "example";
+    const el = document.createElement("div");
+    el.innerHTML = body.replaceAll(
+      link,
+      '<a href="https://example.org">go</a>',
+    );
+    const original = Object.getOwnPropertyDescriptor(
+      document,
+      "caretPositionFromPoint",
+    );
+    Object.defineProperty(document, "caretPositionFromPoint", {
+      configurable: true,
+      value: () => ({ offsetNode: el.lastChild, offset: 4 }),
+    });
+    try {
+      const caret = sourceOffset(el, 0, 0, body);
+      expect(body.slice(0, caret) + "X" + body.slice(caret)).toBe(
+        prefix + link + "examXple",
+      );
+    } finally {
+      if (original)
+        Object.defineProperty(document, "caretPositionFromPoint", original);
+      else Reflect.deleteProperty(document, "caretPositionFromPoint");
+    }
+  },
+);
+
+it("leaves label suggestions and save keys to the input method and respects reverse Tab", async () => {
+  const save = vi.fn();
+  function Compose() {
+    const [body, setBody] = useState("");
+    return <Editor body={body} setBody={setBody} onSave={save} />;
+  }
+  render(<Compose />, { wrapper: Wrapper });
+  const field = screen.getByRole("textbox") as HTMLTextAreaElement;
+  fireEvent.change(field, { target: { value: "#wo" } });
+  await screen.findByText("#work");
+  for (const key of ["ArrowDown", "Enter", "Tab", "Escape"])
+    expect(fireEvent.keyDown(field, { key, isComposing: true })).toBe(true);
+  expect(
+    fireEvent.keyDown(field, {
+      key: "Enter",
+      ctrlKey: true,
+      isComposing: true,
+    }),
+  ).toBe(true);
+  expect(save).not.toHaveBeenCalled();
+  expect(field.value).toBe("#wo");
+  expect(fireEvent.keyDown(field, { key: "Tab", shiftKey: true })).toBe(true);
+  expect(field.value).toBe("#wo");
+  fireEvent.change(field, { target: { value: "#wor" } });
+  expect(fireEvent.keyDown(field, { key: "Tab" })).toBe(false);
+  expect(field.value.trim()).toBe("#work");
 });

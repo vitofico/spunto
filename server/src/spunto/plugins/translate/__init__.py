@@ -13,6 +13,7 @@ from spunto.plugins._wave2 import (
     eligible,
     fingerprint,
     markdown_links,
+    protected_structure,
     save_receipt,
     text,
     unchanged,
@@ -113,6 +114,13 @@ async def translate(
         x.key for x in labels(note["body"])
     ] or markdown_links(answer.body) != markdown_links(note["body"]):
         raise ValueError("translation_changed_labels_or_links")
+    # Saving a standalone translation creates a distinct linked note. Preserve existing
+    # quoted code and tasks, including order, while allowing new explanatory examples.
+    original_structure = protected_structure(note["body"])
+    if original_structure and original_structure != protected_structure(answer.body):
+        raise Problem(
+            422, "writing_structure_changed", tr("The proposed text changed tasks or code.")
+        )
     if len(answer.body.encode()) > 55_000:
         raise ValueError("translation_exceeds_storage_budget")
     await unchanged(ctx, [note])

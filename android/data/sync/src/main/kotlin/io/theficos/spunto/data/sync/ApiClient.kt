@@ -29,7 +29,7 @@ import java.util.concurrent.TimeUnit
 @Serializable data class PullResponse(val epoch:String,val cursor:String,@SerialName("has_more") val hasMore:Boolean,@SerialName("plugins_rev") val pluginsRev:Int,val items:List<PullItem>)
 @Serializable data class PushResult(@SerialName("op_id") val opId:String="",val status:String,val version:Int?=null,val note:JsonObject?=null,val body:String?=null,@SerialName("conflict_id") val conflictId:String?=null,val code:String?=null,val original:PushResult?=null)
 @Serializable data class PushResponse(val epoch:String,val results:List<PushResult>)
-@Serializable data class ReconcileResponse(val epoch:String,@SerialName("restore_ids") val restoreIds:List<String>,@SerialName("workspace_role") val workspaceRole:String?=null)
+@Serializable data class ReconcileResponse(val epoch:String,@SerialName("restore_ids") val restoreIds:List<String>,@SerialName("workspace_role") val workspaceRole:String?=null,@SerialName("unverified_ids") val unverifiedIds:List<String> = emptyList())
 /** [detail] is the problem document's safe sentence; [retryAfter] the seconds a rate limit asks to wait. */
 class ApiException(val status:Int,val code:String,val detail:String="",val retryAfter:Long?=null,val contentLanguage:String?=null):Exception("HTTP $status: $code")
 internal val ApiException.readOnlyWorkspace get()=status==403 && code=="read_only_space"
@@ -84,7 +84,22 @@ class ApiClient(val config:AuthConfig, client:OkHttpClient=defaultApiHttpClient,
  suspend fun manifest():JsonObject = request("/api/v1/plugins/manifest").jsonObject
  suspend fun push(epoch:String,ops:List<OutboxOperation>):PushResponse = json.decodeFromJsonElement(request("/api/v1/sync/push","POST",buildJsonObject { put("epoch",epoch);put("ops",JsonArray(ops.map(::wireOperation))) }))
  suspend fun pull(cursor:String):PullResponse = json.decodeFromJsonElement(request("/api/v1/sync/pull",query=mapOf("cursor" to cursor,"limit" to "500")))
- suspend fun reconcile(epoch:String,notes:List<Note>):ReconcileResponse = json.decodeFromJsonElement(request("/api/v1/sync/reconcile","POST",buildJsonObject { put("epoch",epoch);put("notes",buildJsonArray { notes.forEach { note -> add(buildJsonObject { put("id",note.id);put("body_hash",note.bodyHash);put("updated_at",Instant.ofEpochMilli(note.updatedAt).toString()) }) } }) }))
+ suspend fun syncCatalog():JsonObject=request("/api/v1/plugins",query=mapOf("stats" to "false")).jsonObject
+ suspend fun reconcile(epoch:String,notes:List<Note>,baseHashes:Map<String,String> = emptyMap()):ReconcileResponse =
+  reconcileEntries(epoch,notes.map {note -> io.theficos.spunto.data.local.ReconcileEntry(0,note.id,note.bodyHash,note.updatedAt,note.serverRev,if(note.pending) baseHashes[note.id] else note.bodyHash)})
+ suspend fun reconcileEntries(epoch:String,notes:List<io.theficos.spunto.data.local.ReconcileEntry>):ReconcileResponse =
+  json.decodeFromJsonElement(request("/api/v1/sync/reconcile","POST",buildJsonObject {
+   put("epoch",epoch)
+   put("notes",buildJsonArray {
+    notes.forEach {note -> add(buildJsonObject {
+     put("id",note.id);put("body_hash",note.bodyHash);put("updated_at",Instant.ofEpochMilli(note.updatedAt).toString())
+     if(note.serverRev>0) {
+      put("base_version",note.serverRev)
+      note.baseHash?.let {put("base_hash",it)}
+     }
+    }) }
+   })
+  }))
  suspend fun waitForChanges(cursor:String,pluginsRev:Int=0):JsonObject = request("/api/v1/changes/wait",query=mapOf("cursor" to cursor,"plugins_rev" to pluginsRev.toString())).jsonObject
  suspend fun downloadAttachment(id:String,target:File,maximumBytes:Long):File=withContext(Dispatchers.IO) {
   checkAuthority()
@@ -111,12 +126,15 @@ class ApiClient(val config:AuthConfig, client:OkHttpClient=defaultApiHttpClient,
   } finally {temporary.delete()}
  }
  suspend fun upload(path:String,mime:String):JsonObject = uploadNamed(path,mime,File(path).name)
- suspend fun uploadNamed(path:String,mime:String,filename:String,recordingNoteId:String?=null):JsonObject = withContext(Dispatchers.IO) {
+ suspend fun uploadNamed(path:String,mime:String,filename:String,recordingNoteId:String?=null,recordingLanguage:String?=null):JsonObject = withContext(Dispatchers.IO) {
   checkAuthority()
   val file=File(path); val body=MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("file",filename,file.asRequestBody(mime.toMediaType())).build()
   val request=Request.Builder().url(config.serverUrl.trimEnd('/')+"/api/v1/attachments")
    .header("Authorization","Bearer ${config.token}")
-   .apply {recordingNoteId?.let {header("X-Spunto-Recording-Note",it)}}
+   .apply {
+    recordingNoteId?.let {header("X-Spunto-Recording-Note",it)}
+    if(recordingNoteId!=null) recordingLanguage?.let {header("X-Spunto-Recording-Language",it)}
+   }
    .post(body).build()
   val result=client.newCall(request).awaitDecodedResponse { response -> val content=response.body?.string().orEmpty(); if(!response.isSuccessful) throw problem(response,content,"attachment_failed"); json.parseToJsonElement(content).jsonObject }
   checkAuthority();result

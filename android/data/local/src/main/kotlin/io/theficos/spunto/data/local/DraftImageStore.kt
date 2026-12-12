@@ -49,6 +49,17 @@ class DraftImageStore(private val notes:NotesRepository,private val folder:File)
   prune(removed.map {File(it.localPath)})
  }
 
+ suspend fun remove(lease:EditorLease,imageId:String)=withContext(Dispatchers.IO) {
+  val removed=notes.editCaptureImages(lease) {draftId ->
+   val images=dao.draftImageSnapshots(draftId)
+   val selected=images.firstOrNull {it.id==imageId} ?: return@editCaptureImages null
+   dao.clearDraftImages(draftId)
+   images.filter {it.id!=imageId}.forEachIndexed {index,image ->dao.putDraftImage(image.copy(position=index))}
+   selected
+  }
+  removed?.let {prune(listOf(File(it.localPath)))}
+ }
+
  /** A crash can leave a file between rename and SQL commit, or between SQL removal and unlink. */
  suspend fun recover()=withContext(Dispatchers.IO) {
   prune(folder.listFiles().orEmpty().filter {file ->

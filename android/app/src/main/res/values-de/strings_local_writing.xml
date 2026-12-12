@@ -1,0 +1,20 @@
+<resources>
+    <string name="local_save_query">Suche speichern</string>
+    <string name="local_saved_queries">Gespeicherte Suchen</string>
+    <string name="local_query_name">Name der Suche</string>
+    <string name="local_open_note">Diese Einstellungen gelten für geöffnete Notizen. Vorschauen bleiben kompakt.</string>
+    <string name="local_words">Nächstes Wort auf diesem Gerät vorschlagen</string>
+    <string name="local_words_detail">Experimentell. Lernt wiederkehrende Wendungen aus aktuellen persönlichen Notizen in der gewählten Sprache. Private Notizen sind ausgeschlossen. Keine Übertragung.</string>
+    <string name="local_reset">Ausschalten und bisherige Beispiele vergessen</string>
+    <string name="local_plugin_find">Nach Name oder Funktion suchen</string>
+    <string name="local_no_plugin">Keine passenden Erweiterungen</string>
+    <string name="local_viewer">In diesem Bereich nur Lesezugriff</string>
+    <string name="local_desk">Schreibtisch online bearbeiten. Private Kopie speichern und synchronisieren, um sie offline zu lesen.</string>
+    <string name="local_commands">Diese Befehle erfordern eine Verbindung. Synchronisierte Notizen sind offline verfügbar.</string>
+    <string name="local_shared">Mit mir geteilt</string>
+    <string name="local_shared_hint">Online im Browser öffnen und für einzelne Notizen anmelden.</string>
+    <string name="local_temporary">Temporäre Suche</string>
+    <string name="local_temporary_hint">Nicht im Verlauf speichern. Online geht die Suche weiterhin an den Server.</string>
+    <string name="local_source">Quellcode</string>
+    <string name="local_license">Lizenz und Hinweise</string>
+</resources>

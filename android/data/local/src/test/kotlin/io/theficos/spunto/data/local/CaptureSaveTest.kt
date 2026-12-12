@@ -29,7 +29,7 @@ class CaptureSaveTest {
  private lateinit var databaseName:String
  private val context get()=ApplicationProvider.getApplicationContext<android.content.Context>()
  private fun open() {
-  db=Room.databaseBuilder(context,SpuntoDatabase::class.java,databaseName).addMigrations(MIGRATION_6_7,MIGRATION_7_8).allowMainThreadQueries().build()
+  db=Room.databaseBuilder(context,SpuntoDatabase::class.java,databaseName).addMigrations(MIGRATION_6_7,MIGRATION_7_8,MIGRATION_8_9).allowMainThreadQueries().build()
   notes=NotesRepository(db)
   images=DraftImageStore(notes,directory)
  }
@@ -202,9 +202,31 @@ class CaptureSaveTest {
   assertEquals(10,directory.listFiles().orEmpty().size)
  }
 
+ @Test fun privateDraftAndDisabledJournalSurviveRestartAndFirstCreation()=runBlocking {
+  val before=notes.beginEditor(null)
+  before.privateNote=true
+  before.disabledDecision=DecisionJournal("Retained only until save","2026-03-10")
+  notes.persistEditor(notes.editorWrite(before,"Private first capture"))
+  db.close();open()
+  val restored=notes.beginEditor(null)
+  assertEquals("Private first capture",notes.openEditor(restored).first)
+  assertTrue(restored.privateNote)
+  assertEquals(before.disabledDecision,restored.disabledDecision)
+  assertNull(restored.decisionJournal)
+  val id=notes.capture(notes.editorWrite(restored,"Private first capture"))
+  assertTrue(notes.dao.get(id)!!.privateNote)
+  val op=Json.decodeFromString<OutboxOperation>(notes.dao.outbox().single().payload)
+  assertEquals(true,op.privateNote)
+  assertNull(op.decisionJournal)
+  assertNull(notes.dao.draftSnapshot("capture"))
+  notes.update(id,"Edited offline")
+  assertEquals(true,Json.decodeFromString<OutboxOperation>(notes.dao.outbox().single().payload).privateNote)
+ }
  @Test fun migrationFromSixRetainsExistingDraftText()=runBlocking {
   val text="Existing version six draft"
   notes.saveDraft("capture",text)
+  val quoted=notes.create("> - [ ] keep")
+  val code=notes.create("~~~\n- [ ] ignore\n~~~")
   db.close()
   SQLiteDatabase.openDatabase(context.getDatabasePath(databaseName).absolutePath,null,SQLiteDatabase.OPEN_READWRITE).use {legacy ->
    legacy.execSQL("DROP TABLE draft_images")
@@ -212,6 +234,7 @@ class CaptureSaveTest {
    legacy.execSQL("CREATE TABLE drafts (id TEXT NOT NULL PRIMARY KEY, body TEXT NOT NULL, updatedAt INTEGER NOT NULL)")
    legacy.execSQL("INSERT INTO drafts SELECT id,body,updatedAt FROM saved_drafts")
    legacy.execSQL("DROP TABLE saved_drafts")
+   legacy.execSQL("UPDATE notes SET openTasks=CASE WHEN id=? THEN 1 ELSE 0 END",arrayOf(code))
    legacy.version=6
   }
   open()
@@ -219,7 +242,9 @@ class CaptureSaveTest {
   assertEquals(text,notes.openEditor(lease).first)
   assertTrue(images.observe("capture").first().isEmpty())
   pick(lease)
-  assertEquals(8,db.openHelper.writableDatabase.version)
+  assertEquals(9,db.openHelper.writableDatabase.version)
+  assertEquals(0,notes.dao.get(code)!!.openTasks)
+  assertEquals(1,notes.dao.get(quoted)!!.openTasks)
   assertEquals(1,images.observe("capture").first().size)
  }
 }

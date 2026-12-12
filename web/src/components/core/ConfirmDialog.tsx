@@ -4,7 +4,7 @@ import { Dialog } from "../../features/Dialog";
 
 export type ConfirmOptions = {
   title: string;
-  body?: string;
+  body?: import("react").ReactNode;
   confirmLabel: string;
   danger?: boolean;
   /** The clicked control that asked; focus returns there. */
@@ -40,7 +40,7 @@ export function ConfirmDialog({
         </>
       }
     >
-      {body && <p>{body}</p>}
+      {typeof body === "string" ? <p>{body}</p> : body}
     </Dialog>
   );
 }

@@ -1,13 +1,19 @@
+import { RecoveryChecklist } from "./RecoveryChecklist";
 import { t, useLanguage } from "../lib/i18n";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import { api } from "../lib/api";
 import { currentOwner, useAuth, useHosted } from "../lib/query";
-import { keptDrafts } from "../lib/drafts";
+import {
+  DraftController,
+  draftStorageKey,
+  loadDraft,
+  keptDrafts,
+} from "../lib/drafts";
 import type { Session } from "../lib/types";
 import { Dialog } from "./Dialog";
-import { useConfirm } from "../components/core/ConfirmDialog";
+import { copyText } from "./copy";
 import { plural } from "./format";
 import { AccountIdentityDetails } from "./AccountIdentity";
 import styles from "./Feature.module.css";
@@ -22,6 +28,9 @@ export function ProfilePanel({
   return (
     <>
       <h1>{t("profilepanel.profile")}</h1>
+      {new URLSearchParams(window.location.search).has("recover_access") && (
+        <RecoveryChecklist />
+      )}
       {hosted ? (
         <DisplayName />
       ) : (
@@ -141,7 +150,7 @@ function Password() {
     mutationFn: () => api.changePassword(password),
     onSuccess: () => {
       setPassword("");
-      location.assign("/");
+      location.assign("/settings/profile?recover_access=1");
     },
   });
   return (
@@ -228,23 +237,17 @@ function SignOut() {
   useLanguage();
   const auth = useAuth();
   const [, navigate] = useLocation();
-  const [confirm, dialog] = useConfirm();
+  const [prompt, show] = useState<{
+    owner: string;
+    opener: HTMLElement;
+    review?: boolean;
+  }>();
   const [pending, setPending] = useState(false);
-  const signOut = async (opener: HTMLElement) => {
-    const unsent = unsentNotes();
-    if (
-      unsent &&
-      !(await confirm({
-        opener,
-        title: t("profilepanel.sign_out"),
-        body: t("profilepanel.value1_on_this_browser_will_be_erased", {
-          value1: plural(unsent, "unsent_note"),
-        }),
-        confirmLabel: t("profilepanel.sign_out_and_erase"),
-        danger: true,
-      }))
-    )
-      return;
+  const [notice, setNotice] = useState("");
+  const owner = currentOwner();
+  const signOut = async () => {
+    if (prompt && prompt.owner !== currentOwner()) return;
+    show(undefined);
     setPending(true);
     try {
       await auth.logout();
@@ -253,16 +256,175 @@ function SignOut() {
       setPending(false);
     }
   };
+  const unsent = prompt ? unsentNotes() : 0;
+  const rows = [];
+  if (prompt?.review && prompt.owner === owner) {
+    const prefix = draftStorageKey(owner, "");
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith(prefix)) continue;
+      const d = loadDraft(localStorage, key);
+      if (!d) continue;
+      const entries = [
+        ...(d.outbox ?? []),
+        ...(d.pending && d.pending.body !== d.body ? [d.pending] : []),
+        d,
+        ...(d.nextDrafts ?? []),
+      ];
+      const text = entries
+        .map((e) =>
+          [e.body, e.decision?.rationale, e.decision?.review_on]
+            .filter(Boolean)
+            .join("\n"),
+        )
+        .filter((s) => s.trim())
+        .join("\n\n");
+      if (!text && !d.pending) continue;
+      const retry = async () => {
+        if (
+          owner !== currentOwner() ||
+          JSON.stringify(loadDraft(localStorage, key)) !== JSON.stringify(d)
+        )
+          return;
+        let name: string;
+        try {
+          name = decodeURIComponent(key.slice(prefix.length).split(":")[0]);
+        } catch {
+          return;
+        }
+        const workspace = name.startsWith("shared-note:")
+          ? name.split(":")[1]
+          : undefined;
+        const controller = new DraftController(
+          localStorage,
+          key,
+          {
+            create: api.createNote,
+            update: workspace
+              ? (id, body, v, k) =>
+                  api.updateSharedNote(id, body, v, workspace, k)
+              : api.updateNote,
+          },
+          d.noteId && !name.startsWith("composer")
+            ? { id: d.noteId, body: d.body, version: d.version ?? 1 }
+            : undefined,
+        );
+        setPending(true);
+        setNotice("");
+        try {
+          do {
+            await controller.saveAutomatically();
+          } while (
+            controller.waiting().length &&
+            controller.canSaveAutomatically() &&
+            !controller.getSnapshot().error &&
+            currentOwner() === owner
+          );
+          setNotice(controller.getSnapshot().error?.message ?? "");
+        } finally {
+          setPending(false);
+        }
+      };
+      rows.push(
+        <article key={key} className="card stack">
+          <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+            {text}
+          </pre>
+          <div className="row">
+            <button
+              onClick={() =>
+                void copyText(text).then((ok) =>
+                  setNotice(t(ok ? "settingsaccess.copied" : "app.try_again")),
+                )
+              }
+            >
+              {t("draft.copy")}
+            </button>
+            {(d.pending ||
+              !!d.outbox?.length ||
+              (!!d.noteId && !d.conflict && !d.retryBlocked)) && (
+              <button disabled={pending} onClick={() => void retry()}>
+                {t("app.try_again")}
+              </button>
+            )}
+          </div>
+        </article>,
+      );
+    }
+  }
   return (
     <>
       <h2>{t("profilepanel.sign_out_2")}</h2>
       <p className="muted">
         {t("profilepanel.signs_this_browser_out_other_devices_stay_signed")}
       </p>
-      <button disabled={pending} onClick={(e) => void signOut(e.currentTarget)}>
+      <button
+        disabled={pending}
+        onClick={(e) =>
+          owner && unsentNotes()
+            ? show({ owner, opener: e.currentTarget })
+            : void signOut()
+        }
+      >
         {pending ? t("profilepanel.signing_out") : t("profilepanel.sign_out_2")}
       </button>
-      {dialog}
+      {prompt && prompt.owner === owner && (
+        <Dialog
+          title={t(prompt.review ? "draft.review" : "profilepanel.sign_out")}
+          opener={prompt.opener}
+          onClose={() => show(undefined)}
+          footer={
+            <>
+              <button onClick={() => show(undefined)}>
+                {t("profilepanel.cancel")}
+              </button>
+              {prompt.review ? (
+                <button
+                  disabled={pending}
+                  onClick={() => show({ ...prompt, review: false })}
+                >
+                  {t("slots.back")}
+                </button>
+              ) : (
+                <>
+                  {!!unsent && (
+                    <button
+                      onClick={() => {
+                        setNotice("");
+                        show({ ...prompt, review: true });
+                      }}
+                    >
+                      {t("draft.review")}
+                    </button>
+                  )}
+                  <button className="danger" onClick={() => void signOut()}>
+                    {t(
+                      unsent
+                        ? "profilepanel.sign_out_and_erase"
+                        : "profilepanel.sign_out_2",
+                    )}
+                  </button>
+                </>
+              )}
+            </>
+          }
+        >
+          {prompt.review ? (
+            <>
+              {rows}
+              {notice && <p role="status">{notice}</p>}
+            </>
+          ) : (
+            !!unsent && (
+              <p>
+                {t("profilepanel.value1_on_this_browser_will_be_erased", {
+                  value1: plural(unsent, "unsent_note"),
+                })}
+              </p>
+            )
+          )}
+        </Dialog>
+      )}
     </>
   );
 }

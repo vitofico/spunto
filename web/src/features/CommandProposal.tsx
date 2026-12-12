@@ -7,7 +7,7 @@ import type { Component } from "../lib/types";
 import { Dialog } from "./Dialog";
 import { SuggestionPreview, suggestionTitle } from "./SuggestionPreview";
 import { useSuggestionFeedback } from "./suggestionFeedback";
-import { VocabularyOutput } from "./Vocabulary";
+import type { AcceptedEdit } from "./SelectiveEdits";
 import styles from "./Feature.module.css";
 
 export default function CommandProposal({
@@ -31,6 +31,7 @@ export default function CommandProposal({
   const client = useQueryClient();
   const { acknowledge } = useSuggestionFeedback();
   const [expanded, setExpanded] = useState(false);
+  const [acceptedEdit, setAcceptedEdit] = useState<AcceptedEdit | null>(null);
   const comparisonRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (expanded) comparisonRef.current?.focus();
@@ -67,7 +68,17 @@ export default function CommandProposal({
       note.data?.version === proposal.note_version) &&
     (!diff || diff.base_version === proposal.note_version);
   const accept = useMutation({
-    mutationFn: () => api.decideSuggestion(id, "accept"),
+    mutationFn: () =>
+      acceptedEdit &&
+      proposal &&
+      acceptedEdit.body !== String(proposal.payload.body ?? "")
+        ? api.decideSuggestion(
+            id,
+            "accept",
+            acceptedEdit.body,
+            acceptedEdit.version,
+          )
+        : api.decideSuggestion(id, "accept"),
     onSuccess: (result) => {
       if (proposal) acknowledge(result, proposal);
       onApplied();
@@ -109,10 +120,13 @@ export default function CommandProposal({
             note.error?.message ??
             t("commandproposal.unavailable")}
         </p>
-      ) : diff ? (
-        <VocabularyOutput value={diff} />
-      ) : fullReview && proposal ? (
-        <SuggestionPreview suggestion={proposal} baseNote={note.data} />
+      ) : (fullReview || diff) && proposal ? (
+        <SuggestionPreview
+          key={proposal.id}
+          suggestion={proposal}
+          baseNote={note.data}
+          onEdit={setAcceptedEdit}
+        />
       ) : (
         <p>{t("quiet.full_comparison")}</p>
       )}

@@ -1,5 +1,6 @@
 """Owner-session export upload for the enabled note importer."""
 
+import json
 import uuid
 
 from fastapi import APIRouter, Request, Response
@@ -107,14 +108,24 @@ async def _upload(request: Request, session: str, services, source_format: Impor
             "digest": source.digest,
             "format": source_format,
             "previewed": True,
+            "report": report,
         },
     )
-    return {"archive_id": archive_id, "report": report}
+    return {
+        "archive_id": archive_id,
+        "report": report,
+        "report_url": f"/api/v1/plugins/markdown-import/preview/{archive_id}/report",
+    }
 
 
 async def _read_source(ctx, data, source_format):
     try:
-        return await ctx.to_thread(read_upload, data, source_format)
+        return await ctx.to_thread(
+            read_upload,
+            data,
+            source_format,
+            max_attachment_bytes=ctx._host.settings.max_upload_bytes,
+        )
     except ValueError:
         if source_format == "evernote":
             detail = tr("Choose a valid Evernote ENEX file under 20 MB.")
@@ -127,3 +138,27 @@ async def _read_source(ctx, data, source_format):
                 "Choose a valid ZIP containing Markdown files and their linked attachments."
             )
         raise Problem(422, "invalid_import_file", detail) from None
+
+
+@router.get("/api/v1/plugins/markdown-import/preview/{archive_id}/report")
+async def preview_report(archive_id: str, services: ServicesDep, session: SessionDep):
+    host = _host(services, "markdown-import", enabled=True)
+    try:
+        if str(uuid.UUID(archive_id)) != archive_id:
+            raise ValueError
+    except ValueError, AttributeError:
+        raise Problem(404, "not_found", "That import preview is unavailable.") from None
+    ctx = Ctx(
+        host,
+        "markdown-import",
+        principal=Principal(session, "session", "Owner", "full", private_ok=True),
+    )
+    ctx.check("routes")
+    metadata = await ctx.storage.records.get("uploads", archive_id)
+    if not metadata or ctx.clock() - metadata["created"] > 86_400_000 or "report" not in metadata:
+        raise Problem(404, "not_found", "That import preview is unavailable.")
+    return Response(
+        json.dumps(metadata["report"], ensure_ascii=False),
+        media_type="application/json",
+        headers={"Content-Disposition": 'attachment; filename="spunto-import-preview.json"'},
+    )

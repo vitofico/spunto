@@ -133,7 +133,17 @@ class PluginNotes:
         self.ctx.check("notes.read")
         return {key: row[key] or 0 for key in row.keys()}
 
-    async def search(self, query, *, limit=8, machine=False, match_any=False, mode="hybrid"):
+    async def search(
+        self,
+        query,
+        *,
+        limit=8,
+        machine=False,
+        match_any=False,
+        mode="hybrid",
+        note_ids=None,
+        cursor=None,
+    ):
         self.ctx.check("notes.read")
         if machine or type(limit) is not int or not 1 <= limit <= 50:
             raise ValueError("AI search needs eligible notes and a limit of 1 to 50")
@@ -145,6 +155,8 @@ class PluginNotes:
             machine=False,
             mode="keyword" if match_any else mode,
             match_any=match_any,
+            note_ids=note_ids,
+            cursor=cursor,
         )
         for note in result["hits"]:
             self.ctx._borrowed_notes[note["id"]] = note["body"]
@@ -292,11 +304,62 @@ class PluginNotes:
             source_versions=source_versions,
         )
 
+    async def metadata_page(self, *, cursor=None, limit=500, before=None, labels=False):
+        """Eligible metadata only; does not borrow complete bodies into context."""
+        self.ctx.check("notes.read")
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("limit must be 1 to 500")
+        visibility, args = self.core._visibility()
+        fingerprint = json.dumps(["metadata", self.ctx.plugin_id, before])
+        after = _cursor(cursor, fingerprint)
+        where = [visibility, "n.trashed_at IS NULL", "n.archived_at IS NULL", "n.machine=0"]
+        if before is not None:
+            if type(before) is not int:
+                raise ValueError("before must be milliseconds")
+            where.append("n.created_at<=?")
+            args.append(before)
+        if after:
+            if len(after) != 2 or type(after[0]) is not int or not isinstance(after[1], str):
+                raise ValueError("invalid metadata cursor")
+            where.append("(n.created_at,n.id)<(?,?)")
+            args.extend(after)
+        async with self.store.read() as conn:
+            rows = await conn.execute_fetchall(
+                "SELECT n.id,n.created_at FROM note n WHERE "  # noqa: S608
+                + " AND ".join(where)  # noqa: S608
+                + " ORDER BY n.created_at DESC,n.id DESC LIMIT ?",
+                [*args, limit + 1],
+            )
+            notes = {row["id"]: dict(row) for row in rows[:limit]}
+            if notes and labels:
+                for note in notes.values():
+                    note["labels"] = []
+                values = await conn.execute_fetchall(
+                    "SELECT nl.note_id,l.path FROM label l JOIN note_label nl ON nl.label_id=l.id "  # noqa: S608
+                    + "WHERE nl.note_id IN ("
+                    + ",".join("?" for _ in notes)
+                    + ") ORDER BY l.id",
+                    list(notes),
+                )
+                for value in values:
+                    notes[value["note_id"]]["labels"].append(value["path"])
+        self.ctx.check("notes.read")
+        return {
+            "notes": list(notes.values()),
+            "next_cursor": _next(
+                [rows[limit - 1]["created_at"], rows[limit - 1]["id"]], fingerprint
+            )
+            if len(rows) > limit
+            else None,
+        }
+
     async def query(
         self,
         *,
         source=None,
         created_within_days=None,
+        created_after=None,
+        created_before=None,
         labels=None,
         machine=False,
         limit=500,
@@ -327,13 +390,21 @@ class PluginNotes:
             filt.update(matched["filter"])
         sql, args = compile_filter(filt, plugin_id=self.ctx.plugin_id, now=self.ctx.clock())
         visibility, _ = self.core._visibility()
-        fingerprint = json.dumps([self.ctx.plugin_id, filt, machine], sort_keys=True)
+        fingerprint = json.dumps(
+            [self.ctx.plugin_id, filt, machine, created_after, created_before], sort_keys=True
+        )
         after = _cursor(cursor, fingerprint)
         if after and (
             len(after) != 2 or type(after[0]) is not int or not isinstance(after[1], str)
         ):
             raise ValueError("invalid plugin cursor")
         where = ["n.trashed_at IS NULL", visibility, sql]
+        for bound, operator in ((created_after, ">="), (created_before, "<")):
+            if bound is not None:
+                if type(bound) is not int:
+                    raise ValueError("created bounds must be milliseconds")
+                where.append(f"n.created_at{operator}?")
+                args.append(bound)
         if not machine and source != "plugin:" + self.ctx.plugin_id:
             where.append("n.machine=0")
         if after:
@@ -404,11 +475,16 @@ class PluginNotes:
             values.append(re.sub(r'"[^"]*"', lambda term: fold(term[0]), match))
             join = " JOIN note_fts ON note_fts.rowid=n.rowid"
         pagination = " WHERE (priority,created_at,id)<(?,?,?)" if after else ""
+        count_due = due and not after
+        total = "count(*) OVER () AS due_count," if count_due else ""
         async with self.store.read() as conn:
             rows = await conn.execute_fetchall(
                 "SELECT * FROM ("  # noqa: S608
-                "SELECT n.id,n.created_at,json_extract(data,'$.status') AS status,"
+                f"SELECT {total}n.id,n.created_at,json_extract(data,'$.status') AS status,"
                 "json_extract(data,'$.review_date') AS review_date,"
+                "EXISTS (SELECT 1 FROM plugin_record w JOIN note watched ON watched.id=w.note_id "
+                "WHERE w.plugin_id='decision-journal' AND w.collection='watch' AND w.id=n.id "
+                "AND w.key!=CAST(watched.version AS TEXT)) AS source_changed,"
                 "CASE WHEN json_extract(data,'$.status')!='closed' "
                 "AND json_extract(data,'$.review_date') BETWEEN '0001-01-01' AND ? "
                 "THEN 1 ELSE 0 END AS priority "
@@ -425,6 +501,7 @@ class PluginNotes:
         self.ctx.check("notes.read")
         return {
             "decisions": [dict(row) for row in rows[:10]],
+            **({"due_count": rows[0]["due_count"] if rows else 0} if count_due else {}),
             "next_cursor": _next(
                 [rows[9]["priority"], rows[9]["created_at"], rows[9]["id"]], fingerprint
             )
@@ -465,7 +542,8 @@ class PluginNotes:
         if count >= 5:
             raise ContextError("creation_daily_limit")
         await conn.execute(
-            "INSERT INTO plugin_kv VALUES (?,?,?) ON CONFLICT(plugin_id,key) DO UPDATE SET "
+            "INSERT INTO plugin_kv(plugin_id,key,value) "
+            "VALUES (?,?,?) ON CONFLICT(plugin_id,key) DO UPDATE SET "
             "value=excluded.value",
             (self.ctx.plugin_id, key, json.dumps(count + 1)),
         )
@@ -684,7 +762,8 @@ class PluginNotes:
                 result = await self._value(conn, row)
                 if request_id:
                     await conn.execute(
-                        "INSERT INTO applied_op VALUES (?,?,?,?)",
+                        "INSERT INTO applied_op(credential_id,op_id,result,applied_at) "
+                        "VALUES (?,?,?,?)",
                         (
                             self.core.principal.id,
                             request_id,
@@ -818,7 +897,8 @@ class PluginNotes:
                         (self.ctx.plugin_id, note_id, kind),
                     )
                     await conn.execute(
-                        "INSERT OR REPLACE INTO tombstone VALUES ('annotation',?,?,?)",
+                        "INSERT OR REPLACE INTO tombstone(kind,id,change_seq,deleted_at) "
+                        "VALUES ('annotation',?,?,?)",
                         (f"{self.ctx.plugin_id}/{note_id}/{kind}", await sequence(conn), now),
                     )
             else:
@@ -834,12 +914,15 @@ class PluginNotes:
                     if prior and json.loads(prior[0][0]) == day:
                         raise ContextError("slip_daily_limit")
                     await conn.execute(
-                        "INSERT INTO setting VALUES ('host:slip_day',?) ON "
+                        "INSERT INTO setting(key,value) "
+                        "VALUES ('host:slip_day',?) ON "
                         "CONFLICT(key) DO UPDATE SET value=excluded.value",
                         (json.dumps(day),),
                     )
                 await conn.execute(
-                    "INSERT INTO annotation VALUES (?,?,?,?,?,?) ON "
+                    "INSERT INTO annotation(plugin_id,note_id,kind,payload,change_seq,"
+                    "updated_at) "
+                    "VALUES (?,?,?,?,?,?) ON "
                     "CONFLICT(plugin_id,note_id,kind) DO UPDATE SET "
                     "payload=excluded.payload,change_seq=excluded.change_seq,"
                     "updated_at=excluded.updated_at",
@@ -865,7 +948,8 @@ class PluginNotes:
             self.ctx.check("search.text")
             row = await self.core._row(conn, note_id)
             await conn.execute(
-                "INSERT INTO note_text VALUES (?,?,?,?) ON CONFLICT(plugin_id,note_id) DO "
+                "INSERT INTO note_text(plugin_id,note_id,text,updated_at) "
+                "VALUES (?,?,?,?) ON CONFLICT(plugin_id,note_id) DO "
                 "UPDATE SET text=excluded.text,updated_at=excluded.updated_at",
                 (self.ctx.plugin_id, note_id, text, self.ctx.clock()),
             )

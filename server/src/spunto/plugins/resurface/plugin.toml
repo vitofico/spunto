@@ -33,3 +33,15 @@ description = "Only notes at least this old come back."
 type = "integer"
 minimum = 1
 default = 30
+
+[settings.properties.leave_out]
+title = "Leave out labels"
+type = "array"
+items = { type = "string", format = "label" }
+default = []
+
+[[contributes.commands]]
+id = "snooze"
+title = "Snooze resurfacing"
+where = ["note-actions"]
+online = true

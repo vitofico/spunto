@@ -1,0 +1,15 @@
+<resources>
+    <string name="task_changed_retry">Die Aufgabe hat sich geändert. Prüfe die aktuelle Notiz und tippe erneut.</string>
+    <string name="attachment_over_limit">Die Datei ist zu groß. Die Notiz und die Datei bleiben auf diesem Gerät.</string>
+    <string name="attachment_not_accepted">Der Server hat die Datei abgelehnt. Notiz und Datei bleiben auf diesem Gerät.</string>
+    <string name="attachment_retry_upload">Erneut hochladen</string>
+    <string name="daily_append_today">Heute ergänzen</string>
+    <string name="daily_append_explain">Erstelle einen Kurzbefehl für eine Tagesnotiz in diesem Bereich. Einträge werden online synchronisiert.</string>
+    <string name="daily_boundary">Tagesbeginn um %1$02d:%2$02d Uhr</string>
+    <string name="daily_entry_hint">Einen Gedanken zur Tagesnotiz hinzufügen</string>
+    <string name="daily_not_synced">Noch auf diesem Gerät</string>
+    <string name="daily_retry">Erneut versuchen</string>
+    <string name="daily_length">Bis zu 20.000 Zeichen pro Eintrag</string>
+    <string name="shared_earlier">Frühere Notizen zu dieser Seite (%1$d)</string>
+    <string name="plugin_totals_unavailable">Zum Aktualisieren des Speicherbedarfs online gehen.</string>
+</resources>

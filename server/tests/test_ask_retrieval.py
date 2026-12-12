@@ -55,15 +55,23 @@ async def test_question_uses_ask_vectors_independently_of_search_extension(
     [VectorUnavailable(), AIError("provider", "ai_provider_timeout")],
 )
 async def test_conversational_keyword_fallback_can_still_answer(ai_host, monkeypatch, failure):
-    host, _ = ai_host
+    host, provider = ai_host
     await Notes(host.store, OWNER).create("Spunto uses SQLite for notes")
 
     async def unavailable(**kwargs):
         raise failure
 
     monkeypatch.setattr(host.vectors, "nearest", unavailable)
-    result = await ask.ask(Ctx(host, "ask", principal=OWNER), "What database does Spunto use?")
+    result = await host.invoke_command(
+        "ask", "ask", {"question": "What database does Spunto use?"}, principal=OWNER, details=True
+    )
     assert any(item["type"] == "markdown" for item in result["items"])
+    assert result["retrieval"] == {
+        "semantic": "unavailable",
+        "prior_citations": False,
+        "collection": False,
+    }
+    assert len(provider.chat_bodies) == 1
 
 
 async def test_unavailable_retrieval_is_not_reported_as_no_coverage(ai_host, monkeypatch):

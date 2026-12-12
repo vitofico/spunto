@@ -21,3 +21,15 @@ online = true
 [contributes.panel]
 title = "Backlinks"
 mode = "stored"
+
+[[contributes.commands]]
+id = "mentions"
+title = "Find mentions"
+where = ["note-actions"]
+online = true
+
+[[contributes.commands]]
+id = "backlinks"
+title = "Show backlinks"
+where = ["note-actions"]
+online = true

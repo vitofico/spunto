@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { readFileSync } from "node:fs";
 import type { Plugin } from "vite";
 
@@ -22,10 +23,10 @@ export function localeMetadata(): Plugin {
       if (!id.startsWith(prefix)) return;
       const file = id.slice(prefix.length, -3);
       this.addWatchFile(file);
-      const { nativeName } = JSON.parse(readFileSync(file, "utf8"));
+      const { nativeName, messages } = JSON.parse(readFileSync(file, "utf8"));
       if (typeof nativeName !== "string" || !nativeName.trim())
         throw new Error(`Missing nativeName in ${file}`);
-      return `export default ${JSON.stringify(nativeName)};`;
+      return `export default ${JSON.stringify({ nativeName, unavailable: messages["language.unavailable"], retry: messages["language.retry"] })};`;
     },
   };
 }

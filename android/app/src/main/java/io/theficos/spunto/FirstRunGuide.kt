@@ -61,7 +61,7 @@ private fun guideSteps(context:android.content.Context)=listOf(
  fun leave(action:()->Unit) {focus.clearFocus();keyboard?.hide();action()}
  LaunchedEffect(Unit) {focus.clearFocus();keyboard?.hide()}
  LaunchedEffect(step) {scroll.scrollTo(0)}
- BackHandler {if(step>0) step--}
+ BackHandler(enabled=step>0) {step--}
  Surface(Modifier.fillMaxSize()) {
   BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding(),contentAlignment=Alignment.TopCenter) {
    val compact=maxHeight<600.dp || LocalDensity.current.fontScale>1.3f

@@ -16,6 +16,8 @@ import {
 import { createIdempotencyKey } from "../lib/drafts";
 import { getLanguage, t, useLanguage } from "../lib/i18n";
 import { isBundledPlugin } from "../lib/localizePlugins";
+import { Dialog } from "../features/Dialog";
+import { NoteDiff } from "../components/core/NoteDiff";
 import { NotePicker } from "../features/NotePicker";
 import { copyText } from "../features/copy";
 import { askItems } from "../features/askConversationData";
@@ -32,6 +34,8 @@ type Source = {
   private?: boolean;
   external?: boolean;
   accepted?: boolean;
+  baseline_version?: number;
+  change_reasons?: string[];
 };
 type Summary = {
   id: string;
@@ -260,6 +264,11 @@ function CollectionEditor({
         ]
       : initial;
   });
+  const [repair, setRepair] = useState<{
+    source: Source;
+    before: string;
+    body: string;
+  } | null>(null);
   const [picker, setPicker] = useState(false);
   const [remove, setRemove] = useState(false);
   const [showUse, setShowUse] = useState(false);
@@ -827,39 +836,55 @@ function CollectionEditor({
                     ↓
                   </button>
                   {item.status === "changed" && item.version && (
-                    <button
-                      disabled={busy}
-                      onClick={() =>
-                        change(() =>
-                          setSources((old) =>
-                            old.map((row) =>
-                              row.id === item.id
-                                ? { ...row, status: "current", accepted: true }
-                                : row,
+                    <>
+                      <CompareSource
+                        source={item}
+                        key={[
+                          item.id,
+                          item.version,
+                          item.baseline_version,
+                        ].join("/")}
+                      />
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          change(() =>
+                            setSources((old) =>
+                              old.map((row) =>
+                                row.id === item.id
+                                  ? {
+                                      ...row,
+                                      status: "current",
+                                      accepted: true,
+                                    }
+                                  : row,
+                              ),
                             ),
-                          ),
-                        )
-                      }
-                    >
-                      {t("collections.accept_update")}
-                    </button>
+                          )
+                        }
+                      >
+                        {t("collections.accept_update")}
+                      </button>
+                    </>
                   )}
                   <button
-                    disabled={
-                      busy || (!!intro.trim() && item.id in introCitations)
-                    }
+                    disabled={busy}
                     title={
                       item.id in introCitations
                         ? t("collections.intro_source")
                         : undefined
                     }
-                    onClick={() =>
+                    onClick={() => {
+                      if (intro.trim() && item.id in introCitations) {
+                        setRepair({ source: item, before: intro, body: intro });
+                        return;
+                      }
                       change(() =>
                         setSources((old) =>
                           old.filter((row) => row.id !== item.id),
                         ),
-                      )
-                    }
+                      );
+                    }}
                   >
                     {t("collections.remove_source")}
                   </button>
@@ -943,6 +968,57 @@ function CollectionEditor({
           </button>
         )}
       </div>
+      {repair && (
+        <Dialog
+          title={t("collections.repair_intro")}
+          onClose={() => setRepair(null)}
+          footer={
+            <>
+              <button onClick={() => setRepair(null)}>
+                {t("profilepanel.cancel")}
+              </button>
+              <button
+                className="primary"
+                disabled={repair.body.trim() === repair.before.trim()}
+                onClick={() => {
+                  change(() => {
+                    setIntro(repair.body);
+                    setIntroCitations((proof) =>
+                      Object.fromEntries(
+                        Object.entries(proof).filter(
+                          ([id]) => id !== repair.source.id,
+                        ),
+                      ),
+                    );
+                    setSources((old) =>
+                      old.filter((item) => item.id !== repair.source.id),
+                    );
+                  });
+                  setRepair(null);
+                }}
+              >
+                {t("collections.use_repair")}
+              </button>
+            </>
+          }
+        >
+          <p>{t("collections.repair_help", { title: repair.source.title })}</p>
+          <blockquote>{repair.before}</blockquote>
+          <label>
+            {t("collections.replacement_intro")}
+            <textarea
+              className="field"
+              rows={6}
+              maxLength={600}
+              value={repair.body}
+              onChange={(event) =>
+                setRepair({ ...repair, body: event.target.value })
+              }
+            />
+          </label>
+          <NoteDiff before={repair.before} after={repair.body} />
+        </Dialog>
+      )}
       {remove && (
         <p role="group" aria-label={t("collections.delete")}>
           {t("collections.confirm_delete")}{" "}
@@ -965,5 +1041,60 @@ function CollectionEditor({
       )}
       {brief}
     </>
+  );
+}
+
+export function CompareSource({ source }: { source: Source }) {
+  const [open, setOpen] = useState(false);
+  const online = useBrowserOnline();
+  const owner = useOwner();
+  const result = useQuery({
+    queryKey: [
+      "history",
+      "compare",
+      owner,
+      source.id,
+      source.version,
+      source.baseline_version,
+    ],
+    enabled: open && online && !!source.baseline_version,
+    gcTime: 0,
+    retry: false,
+    queryFn: async () => {
+      const history = await api.history(source.id);
+      const latest = await api.note(source.id);
+      const base = history.find((r) => r.version === source.baseline_version);
+      if (!base || latest.version !== source.version || latest.trashed)
+        return null;
+      return { before: base.body, after: latest.body };
+    },
+  });
+  return (
+    <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary className="button">{t("review.compare")}</summary>
+      {open && (
+        <>
+          {source.change_reasons?.includes("eligibility") && (
+            <p>{t("compare.eligibility")}</p>
+          )}
+          {source.change_reasons?.includes("evidence") && (
+            <p>{t("compare.evidence")}</p>
+          )}
+          {online && result.isFetching ? (
+            <p>{t("note.opening_note")}</p>
+          ) : online && result.isSuccess && result.data ? (
+            <>
+              <p>
+                {t("note.version_value1", { value1: source.baseline_version! })}{" "}
+                → {t("note.version_value1", { value1: source.version! })}
+              </p>
+              <NoteDiff {...result.data} />
+            </>
+          ) : (
+            <p role="status">{t("compare.missing")}</p>
+          )}
+        </>
+      )}
+    </details>
   );
 }

@@ -506,27 +506,38 @@ async def test_profile_route_uses_its_own_key(store, profile):
 
 
 async def test_rate_bucket_refills_and_fair_share_serves_other_plugin(profile):
-    profile = profile.model_copy(update={"rate_per_min": 2})
-    queue = ProfileQueue(profile, window_s=0.02)
+    profile = profile.model_copy(update={"rate_per_min": 2, "concurrency": 1})
+    # Hold the clock still until both contenders are queued. A busy runner
+    # must not age out the heavy plugin's previous use before selection.
+    now = 100.0
+    queue = ProfileQueue(profile, window_s=60, clock=lambda: now)
     order = []
     queue.active = 1
-    queue.history.extend([(queue.clock(), "heavy")])
+    queue.history.append((now, "heavy"))
 
     async def work(plugin):
         async with queue.slot(plugin, 0):
             order.append(plugin)
 
-    heavy = asyncio.create_task(work("heavy"))
-    other = asyncio.create_task(work("other"))
-    await asyncio.sleep(0)
-    async with queue.condition:
-        queue.active = 0
-        queue.condition.notify_all()
-    await asyncio.gather(heavy, other)
-    assert order == ["other", "heavy"]
-    await work("third")
-    assert queue.tokens >= 0
-    assert queue.active == 0
+    async with asyncio.timeout(10):
+        heavy = asyncio.create_task(work("heavy"))
+        other = asyncio.create_task(work("other"))
+        async with queue.condition:
+            await queue.condition.wait_for(lambda: len(queue.pending) == 2)
+            queue.active = 0
+            queue.condition.notify_all()
+        await asyncio.gather(heavy, other)
+        assert order == ["other", "heavy"]
+        assert queue.tokens == 0
+        third = asyncio.create_task(work("third"))
+        async with queue.condition:
+            await queue.condition.wait_for(lambda: len(queue.pending) == 1)
+            assert not third.done()
+            now += 30
+            queue.condition.notify_all()
+        await third
+    assert order == ["other", "heavy", "third"]
+    assert queue.tokens == 0 and queue.active == 0
 
 
 @pytest.mark.parametrize(

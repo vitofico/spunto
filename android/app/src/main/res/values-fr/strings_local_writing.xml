@@ -1,0 +1,20 @@
+<resources>
+    <string name="local_save_query">Enregistrer la recherche</string>
+    <string name="local_saved_queries">Recherches enregistrées</string>
+    <string name="local_query_name">Nom de la recherche</string>
+    <string name="local_open_note">Ces réglages concernent les notes ouvertes. Les aperçus restent compacts.</string>
+    <string name="local_words">Suggérer le mot suivant sur ce téléphone</string>
+    <string name="local_words_detail">Expérimental. Apprend les expressions répétées des notes personnelles récentes dans la langue choisie. Notes privées exclues. Aucun envoi.</string>
+    <string name="local_reset">Désactiver et oublier les exemples précédents</string>
+    <string name="local_plugin_find">Chercher une extension par nom ou fonction</string>
+    <string name="local_no_plugin">Aucune extension trouvée</string>
+    <string name="local_viewer">Accès en lecture seule dans cet espace</string>
+    <string name="local_desk">Modifiez le bureau en ligne. Enregistrez et synchronisez une copie privée pour la lire hors ligne.</string>
+    <string name="local_commands">Ces commandes nécessitent une connexion. Les notes synchronisées restent disponibles hors ligne.</string>
+    <string name="local_shared">Partagées avec moi</string>
+    <string name="local_shared_hint">Ouvrir en ligne dans le navigateur. Connectez-vous pour voir les notes individuelles.</string>
+    <string name="local_temporary">Recherche temporaire</string>
+    <string name="local_temporary_hint">Ne pas enregistrer dans les recherches récentes. En ligne, la recherche est transmise au serveur.</string>
+    <string name="local_source">Code source</string>
+    <string name="local_license">Licence et mentions</string>
+</resources>

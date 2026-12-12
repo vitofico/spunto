@@ -16,11 +16,13 @@ from spunto.ai.models import MODEL_ID
 from spunto.ai.output import Output, field
 from spunto.ai.vectors import VectorUnavailable
 from spunto.api.errors import Problem
+from spunto.core.notes import iso
 from spunto.core.text import label_key, search_query
 from spunto.core.text import labels as label_tokens
 from spunto.host import ContextError, Ctx, Plugin
 from spunto.host.language import answer_language, tr
-from spunto.plugins._wave2 import markdown_links
+from spunto.host.vocabulary import CommandResult
+from spunto.plugins._wave2 import markdown_links, protected_structure
 
 plugin = Plugin("ask")
 ABSTENTION = "Nothing in your notes covers this"
@@ -299,23 +301,32 @@ def retrieval_query(question, history, labels):
     return (text[: max(0, MAX_QUESTION - len(suffix) - 1)] + " " + suffix).strip()[:MAX_QUESTION]
 
 
-def history_context(history, sources, *, conversational=False):
+def history_context(history, sources, *, conversational=False, report=None):
     available = {note["id"]: note["evidence_fingerprint"] for note in sources}
     entries = []
+    omitted = max(0, len(history) - MAX_TURNS)
+    invalidated = 0
     for turn in reversed(history[-MAX_TURNS:]):
         fingerprints = turn["fingerprints"]
         included = conversational if turn.get("mode") == "discussion" else bool(fingerprints)
         usable = included and all(
             available.get(note_id) == fingerprint for note_id, fingerprint in fingerprints.items()
         )
+        if turn["answer"] and not usable:
+            invalidated += 1
         entry = {"question": turn["question"], "answer": turn["answer"] if usable else ""}
         encoded = html.escape(json.dumps([entry, *entries], ensure_ascii=False))
         if len(encoded) > MAX_HISTORY:
+            if entry["answer"]:
+                omitted += 1
             entry["answer"] = ""
             encoded = html.escape(json.dumps([entry, *entries], ensure_ascii=False))
         if len(encoded) > MAX_HISTORY:
+            omitted += len(history[-MAX_TURNS:]) - len(entries)
             break
         entries.insert(0, entry)
+    if report is not None:
+        report.update(omitted=omitted, invalidated=invalidated)
     return json.dumps(entries, ensure_ascii=False) if entries else ""
 
 
@@ -461,6 +472,8 @@ async def ask(
             )
         else:
             result, answer, sources, labels = proposed, None, [], current["labels"]
+        if current.get("context_notice"):
+            result.append({"type": "text", "text": current["context_notice"]})
         ctx.check()
         if conversation(ctx, conversation_id) is not current or current["active"] is not request:
             raise Problem(
@@ -490,6 +503,16 @@ async def ask(
                 pending.popitem(last=False)
             result.append(
                 {
+                    "type": "text",
+                    "text": tr(
+                        "Save as note is available for 15 minutes "
+                        "while this conversation remains open. "
+                        "Copy an answer you want to keep before leaving."
+                    ),
+                }
+            )
+            result.append(
+                {
                     "type": "command",
                     "id": "save-answer",
                     "title": tr("Save as note"),
@@ -509,7 +532,10 @@ async def ask(
                 "fingerprints": fingerprints,
             },
         ][-MAX_TURNS:]
-        return {"ui": 1, "items": [*result, *controls(conversation_id, current)]}
+        return CommandResult(
+            {"ui": 1, "items": [*result, *controls(conversation_id, current)]},
+            answer_save_expires_at=iso(pending[key]["expires"]) if answer is not None else None,
+        )
     except BaseException:
         if created:
             conversations, pending = memory(ctx)
@@ -528,8 +554,13 @@ async def answer_question(ctx, question, current, *, notes_only=False, check_req
     # Ask owns its embedding permission and model route. Its recall must not depend
     # on whether the separate search-box extension is enabled or its 2s deadline.
     meaning, unavailable = [], False
+    collection = current["collection"]
+    note_scope = collection["source_ids"] if collection is not None else None
+    scope = {"labels": labels} if labels else {}
+    if note_scope is not None:
+        scope["note_ids"] = note_scope
     try:
-        meaning = await ctx.vectors.nearest(text=query, k=50, include_chunks=True)
+        meaning = await ctx.vectors.nearest(text=query, k=50, include_chunks=True, **scope)
     except VectorUnavailable:
         unavailable = True
     except AIError as exc:
@@ -544,7 +575,13 @@ async def answer_question(ctx, question, current, *, notes_only=False, check_req
         if str(exc) != "ai_unavailable":
             raise
         unavailable = True
-    hits = await ctx.notes.search(query, limit=50, machine=False, match_any=True)
+    hits = await ctx.notes.search(
+        query,
+        limit=50,
+        machine=False,
+        match_any=True,
+        **({"note_ids": note_scope} if note_scope is not None else {}),
+    )
     required_labels = [label_key(path) for path in labels]
     scores = {}
     references = list(
@@ -556,6 +593,11 @@ async def answer_question(ctx, question, current, *, notes_only=False, check_req
         for rank, hit in enumerate(ranking, 1):
             scores[hit["id"]] = scores.get(hit["id"], 0) + 1 / (60 + rank)
     collection = current["collection"]
+    ctx._response_details["retrieval"] = {
+        "semantic": "unavailable" if unavailable else "available",
+        "prior_citations": bool(references),
+        "collection": collection is not None,
+    }
     if collection is not None:
         allowed = set(collection["source_ids"])
         scores = {note_id: score for note_id, score in scores.items() if note_id in allowed}
@@ -599,6 +641,10 @@ async def answer_question(ctx, question, current, *, notes_only=False, check_req
         await guard_collection(ctx, collection)
 
     hints = {hit["id"]: hit["chunks"] for hit in meaning if hit.get("chunks")}
+    history_report = {}
+    context = history_context(
+        current["history"], sources, conversational=modern and not notes_only, report=history_report
+    )
     answer = await ctx.ai.chat(
         ConversationAnswer if modern else Answer,
         prompt=answer_language() + prompt,
@@ -607,15 +653,24 @@ async def answer_question(ctx, question, current, *, notes_only=False, check_req
         ask_chat_model=current["chat_model"],
         ask_model_local_only=current["chat_model_local_only"],
         max_note_chars=MAX_CONTEXT,
-        note_char_limits={note["id"]: MAX_CONTEXT // len(sources) for note in sources},
+        redistribute_note_budget=True,
         context_query=query,
-        conversation_context=history_context(
-            current["history"], sources, conversational=modern and not notes_only
-        ),
+        conversation_context=context,
         source_fingerprints={note["id"]: note["evidence_fingerprint"] for note in sources},
         source_chunks={note["id"]: hints[note["id"]] for note in sources if note["id"] in hints},
         **({"ask_evidence": (before_inference, excerpts, check_request)} if modern else {}),
     )
+    if (
+        current["turn"] >= MAX_TURNS
+        or history_report.get("omitted")
+        or history_report.get("invalidated")
+    ):
+        # Ordinary text keeps old command renderers compatible.
+        current["context_notice"] = tr(
+            "Some earlier conversation context was omitted because of length or changed sources."
+        )
+    else:
+        current.pop("context_notice", None)
     await guard_collection(ctx, collection)
     # Recheck after inference: a note removed or made private cannot survive in
     # a command result or an owner-authorized saved answer.
@@ -669,10 +724,12 @@ async def draft_writing(
     instruction: str = "",
     *,
     note_id: str | None = None,
+    preview_structure: bool = False,
 ) -> dict:
     ctx.check_write()
     if (
-        not isinstance(action, str)
+        type(preview_structure) is not bool
+        or not isinstance(action, str)
         or action not in _DRAFT_ACTIONS
         or not isinstance(draft, str)
         or len(draft) > 2500
@@ -722,6 +779,14 @@ async def draft_writing(
         )
     ):
         raise AIError("validation", "ai_invalid_output")
+    if action in {"polish", "translate"} and protected_structure(draft) != protected_structure(
+        result.body
+    ):
+        if not preview_structure:
+            raise Problem(
+                422, "writing_structure_changed", tr("The proposed text changed tasks or code.")
+            )
+        ctx._response_details["structure_changed"] = True
     return {"type": "markdown", "text": result.body}
 
 

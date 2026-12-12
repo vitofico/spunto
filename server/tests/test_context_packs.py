@@ -734,3 +734,55 @@ async def test_mcp_read_tools_scopes_fencing_and_visibility(server, pack_host):
     await pack_host.disable("context-packs")
     disabled = await rpc(server, token, "tools/list", {})
     assert not any(item["name"].startswith("context-packs_") for item in disabled["tools"])
+
+
+async def test_listing_reuses_scoped_reads_without_reusing_a_prior_baseline(pack_host, monkeypatch):
+    from spunto.plugins.context_packs.collections import live_detail
+
+    notes = [await core(pack_host, f"Source {i}") for i in range(5)]
+    context = ctx(pack_host)
+    ids = []
+    for index in range(11):
+        pack_id, row = await create(pack_host, goals=f"Brief {index}")
+        row["sources"] = [packs.source(note) for note in notes]
+        if index == 0:
+            row["sources"][0]["version"] = 0
+        await context.storage.records.put("packs", pack_id, row)
+        ids.append(pack_id)
+    get = PluginNotes.get
+    reads = []
+
+    async def counted(self, note_id):
+        reads.append(note_id)
+        return await get(self, note_id)
+
+    monkeypatch.setattr(PluginNotes, "get", counted)
+    page = await packs.list_packs(context)
+    assert len(page["packs"]) == 10 and page["next_cursor"]
+    assert sorted(reads) == sorted(note["id"] for note in notes)
+    tail = await packs.list_packs(context, cursor=page["next_cursor"])
+    assert [row["id"] for row in page["packs"] + tail["packs"] if row["needs_review"]] == [ids[0]]
+    first = await context.storage.records.get("packs", ids[0])
+    detail = await live_detail(context, ids[0], first)
+    assert detail["sources"][0]["change_reasons"] == ["version"]
+
+
+async def test_source_search_pages_beyond_first_five_matches(pack_host):
+    expected = {(await core(pack_host, f"Needle search source {i}"))["id"] for i in range(12)}
+    pack_id, _ = await create(pack_host)
+    result = await packs.sources(ctx(pack_host), pack_id, 1, query="Needle")
+    found = set()
+    for _ in range(4):
+        found.update(result["items"][3]["ids"])
+        next_page = next(
+            (
+                item
+                for item in result["items"]
+                if item.get("type") == "command" and item.get("title") == "Next source matches"
+            ),
+            None,
+        )
+        if next_page is None:
+            break
+        result = await packs.sources(ctx(pack_host), **next_page["args"])
+    assert found == expected

@@ -28,6 +28,12 @@ from spunto.store.migrations import LATEST, schema_version
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="spunto", description="Self-hosted, AI-first notes.")
     commands = parser.add_subparsers(dest="command", required=True, metavar="command")
+    transfer = commands.add_parser(
+        "transfer", help="split a portable export into resumable import parts"
+    )
+    transfer.add_argument("archive", type=Path)
+    transfer.add_argument("output", type=Path)
+    transfer.add_argument("--part-notes", type=int, default=1000)
     commands.add_parser("serve", help="run the server")
     database = commands.add_parser("database", help="operator-only hosted storage commands")
     database_commands = database.add_subparsers(dest="database_command", required=True)
@@ -48,6 +54,13 @@ def main(argv: list[str] | None = None) -> int:
     ai_reindex = ai_commands.add_parser("reindex", help="rebuild enabled embedding routes")
     ai_reindex.add_argument(
         "--drop", action="store_true", help="drop retained vectors before rebuilding"
+    )
+    verify = commands.add_parser(
+        "verify", help="check a standalone SQLite backup without restoring it"
+    )
+    verify.add_argument("snapshot", type=Path)
+    verify.add_argument(
+        "--media", action="store_true", help="also verify referenced file sizes and SHA-256 digests"
     )
     restore = commands.add_parser("restore", help="replace the database with a snapshot")
     restore.add_argument("snapshot", type=Path)
@@ -100,11 +113,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     plugin_run.add_argument(
         "--format",
-        choices=["markdown", "obsidian", "notion", "evernote"],
+        choices=["markdown", "obsidian", "notion", "evernote", "spunto"],
         default="markdown",
-        help="Markdown source layout (.enex files automatically use Evernote)",
+        help="Source layout. Use spunto for large exported ZIPs with a manifest.",
     )
     plugin_run.add_argument("--dry-run", action="store_true")
+    plugin_run.add_argument(
+        "--parts", action="store_true", help="preflight or resume a transfer directory"
+    )
     plugin_check = (
         commands.add_parser("plugin", help="operator plugin checks")
         .add_subparsers(dest="plugin_command", required=True)
@@ -163,6 +179,16 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "owner" and args.owner_command == "hash-password":
             print(passwords.hash_now(_new_password()))
             return 0
+        if args.command == "transfer":
+            from spunto.core.transfer import split_export
+
+            print(
+                json.dumps(
+                    split_export(args.archive, args.output, part_notes=args.part_notes),
+                    sort_keys=True,
+                )
+            )
+            return 0
         settings = load_settings()
         if settings.database_url and args.command not in {"serve", "plugins"}:
             raise OperatorError(
@@ -175,6 +201,10 @@ def main(argv: list[str] | None = None) -> int:
                 asyncio.run(_serve(settings))
             case "backup":
                 print(backup.backup_now(settings))
+            case "verify":
+                report = backup.verify(settings, args.snapshot, media=args.media)
+                print(json.dumps(report, sort_keys=True))
+                return int(bool(report["missing"] or report["damaged"]))
             case "restore":
                 print(backup.restore(settings, args.snapshot))
             case "owner":
@@ -222,8 +252,30 @@ async def _run_plugin(settings, args):
             args.plugin_id,
             principal=Principal("operator", "session", "Owner", "full", private_ok=True),
         )
-        source = await ctx.to_thread(read_path, args.path, args.format)
-        report = await run_import(ctx, source, dry_run=args.dry_run)
+        if getattr(args, "parts", False):
+            from spunto.core.transfer import import_parts
+
+            report = await import_parts(ctx, args.path, dry_run=args.dry_run)
+            print(json.dumps(report, sort_keys=True))
+            return
+        if args.format == "spunto":
+            import tempfile
+
+            from spunto.plugins.markdown_import import read_spunto
+
+            with tempfile.TemporaryDirectory(prefix="spunto-media-") as directory:
+                source = await ctx.to_thread(
+                    read_spunto, args.path, Path(directory), settings.max_upload_bytes
+                )
+                report = await run_import(ctx, source, dry_run=args.dry_run)
+        else:
+            source = await ctx.to_thread(
+                read_path,
+                args.path,
+                args.format,
+                max_attachment_bytes=services.settings.max_upload_bytes,
+            )
+            report = await run_import(ctx, source, dry_run=args.dry_run)
         print(json.dumps(report, ensure_ascii=False, sort_keys=True))
 
 

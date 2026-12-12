@@ -3,6 +3,7 @@
 import re
 
 from spunto.core.quiet_changes import finish_recordings
+from spunto.core.tool_inputs import AUDIO_MIMES as MIMES
 from spunto.host import Ctx, Plugin
 from spunto.host.language import tr
 from spunto.host.manifest import ManifestError
@@ -21,7 +22,6 @@ from spunto.plugins._capture import (
 )
 
 plugin = Plugin("voice-memos")
-MIMES = {"audio/ogg", "audio/opus", "audio/wav", "audio/x-wav"}
 
 
 @plugin.on("attachment.added")
@@ -74,7 +74,7 @@ async def process(
             duration = await ctx.to_thread(audio_duration, audio, attachment["mime"])
             if duration is None or not 0 < duration <= 3600:
                 continue
-            language = ctx.settings.get("language", "auto")
+            language = attachment.get("recording_language") or ctx.settings.get("language", "auto")
             transcript = await ctx.ai.transcribe(
                 audio,
                 attachment["mime"],

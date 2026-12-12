@@ -47,7 +47,8 @@ it("lists real settings destinations, identifies the current one and resets the 
 
 it("keeps a newly released update unread until the page is opened and remembers it after remount", () => {
   const key = "spunto:whats-new-seen";
-  localStorage.setItem(key, "2026-10-plain-background");
+  const previousUpdate = "2026-12-six-palettes";
+  localStorage.setItem(key, previousUpdate);
   try {
     const { rerender, unmount } = render(<SettingsPage section="profile" />);
     expect(
@@ -58,10 +59,19 @@ it("keeps a newly released update unread until the page is opened and remembers 
         })
         .getAttribute("href"),
     ).toBe("/settings/whats-new");
-    expect(localStorage.getItem(key)).toBe("2026-10-plain-background");
+    expect(localStorage.getItem(key)).toBe(previousUpdate);
 
     rerender(<SettingsPage section="whats-new" />);
     expect(screen.getByRole("heading", { name: "What’s new" })).toBeTruthy();
+    expect(
+      screen.getByRole("heading", { name: "Save a search for later" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: "Open search" }).getAttribute("href"),
+    ).toBe("/search");
+    expect(
+      screen.getByRole("heading", { name: "Compare edits before choosing" }),
+    ).toBeTruthy();
     expect(
       screen.getByRole("heading", { name: "Carta and Elettrica return" }),
     ).toBeTruthy();
@@ -75,7 +85,7 @@ it("keeps a newly released update unread until the page is opened and remembers 
         name: "Review agent edits and find the right note tools",
       }),
     ).toBeTruthy();
-    expect(localStorage.getItem(key)).toBe("2026-12-six-palettes");
+    expect(localStorage.getItem(key)).toBe("2026-12-12-writing-and-recovery");
     unmount();
 
     render(<SettingsPage section="profile" />);

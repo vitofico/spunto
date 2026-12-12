@@ -23,6 +23,8 @@ import type {
   NoteFilters,
   NotePage,
   Plugin,
+  PluginCatalog,
+  ServerStatus,
   Preferences,
   Revision,
   Schema,
@@ -292,7 +294,11 @@ export const api = {
       external: boolean;
       host: string;
     }>("/api/v1/ai/ask-models"),
-  notifications: () => request<NotificationFeed>("/api/v1/notifications"),
+  notifications: (cursor?: string) =>
+    request<NotificationFeed>(
+      "/api/v1/notifications" +
+        (cursor ? `?${new URLSearchParams({ cursor })}` : ""),
+    ),
   followSpace: (following: boolean) =>
     request<{ following: boolean }>("/api/v1/notifications/follow", {
       method: "PUT",
@@ -342,10 +348,19 @@ export const api = {
     }),
   noteShares: (id: string) =>
     request<{ shares: AccessGrant[] }>(`/api/v1/notes/${segment(id)}/shares`),
-  shareNote: (id: string, account: string, role: "editor" | "viewer") =>
+  shareNote: (
+    id: string,
+    account: string,
+    role: "editor" | "viewer",
+    expires_at?: string | null,
+  ) =>
     request(`/api/v1/notes/${segment(id)}/shares`, {
       method: "POST",
-      body: { ...recipient(account), role },
+      body: {
+        ...recipient(account),
+        role,
+        ...(expires_at ? { expires_at } : {}),
+      },
     }),
   changeNoteShareRole: (
     id: string,
@@ -360,7 +375,22 @@ export const api = {
     request(`/api/v1/notes/${segment(id)}/shares/${segment(userId)}`, {
       method: "DELETE",
     }),
-  sharedNotes: () => request<{ notes: SharedNote[] }>("/api/v1/shared-notes"),
+  sharedNotes: (cursor?: string) =>
+    request<{
+      notes: Pick<
+        SharedNote,
+        | "id"
+        | "title"
+        | "updated_at"
+        | "workspace_id"
+        | "shared_by"
+        | "share_role"
+      >[];
+      next_cursor?: string | null;
+    }>(
+      "/api/v1/shared-notes" +
+        (cursor ? `?${new URLSearchParams({ cursor })}` : ""),
+    ),
   sharedNote: (id: string, workspaceId?: string) =>
     request<SharedNote>(
       `/api/v1/shared-notes/${segment(id)}${workspaceId ? `?${new URLSearchParams({ workspace_id: workspaceId })}` : ""}`,
@@ -370,11 +400,13 @@ export const api = {
     body: string,
     version: number,
     workspaceId?: string,
+    key?: string,
   ) =>
     request<SharedNote>(
       `/api/v1/shared-notes/${segment(id)}${workspaceId ? `?${new URLSearchParams({ workspace_id: workspaceId })}` : ""}`,
       {
         method: "PATCH",
+        headers: key ? { "Idempotency-Key": key } : undefined,
         body: { body, version },
       },
     ),
@@ -423,22 +455,28 @@ export const api = {
         signal,
       }),
     ),
-  createNote: (body: string, key: string, decision_journal?: DecisionFields) =>
+  createNote: (
+    body: string,
+    key: string,
+    decision_journal?: DecisionFields,
+    privateNote = false,
+  ) =>
     result<Note>(
       generatedClient.POST("/api/v1/notes", {
         params: { header: { "idempotency-key": key } },
         body: {
           body,
-          private: false,
+          private: privateNote,
           source: { kind: "web" },
           decision_journal,
         },
       }),
     ),
-  updateNote: (id: string, body: string, version: number) =>
+  updateNote: (id: string, body: string, version: number, key?: string) =>
     result<Note>(
       generatedClient.PATCH("/api/v1/notes/{id}", {
         params: { path: { id }, header: { "if-match": `"${version}"` } },
+        headers: key ? { "Idempotency-Key": key } : undefined,
         body: { body },
       }),
     ),
@@ -449,16 +487,20 @@ export const api = {
         body: { base_version: version },
       }),
     ),
-  flags: (id: string, body: Flags) =>
+  flags: (id: string, body: Flags, expected?: number) =>
     result<Note>(
       generatedClient.POST("/api/v1/notes/{id}/flags", {
-        params: { path: { id } },
+        params: { path: { id }, query: { expected_version: expected } },
         body,
       }),
     ),
-  listNotes: (filters: NoteFilters = {}) => api.notes(filters),
-  emptyTrash: () =>
-    request<{ deleted: number }>("/api/v1/trash/empty", { method: "POST" }),
+  trashPreview: () =>
+    request<{ count: number; revision: string }>("/api/v1/trash/preview"),
+  emptyTrash: (revision: string) =>
+    request<{ deleted: number }>("/api/v1/trash/empty", {
+      method: "POST",
+      body: { revision },
+    }),
   deleteNote: (id: string) =>
     result<void>(
       generatedClient.DELETE("/api/v1/notes/{id}", {
@@ -475,20 +517,21 @@ export const api = {
   labels: () => request<{ labels: Label[]; total: number }>("/api/v1/labels"),
   history: (id: string) =>
     request<Revision[]>(`/api/v1/notes/${segment(id)}/revisions`),
-  restoreRevision: (id: string, version: number) =>
-    result<Note>(
-      generatedClient.POST("/api/v1/notes/{id}/revisions/{version}/restore", {
-        params: { path: { id, version } },
-      }),
-    ),
-  renameLabel: (from: string, to: string) =>
-    result<{ rewritten: number }>(
-      generatedClient.POST("/api/v1/labels/rename", { body: { from, to } }),
-    ),
-  deleteLabel: (path: string) =>
-    result<{ rewritten: number }>(
-      generatedClient.POST("/api/v1/labels/remove", { body: { path } }),
-    ),
+  restoreRevision: (id: string, version: number, expected_version: number) =>
+    request<Note>(`/api/v1/notes/${segment(id)}/revisions/${version}/restore`, {
+      method: "POST",
+      body: { expected_version },
+    }),
+  renameLabel: (from: string, to: string, expected_revision?: string) =>
+    request<{ rewritten: number }>("/api/v1/labels/rename", {
+      method: "POST",
+      body: { from, to, ...(expected_revision ? { expected_revision } : {}) },
+    }),
+  deleteLabel: (path: string, expected_revision?: string) =>
+    request<{ rewritten: number }>("/api/v1/labels/remove", {
+      method: "POST",
+      body: { path, ...(expected_revision ? { expected_revision } : {}) },
+    }),
   manifest: () => request<Manifest>("/api/v1/plugins/manifest"),
   ai: () => request<AIStatus>("/api/v1/ai"),
   aiModels: () => request<AIModelInventory>("/api/v1/ai/models"),
@@ -508,8 +551,7 @@ export const api = {
       `/api/v1/plugins/${segment(id)}/panel?${new URLSearchParams({ note_id: noteId })}`,
       { signal },
     ),
-  catalog: () =>
-    request<{ plugins: Plugin[]; plugins_rev: number }>("/api/v1/plugins"),
+  catalog: () => request<PluginCatalog>("/api/v1/plugins"),
   pluginSettings: (id: string) =>
     request<{
       schema: Schema;
@@ -561,11 +603,19 @@ export const api = {
     request<{ suggestions: Suggestion[] }>(
       `/api/v1/suggestions?${new URLSearchParams({ scope, ...(noteId ? { note_id: noteId } : {}) })}`,
     ),
-  decideSuggestion: (id: string, decision: "accept" | "dismiss" | "undo") =>
+  decideSuggestion: (
+    id: string,
+    decision: "accept" | "dismiss" | "undo",
+    accepted_body?: string,
+    reviewed_version?: number,
+  ) =>
     request<SuggestionDecision>(
       `/api/v1/suggestions/${segment(id)}/${decision}`,
       {
         method: "POST",
+        ...(accepted_body === undefined
+          ? {}
+          : { body: { accepted_body, reviewed_version } }),
       },
     ),
   credentials: () => request<Credential[]>("/api/v1/credentials"),
@@ -583,19 +633,21 @@ export const api = {
       method: "PUT",
       body: { password },
     }),
-  status: () => request<Record<string, unknown>>("/api/v1/status"),
-  exportNotes: async () => {
+  status: () => request<ServerStatus>("/api/v1/status"),
+  exportNotes: async (signal?: AbortSignal, excludePrivate = false) => {
     const generation = requestGeneration();
-    const response = await fetch("/api/v1/export", {
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: workspaceHeaders(),
-    });
+    const response = await fetch(
+      excludePrivate ? "/api/v1/export?exclude_private=true" : "/api/v1/export",
+      {
+        signal,
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: workspaceHeaders(),
+      },
+    );
     assertCurrentRequest(generation);
     await check(response, generation);
-    const value = await response.blob();
-    assertCurrentRequest(generation);
-    return value;
+    return response;
   },
   changes: (
     cursor: string | undefined,
@@ -606,13 +658,16 @@ export const api = {
       `/api/v1/changes/wait?${new URLSearchParams({ plugins_rev: String(plugins_rev), ...(cursor ? { cursor } : {}) })}`,
       { signal },
     ),
-  uploadAttachment: async (file: File) => {
-    const meta = await request<Meta>("/api/v1/meta");
+  uploadAttachment: async (file: File, signal?: AbortSignal) => {
+    const generation = requestGeneration();
+    const meta = await request<Meta>("/api/v1/meta", { signal });
+    assertCurrentRequest(generation);
+    signal?.throwIfAborted();
     const limit = meta.max_upload_bytes;
     const maximum =
       typeof limit === "number" &&
       Number.isSafeInteger(limit) &&
-      limit > 0 &&
+      limit >= 0 &&
       limit <= 1_000_000_000
         ? limit
         : 5_000_000;
@@ -622,12 +677,15 @@ export const api = {
         "validation_failed",
         undefined,
         t("api.this_file_is_too_large_the_server_accepts", {
-          value1: Math.max(1, Math.floor(maximum / 1_000_000)),
+          value1: (maximum / 1_000_000).toLocaleString(getLanguage(), {
+            maximumFractionDigits: 6,
+          }),
         }),
       );
     const form = new FormData();
     form.append("file", file);
     return request<Attachment>("/api/v1/attachments", {
+      signal,
       method: "POST",
       body: form,
     }).then(rememberAttachmentMime);

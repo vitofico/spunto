@@ -124,6 +124,9 @@ class VectorIndex:
         self.models = {}
         self._queries = OrderedDict()
         self.enqueue = None
+        self.enqueue_batch = None
+        self.startup_probes = None
+        self._retire_pending = False
         self.generation = 0
         self._lock = asyncio.Lock()
         self._users = Counter()
@@ -200,9 +203,16 @@ class VectorIndex:
             if not self.routes:
                 return
             self._check(generation)
+            # Startup health and the first route job use the same synthetic dimension.
+            # Later administrative refreshes and explicit reindexing probe afresh.
+            startup, self.startup_probes = self.startup_probes, None
             for name in sorted(set(self.routes.values())):
                 profile = self.gateway.embedding_profile(name)
-                dimension = await self.gateway.dimension(profile=profile)
+                dimension = (
+                    await startup.run(self.gateway, "embed", profile)
+                    if startup
+                    else await self.gateway.dimension(profile=profile)
+                )
                 self._check(generation)
                 if type(dimension) is not int or not 1 <= dimension <= 8192:
                     raise ValueError("embedding_dimension_invalid")
@@ -211,7 +221,9 @@ class VectorIndex:
                 async with self.store.write() as conn:
                     self._check(generation)
                     await conn.execute(
-                        "INSERT OR IGNORE INTO embedding_model VALUES (?,?,?,?,?)",
+                        "INSERT OR IGNORE INTO embedding_model(model_key,profile,"
+                        "descriptor,dimension,created_at) "
+                        "VALUES (?,?,?,?,?)",
                         (key, name, descriptor, dimension, now_ms()),
                     )
                     await conn.execute(
@@ -226,6 +238,9 @@ class VectorIndex:
                     )
                     self._check(generation)
             await self.backlog(generation=generation)
+            async with self.store.write() as conn:
+                self._check(generation)
+                await self._retire(conn)
 
     async def _snapshot(self, note_id):
         async with self.store.read() as conn:
@@ -283,8 +298,9 @@ class VectorIndex:
         finally:
             self._users.subtract(keys)
             self._users += Counter()  # Remove zero counters without an await.
-            async with self.store.write() as conn:
-                await self._retire(conn)
+            if self._retire_pending:
+                async with self.store.write() as conn:
+                    await self._retire(conn)
 
     async def index_notes(self, note_ids, profile=None, *, guard=None, priority=0):
         generation = self.generation
@@ -326,6 +342,9 @@ class VectorIndex:
         # No transaction or chunk write precedes validation of the entire lease.
         for plan in plans:
             note, key = plan["note"], plan["key"]
+            if plan["unchanged"] and plan["body_current"]:
+                self._check(generation, guard)
+                continue
             latest = await self._snapshot(note["id"])
             self._check(generation, guard)
             if latest is None or latest[2] != plan["text_hash"]:
@@ -376,11 +395,13 @@ class VectorIndex:
                         (rows[0][0], blob),
                     )
                 await conn.execute(
-                    "INSERT INTO embedding_note VALUES (?,?,?,?)",
+                    "INSERT INTO embedding_note(note_id,model_key,text_hash,body_hash) "
+                    "VALUES (?,?,?,?)",
                     (note["id"], key, plan["text_hash"], note["body_hash"]),
                 )
                 self._check(generation, guard)
-        await self._activate(generation=generation, guard=guard)
+        if any(route["target_key"] != route["active_key"] for route in routes):
+            await self._activate(generation=generation, guard=guard)
 
     async def _model_plans(self, snapshots, key, profile, generation, guard, priority):
         model, dimension = await self._model(key, profile)
@@ -388,7 +409,8 @@ class VectorIndex:
         for note, texts, text_hash in snapshots:
             async with self.store.read() as conn:
                 existing = await conn.execute_fetchall(
-                    "SELECT text_hash FROM embedding_note WHERE note_id=? AND model_key=?",
+                    "SELECT text_hash,body_hash FROM embedding_note "
+                    "WHERE note_id=? AND model_key=?",
                     (note["id"], key),
                 )
             plan = {
@@ -396,18 +418,33 @@ class VectorIndex:
                 "texts": texts,
                 "text_hash": text_hash,
                 "key": key,
-                "vectors": [],
+                "vectors": [None] * len(texts),
+                "body_current": bool(existing and existing[0][1] == note["body_hash"]),
                 "unchanged": bool(existing and existing[0][0] == text_hash),
             }
             plans.append(plan)
             if not plan["unchanged"]:
-                pending.extend((plan, text) for text in texts)
+                # Old vectors are immutable for this model fingerprint. Re-map by hash,
+                # never by ordinal, since an insertion can shift all following passages.
+                async with self.store.read() as conn:
+                    prior = await conn.execute_fetchall(
+                        f"SELECT c.text_hash,v.embedding FROM {table_name(key)} v "  # noqa: S608
+                        "JOIN chunk c ON c.id=v.rowid WHERE c.note_id=? AND c.model_key=?",
+                        (note["id"], key),
+                    )
+                blobs = {row[0]: row[1] for row in prior}
+                for ordinal, text in enumerate(texts):
+                    blob = blobs.get(hashlib.sha256(text.encode()).hexdigest())
+                    if blob is None:
+                        pending.append((plan, ordinal, text))
+                    else:
+                        plan["vectors"][ordinal] = blob
         for start in range(0, len(pending), 32):
             self._check(generation, guard)
             batch = pending[start : start + 32]
-            notes = {plan["note"]["id"]: plan["note"] for plan, _ in batch}
+            notes = {plan["note"]["id"]: plan["note"] for plan, _, _ in batch}
             result = await self.gateway.embed(
-                [text for _, text in batch],
+                [text for _, _, text in batch],
                 kind="document",
                 notes=list(notes.values()),
                 profile=model,
@@ -418,8 +455,8 @@ class VectorIndex:
             self._check(generation, guard)
             if len(result) != len(batch):
                 raise ValueError("embedding_batch_invalid")
-            for (plan, _), vector in zip(batch, result, strict=True):
-                plan["vectors"].append(vector_blob(vector, dimension))
+            for (plan, ordinal, _), vector in zip(batch, result, strict=True):
+                plan["vectors"][ordinal] = vector_blob(vector, dimension)
         return plans
 
     async def changed(self, note_id):
@@ -436,20 +473,48 @@ class VectorIndex:
                 )
                 await self.enqueue(note_id, priority=priority)
 
-    async def backlog(self, *, generation=None):
+    async def backlog(self, *, generation=None, force=False):
         if not self.enabled:
             return
         generation = self.generation if generation is None else generation
         self._check(generation)
-        async with self.store.read() as conn:
-            rows = await conn.execute_fetchall(
-                "SELECT id FROM note WHERE private=0 AND machine=0 AND trashed_at IS NULL"
+        routes = await self._routes()
+        keys = sorted({route["target_key"] for route in routes if route["target_key"]})
+        if not keys:
+            return
+        after = ""
+        # Search text changes clear embedding_note in the writer, independently of body changes.
+        missing = (
+            ""
+            if force
+            else (
+                " AND (SELECT count(*) FROM embedding_note e WHERE e.note_id=n.id "  # noqa: S608
+                "AND e.body_hash=n.body_hash AND e.model_key IN ("
+                + ",".join("?" for _ in keys)
+                + "))<?"
             )
-        if self.enqueue:
-            for row in rows:
-                self._check(generation)
-                await self.enqueue(row[0], priority=5)
-        if not rows:
+        )
+        while True:
+            self._check(generation)
+            async with self.store.read() as conn:
+                rows = await conn.execute_fetchall(
+                    "SELECT n.id FROM note n WHERE n.private=0 AND n.machine=0 "  # noqa: S608
+                    "AND n.trashed_at IS NULL AND n.id>?" + missing + " ORDER BY n.id LIMIT 100",
+                    [after] if force else [after, *keys, len(keys)],
+                )
+            self._check(generation)
+            if not rows:
+                break
+            if self.enqueue_batch:
+                await self.enqueue_batch([row[0] for row in rows], lambda: self._check(generation))
+            elif self.enqueue:
+                for row in rows:
+                    self._check(generation)
+                    await self.enqueue(row[0], priority=5)
+            if len(rows) < 100:
+                break
+            after = rows[-1][0]
+        if any(r["active_key"] != r["target_key"] for r in routes):
             await self._activate(generation=generation)
 
     async def backfill(self):
@@ -473,7 +538,10 @@ class VectorIndex:
             self._check(generation, guard)
             for route in await conn.execute_fetchall("SELECT * FROM embedding_route"):
                 self._check(generation, guard)
-                if route["profile"] not in self.routes.values():
+                if (
+                    route["profile"] not in self.routes.values()
+                    or route["active_key"] == route["target_key"]
+                ):
                     continue
                 missing = await conn.execute_fetchall(
                     "SELECT 1 FROM note n WHERE n.private=0 AND n.machine=0 "
@@ -506,7 +574,9 @@ class VectorIndex:
             )
             for value in row
             if value
-        } | set(self._users)
+        }
+        self._retire_pending = bool(set(self._users) - used)
+        used.update(self._users)
         for row in await conn.execute_fetchall("SELECT model_key FROM embedding_model"):
             if row[0] not in used:
                 key = row[0]
@@ -527,6 +597,8 @@ class VectorIndex:
         guard=None,
         plugin_id="core",
         include_chunks=False,
+        labels=None,
+        note_ids=None,
     ):
         generation = self.generation
         self._check(generation, guard)
@@ -544,6 +616,8 @@ class VectorIndex:
                 guard=guard,
                 plugin_id=plugin_id,
                 include_chunks=include_chunks,
+                labels=labels,
+                note_ids=note_ids,
             )
 
     async def _nearest(
@@ -557,6 +631,8 @@ class VectorIndex:
         guard=None,
         plugin_id="core",
         include_chunks=False,
+        labels=None,
+        note_ids=None,
     ):
         if (
             (note_id is None) == (text is None)
@@ -641,7 +717,34 @@ class VectorIndex:
                 guard=guard,
                 plugin_id=plugin_id,
                 include_chunks=include_chunks,
+                labels=labels,
+                note_ids=note_ids,
             )
+        scoped = labels is not None or note_ids is not None
+        scope_conditions, scope_args = [], []
+        if labels is not None:
+            if not isinstance(labels, list) or len(labels) > 20:
+                raise ValueError("invalid vector label scope")
+            from spunto.core.text import label_key
+
+            for path in labels:
+                label = label_key(path)
+                scope_conditions.append(
+                    "EXISTS (SELECT 1 FROM note_label nl JOIN label l ON l.id=nl.label_id "
+                    "WHERE nl.note_id=n.id AND (l.key=? OR substr(l.key,1,length(?)+1)=?||'/'))"
+                )
+                scope_args.extend([label, label, label])
+        if note_ids is not None:
+            if (
+                not isinstance(note_ids, list)
+                or len(note_ids) > 500
+                or any(not isinstance(value, str) or len(value) != 36 for value in note_ids)
+            ):
+                raise ValueError("invalid vector note scope")
+            if not note_ids:
+                return []
+            scope_conditions.append("n.id IN (" + ",".join("?" for _ in note_ids) + ")")
+            scope_args.extend(note_ids)
         found = {}
         source_chunks = {}
         async with self.store.read() as conn:
@@ -656,25 +759,51 @@ class VectorIndex:
                     raise VectorUnavailable()
                 family = eligible[0][0] or note_id
             for vector in vectors:
-                rows = await conn.execute_fetchall(
-                    f"SELECT n.id,v.distance,c.ordinal,c.text_hash FROM {table_name(key)} v "  # noqa: S608
-                    "JOIN chunk c ON c.id=v.rowid JOIN note n ON n.id=c.note_id "
-                    "WHERE v.embedding MATCH ? AND k=? AND c.model_key=? "
-                    "AND n.private=0 AND n.machine=0 AND n.trashed_at IS NULL "
-                    "AND (? OR n.origin!='external') "
-                    "AND (? IS NULL OR (n.id!=? AND n.id!=? "
-                    "AND (n.conflict_of IS NULL OR n.conflict_of!=?)))",
-                    (
-                        vector,
-                        max(k, 20) if note_id else k,
-                        key,
-                        int(external_ok),
-                        note_id,
-                        note_id,
-                        family,
-                        family,
-                    ),
-                )
+                if scoped:
+                    rows = await conn.execute_fetchall(
+                        "SELECT n.id,vec_distance_cosine(v.embedding,?) AS distance,"  # noqa: S608
+                        "c.ordinal,c.text_hash "
+                        f"FROM {table_name(key)} v "  # noqa: S608
+                        "JOIN chunk c ON c.id=v.rowid JOIN note n ON n.id=c.note_id "
+                        "WHERE c.model_key=? AND n.private=0 AND n.machine=0 "
+                        "AND n.trashed_at IS NULL "
+                        "AND n.archived_at IS NULL AND (? OR n.origin!='external') "
+                        "AND (? IS NULL OR (n.id!=? AND n.id!=? "
+                        "AND (n.conflict_of IS NULL OR n.conflict_of!=?))) "
+                        + (" AND " + " AND ".join(scope_conditions) if scope_conditions else "")
+                        + " ORDER BY distance,n.id,c.ordinal LIMIT ?",
+                        [
+                            vector,
+                            key,
+                            int(external_ok),
+                            note_id,
+                            note_id,
+                            family,
+                            family,
+                            *scope_args,
+                            max(k, 20) if note_id else k,
+                        ],
+                    )
+                else:
+                    rows = await conn.execute_fetchall(
+                        f"SELECT n.id,v.distance,c.ordinal,c.text_hash FROM {table_name(key)} v "  # noqa: S608
+                        "JOIN chunk c ON c.id=v.rowid JOIN note n ON n.id=c.note_id "
+                        "WHERE v.embedding MATCH ? AND k=? AND c.model_key=? "
+                        "AND n.private=0 AND n.machine=0 AND n.trashed_at IS NULL "
+                        "AND (? OR n.origin!='external') "
+                        "AND (? IS NULL OR (n.id!=? AND n.id!=? "
+                        "AND (n.conflict_of IS NULL OR n.conflict_of!=?)))",
+                        (
+                            vector,
+                            max(k, 20) if note_id else k,
+                            key,
+                            int(external_ok),
+                            note_id,
+                            note_id,
+                            family,
+                            family,
+                        ),
+                    )
                 for row in rows:
                     score = 1.0 - row["distance"]
                     found[row["id"]] = max(found.get(row["id"], -1), score)
@@ -723,6 +852,8 @@ class VectorIndex:
             self._queries.clear()
         if self.enabled:
             await self.sync_routes(self.routes)
+            if not drop:
+                await self.backlog(force=True)
 
     async def status(self):
         async with self.store.read() as conn:

@@ -24,6 +24,11 @@ it("uses generated create contract, same-origin cookies and a stable idempotency
     source: { kind: "web" },
   });
   await api.createNote("decided", key, {});
+  await api.createNote("private capture", key, undefined, true);
+  expect(await calls[2].json()).toMatchObject({
+    private: true,
+    body: "private capture",
+  });
   expect(await calls[1].json()).toEqual({
     body: "decided",
     private: false,
@@ -47,6 +52,11 @@ it("sends the edited version and never puts note text in a URL", async () => {
   await api.updateNote("id", "private draft", 3);
   expect(calls[0].headers.get("If-Match")).toBe('"3"');
   expect(calls[0].url).not.toContain("private");
+  const key = "00000000-0000-4000-8000-000000000001";
+  await api.updateNote("id", "retry", 3, key);
+  expect(calls[1].headers.get("Idempotency-Key")).toBe(key);
+  await api.flags("id", { trashed: true }, 5);
+  expect(new URL(calls[2].url).searchParams.get("expected_version")).toBe("5");
   vi.unstubAllGlobals();
 });
 it("uses multipart upload and leaves the boundary to the browser", async () => {
@@ -94,14 +104,27 @@ it("uses the legacy decimal cap for absent or malformed resource facts", async (
   const file = new File([new Uint8Array(5_000_001)], "synthetic.png", {
     type: "image/png",
   });
-  for (const value of [undefined, "20000000", -1, 0, 1.5, 1_000_000_001]) {
+  for (const value of [undefined, "20000000", -1, 1.5, 1_000_000_001]) {
     fetcher.mockResolvedValueOnce(
       new Response(JSON.stringify({ max_upload_bytes: value })),
     );
     await expect(api.uploadAttachment(file)).rejects.toBeInstanceOf(ApiError);
   }
-  expect(fetcher).toHaveBeenCalledTimes(6);
+  expect(fetcher).toHaveBeenCalledTimes(5);
 });
+it.each([0, 500000])(
+  "honors the hosted account cap of %i bytes",
+  async (limit) => {
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({ max_upload_bytes: limit }));
+    const file = new File([new Uint8Array(limit + 1)], "photo.png");
+    await expect(api.uploadAttachment(file)).rejects.toThrow(
+      "This file is too large",
+    );
+    expect(fetcher).toHaveBeenCalledOnce();
+  },
+);
 it("rejects external or traversing endpoint paths without sending credentials", async () => {
   const fetcher = vi.spyOn(globalThis, "fetch");
   for (const path of [
@@ -231,4 +254,33 @@ it("normalizes embedded note plugin IDs and nested slip notes consistently", asy
   expect(slip.note.suggestions[0].plugin).toBe("labels");
   expect(slip.note.annotations[0].plugin).toBe("tasks");
   expect(slip.note.annotations[0].id).toBe("tasks/n/meta");
+});
+
+it("submits a shared edit operation key and keeps explicit filtered exports separate", async () => {
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(
+    async () =>
+      new Response(JSON.stringify({ version: 4 }), {
+        headers: {
+          "Content-Type": "application/json",
+          "X-Spunto-Missing-Attachments": "1",
+          "X-Spunto-Excluded-Private": "2",
+        },
+      }),
+  );
+  const key = "00000000-0000-4000-8000-000000000001";
+  await api.updateSharedNote("id", "body", 3, "space", key);
+  expect(
+    new Headers(fetcher.mock.calls[0][1]?.headers).get("Idempotency-Key"),
+  ).toBe(key);
+  const result = await api.exportNotes(undefined, true);
+  expect(fetcher.mock.calls[1][0]).toBe("/api/v1/export?exclude_private=true");
+  expect(result.headers.get("X-Spunto-Missing-Attachments")).toBe("1");
+  expect(result.headers.get("X-Spunto-Excluded-Private")).toBe("2");
+  await api.exportNotes();
+  expect(fetcher.mock.calls[2][0]).toBe("/api/v1/export");
+  await api.restoreRevision("id", 1, 4);
+  expect(fetcher.mock.calls[3][0]).toBe("/api/v1/notes/id/revisions/1/restore");
+  expect(JSON.parse(String(fetcher.mock.calls[3][1]?.body))).toEqual({
+    expected_version: 4,
+  });
 });

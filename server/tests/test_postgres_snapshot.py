@@ -73,10 +73,12 @@ async def test_snapshot_roundtrip_preserves_notes_plugins_vectors_and_invalidate
     await plugin_host.discover()
     async with first.write() as conn:
         await conn.execute(
-            "INSERT INTO plugin_kv VALUES('synthetic','fixture','private plugin state')"
+            "INSERT INTO plugin_kv(plugin_id,key,value) "
+            "VALUES('synthetic','fixture','private plugin state')"
         )
         await conn.execute(
-            "INSERT INTO plugin_record VALUES('synthetic','data','entry',?,NULL,?,1)",
+            "INSERT INTO plugin_record(plugin_id,collection,id,note_id,key,data,updated_at) "
+            "VALUES('synthetic','data','entry',?,NULL,?,1)",
             (note["id"], '{"literal":"caffè"}'),
         )
         await conn.execute(
@@ -90,7 +92,9 @@ async def test_snapshot_roundtrip_preserves_notes_plugins_vectors_and_invalidate
     _, other_token = await tokens.create(other, name="Other token", client="script", scope="write")
     async with first.write() as conn:
         await conn.execute(
-            "INSERT INTO pairing VALUES('synthetic-pairing',?,1,9999999999999)", (credential_id,)
+            "INSERT INTO pairing(code_hash,credential_id,created_at,expires_at) "
+            "VALUES('synthetic-pairing',?,1,9999999999999)",
+            (credential_id,),
         )
     index = VectorIndex(first, Embeddings())
     await index.sync_routes({"semantic-search": "local"})

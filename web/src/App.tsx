@@ -10,10 +10,11 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { Link, Route, Switch, useLocation } from "wouter";
+import { Link, Redirect, Route, Switch, useLocation } from "wouter";
 import { useLocationProperty } from "wouter/use-browser-location";
 import {
   useAuth,
+  useCaptureOutbox,
   useLabels,
   useApiQuery,
   api,
@@ -80,6 +81,7 @@ function lazyPages() {
       })),
     ),
     SearchPage: lazy(() => import("./pages/Search")),
+    DraftsPage: lazy(() => import("./pages/Drafts")),
     AuthPage: lazy(() => import("./pages/Auth")),
     SettingsPage: lazy(() =>
       import("./features/Settings").then((m) => ({ default: m.SettingsPage })),
@@ -300,6 +302,14 @@ function Rail({
         )}
         <nav>
           <Link
+            href="/drafts"
+            onClick={close}
+            aria-current={location === "/drafts" ? "page" : undefined}
+          >
+            <Icon name="edit" />
+            <span className="rail-label">{t("drafts.title")}</span>
+          </Link>
+          <Link
             href="/"
             aria-label={t("app.all_notes")}
             onClick={close}
@@ -406,12 +416,15 @@ function Rail({
           </Suspense>
         )}
         <div className="label-tree">
-          <div className="overline">{t("app.labels")}</div>
+          <div className="overline" tabIndex={-1}>
+            {t("app.labels")}
+          </div>
           <nav>
             {labels.data?.labels.map((label) => (
               <Link
                 key={label.path}
                 href={"/l/" + label.path}
+                aria-label={`#${label.path} · ${notes(label.count)}`}
                 onClick={close}
                 aria-current={
                   location === "/l/" + label.path ? "page" : undefined
@@ -509,6 +522,7 @@ function focusEntry(entry: HTMLElement) {
 let entryDepth = -1;
 let lastLocation = "";
 const scrollPositions = new Map<string, number>();
+const scrollAnchors = new Map<string, { id: string; top: number }>();
 if (typeof history !== "undefined") history.scrollRestoration = "manual";
 /** The number this history entry was given, when Back or a reload returns to it. */
 function savedDepth() {
@@ -541,7 +555,9 @@ function useHistoryEntries(location: string) {
       sessionStorage.setItem("spunto:in-app-nav", entryDepth > 0 ? "1" : "0");
     } catch {}
     const key = entryDepth + location;
-    const target = returning ? (scrollPositions.get(key) ?? 0) : 0;
+    const previous = returning ? scrollAnchors.get(key) : undefined;
+    const anchor = previous?.id === opened ? previous : undefined;
+    let target = returning ? (scrollPositions.get(key) ?? 0) : 0;
     let frame = 0,
       tries = 0,
       height = 0,
@@ -550,6 +566,18 @@ function useHistoryEntries(location: string) {
     // A cached list renders at once, then still grows ("Show more" appears after it is measured)
     // and a list still loading grows later: hold the position until the page height settles.
     const restore = () => {
+      // Measured spacers can replace estimates while a note is open.
+      // Keep the opened card at the same viewport offset as its page settles.
+      if (anchor) {
+        const row = document.querySelector<HTMLElement>(
+          `article.entry[data-note-id="${CSS.escape(anchor.id)}"]`,
+        );
+        if (row)
+          target = Math.max(
+            0,
+            window.scrollY + row.getBoundingClientRect().top - anchor.top,
+          );
+      }
       window.scrollTo(0, target);
       const now = document.documentElement.scrollHeight;
       steady =
@@ -570,7 +598,22 @@ function useHistoryEntries(location: string) {
             ?.focus({ preventScroll: true });
       }
     };
-    const stop = () => {
+    const stop = (event?: Event) => {
+      if (
+        (event?.type === "pointerdown" || event?.type === "keydown") &&
+        event.target instanceof Element
+      ) {
+        const row = event.target.closest<HTMLElement>(
+          "article.entry[data-note-id]",
+        );
+        if (row?.dataset.noteId) {
+          scrollAnchors.set(key, {
+            id: row.dataset.noteId,
+            top: row.getBoundingClientRect().top,
+          });
+          scrollPositions.set(key, window.scrollY);
+        }
+      }
       restoring = false;
       cancelAnimationFrame(frame);
     };
@@ -608,7 +651,7 @@ function useSync() {
           ? t("app.offline_value1_waiting", { value1: notes(waiting) })
           : t("app.offline")
         : waiting
-          ? t("app.saving")
+          ? t("drafts.waiting", { count: waiting })
           : t("app.synced"),
   };
 }
@@ -616,6 +659,7 @@ export default function App() {
   useLanguage();
   const toast = useToast();
   const auth = useAuth();
+  useCaptureOutbox();
   const owner = useOwner();
   const workspaceIssue = useWorkspaceIssue();
   useInstanceAppearance(auth.status === "authenticated");
@@ -637,6 +681,7 @@ export default function App() {
     NotePage,
     ReviewPage,
     SearchPage,
+    DraftsPage,
     SettingsPage,
     SharedNotesPage,
     StatusPage,
@@ -677,13 +722,20 @@ export default function App() {
     auth.status === "authenticated" &&
     !!owner &&
     (automaticGuide || guideReplay);
-  function closeGuide(startWriting: boolean) {
+  function closeGuide(startWriting: boolean, devices = false) {
     markGuideCompleted();
     setGuideCompleted(true);
     setGuideReplay(false);
-    if (startWriting) {
+    if (devices) navigate("/settings/devices");
+    else if (startWriting) {
       navigate("/");
-      requestAnimationFrame(() => document.getElementById("composer")?.focus());
+      requestAnimationFrame(() =>
+        document
+          .querySelector<HTMLElement>(
+            workspaceRole === "viewer" ? ".home-picker" : "#composer",
+          )
+          ?.focus(),
+      );
     } else if (guideReplay)
       requestAnimationFrame(() => guideTrigger.current?.focus());
   }
@@ -696,6 +748,7 @@ export default function App() {
     setLibraryTool(null);
     setGuideReplay(true);
   }
+  const returnToSummary = useRef<number | null>(null);
   const [libraryTool, setLibraryTool] = useState<"stats" | null>(null);
   const [commandResult, setCommandResult] = useState<unknown>(null);
   const [commandOrigin, setCommandOrigin] = useState<CommandOrigin>();
@@ -756,9 +809,14 @@ export default function App() {
     setHelp(false);
     setRailOpen(false);
     setGuideReplay(false);
+    returnToSummary.current = null;
     setLibraryTool(null);
   }, [owner]);
-  useEffect(() => setLibraryTool(null), [location]);
+  useEffect(() => {
+    const returning = returnToSummary.current === entryDepth;
+    setLibraryTool(returning ? "stats" : null);
+    if (returning) returnToSummary.current = null;
+  }, [location]);
   useEffect(() => {
     if (libraryTool && !activeLibraryTool) setLibraryTool(null);
   }, [libraryTool, activeLibraryTool]);
@@ -794,7 +852,7 @@ export default function App() {
   useEffect(() => {
     let go = false;
     const key = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       const palettePressed =
         (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k";
       if (
@@ -839,9 +897,15 @@ export default function App() {
         go = false;
         if (e.key === "l") {
           e.preventDefault();
-          if (matchMedia("(min-width: 1024px)").matches)
-            document.querySelector<HTMLElement>(".label-tree a")?.focus();
-          else {
+          if (matchMedia("(min-width: 1024px)").matches) {
+            setCollapsed(false);
+            requestAnimationFrame(() =>
+              (
+                document.querySelector<HTMLElement>(".label-tree a") ??
+                document.querySelector<HTMLElement>(".label-tree .overline")
+              )?.focus(),
+            );
+          } else {
             rememberFocus();
             setRailOpen(true);
           }
@@ -1086,6 +1150,18 @@ export default function App() {
               <Route path="/">
                 <Timeline />
               </Route>
+              <Route path="/notes/:id">
+                {() => (
+                  <Redirect
+                    replace
+                    to={
+                      window.location.pathname.replace(/^\/notes\//, "/n/") +
+                      window.location.search +
+                      window.location.hash
+                    }
+                  />
+                )}
+              </Route>
               <Route path="/n/:id">
                 {(params) => <NotePage id={params.id} />}
               </Route>
@@ -1122,8 +1198,35 @@ export default function App() {
                   <NotFound />
                 )}
               </Route>
+              <Route path="/drafts">
+                <DraftsPage />
+              </Route>
               <Route path="/search">
                 <SearchPage />
+              </Route>
+              <Route path="/library/:view">
+                {({ view }) =>
+                  plugins.isPending ? (
+                    <p role="status">{t("app.opening")}</p>
+                  ) : canViewStats &&
+                    (view === "active-pinned" ||
+                      view === "active-unlabeled") ? (
+                    <>
+                      <button
+                        className="button"
+                        onClick={(event) => {
+                          if (returnToSummary.current !== null) history.back();
+                          else openLibraryTool("stats", event.currentTarget);
+                        }}
+                      >
+                        {t("plugin.library-stats.name")}
+                      </button>
+                      <Timeline key={view} view={view} />
+                    </>
+                  ) : (
+                    <NotFound />
+                  )
+                }
               </Route>
               <Route path="/archive">
                 <Timeline view="archive" />
@@ -1183,6 +1286,12 @@ export default function App() {
           <Suspense fallback={null}>
             <LibraryDialog
               owner={owner}
+              openView={(view) => {
+                setLibraryTool(null);
+                if (location === "/library/" + view) return;
+                returnToSummary.current = entryDepth;
+                navigate("/library/" + view);
+              }}
               onClose={() => setLibraryTool(null)}
               restoreFocus={overlayTrigger}
             />
@@ -1226,6 +1335,8 @@ export default function App() {
           <Suspense fallback={null}>
             <FirstRunGuide
               onSkip={() => closeGuide(false)}
+              viewer={workspaceRole === "viewer"}
+              onDevices={() => closeGuide(false, true)}
               onFinish={() => closeGuide(true)}
             />
           </Suspense>

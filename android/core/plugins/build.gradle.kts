@@ -19,3 +19,7 @@ implementation(project(":core:model"))
 implementation(project(":core:design"))
 implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
 }
+
+tasks.withType<Test>().configureEach {
+ inputs.dir(rootProject.file("../spec/fixtures")).withPathSensitivity(PathSensitivity.RELATIVE)
+}

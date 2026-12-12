@@ -1,3 +1,4 @@
+import { fixtureStatus } from "./fixtures/status";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotePanel } from "../src/features/NotePluginPanel";
 import {
@@ -114,9 +115,7 @@ describe("plugin lifecycle controls", () => {
       ],
       plugins_rev: 1,
     });
-    vi.spyOn(api, "status").mockResolvedValue({
-      database: { trashed_notes: 0 },
-    });
+    vi.spyOn(api, "status").mockResolvedValue(fixtureStatus);
     const exporting = vi
       .spyOn(api, "exportNotes")
       .mockRejectedValue(new Error("Synthetic export failure"));
@@ -723,6 +722,9 @@ describe("review and result safety", () => {
       });
       fireEvent.click(dialog.getByLabelText("Include private notes"));
       fireEvent.click(dialog.getByLabelText("Include external-origin notes"));
+      fireEvent.change(dialog.getByLabelText("Access duration"), {
+        target: { value: "custom" },
+      });
       fireEvent.change(dialog.getByLabelText(/Expires at/), {
         target: { value: "2099-01-01T00:00" },
       });
@@ -746,8 +748,8 @@ describe("review and result safety", () => {
         ).checked,
       ).toBe(false);
       expect(
-        (dialog.getByLabelText(/Expires at/) as HTMLInputElement).value,
-      ).toBe("");
+        (dialog.getByLabelText("Access duration") as HTMLSelectElement).value,
+      ).toBe("30");
     };
     const first = open();
     fillPrivileged(first);
@@ -778,7 +780,7 @@ describe("review and result safety", () => {
         client: "script",
         private_ok: false,
         external_ok: false,
-        expires_at: null,
+        expires_at: expect.any(String),
       }),
     );
   });
@@ -821,7 +823,7 @@ describe("review and result safety", () => {
       scope: "status",
       private_ok: false,
       external_ok: false,
-      expires_at: null,
+      expires_at: expect.any(String),
     });
   });
 

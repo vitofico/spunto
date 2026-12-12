@@ -763,6 +763,12 @@ async def test_status_is_scoped_and_viewer_can_revoke_own_device(hosted):
     assert status.status_code == 200, status.text
     assert status.json()["database"]["notes"] == 1
     assert status.json()["database"]["size_kind"] == "note_rows"
+    from importlib.resources import files
+
+    assert status.json()["backend"] == "postgres"
+    assert status.json()["schema"] == sum(
+        p.name.endswith(".sql") for p in files("spunto.store").joinpath("postgres_sql").iterdir()
+    )
     assert status.json()["backup"]["managed"]
     status_token = await client.post(
         "/api/v1/tokens",
@@ -1009,6 +1015,8 @@ async def test_session_identity_oidc_and_logout_replay(hosted):
     assert options.json()["mode"] == "hosted"
     assert options.json()["password_enabled"] is True
     assert options.json()["oidc_enabled"] is True
+    assert options.json()["login_url"] == "/api/v1/auth/oidc/start"
+    assert options.json()["label"] == "SSO"
     assert (
         await client.post(
             "/api/v1/auth/login",
@@ -1141,7 +1149,11 @@ async def _assert_phone_conflict_receipts_tombstones_and_tag_removal(hosted):
 
     (trashed,) = await _sync_push(client, first, _sync_op("note.flags", gone, trashed=True))
     assert trashed["status"] == "applied" and trashed["note"]["trashed"]
-    emptied = await client.post("/api/v1/trash/empty", headers=headers(alice))
+    preview = (await client.get("/api/v1/trash/preview", headers=headers(alice))).json()
+    assert preview["count"] == 1
+    emptied = await client.post(
+        "/api/v1/trash/empty", headers=headers(alice), json={"revision": preview["revision"]}
+    )
     assert emptied.status_code == 200 and emptied.json() == {"deleted": 1}, emptied.text
     items = await _sync_pull(client, first)
     assert [
@@ -1364,17 +1376,36 @@ async def test_shared_conflict_copy_and_grant_commit_atomically(hosted, monkeypa
             )
     owner_notes = (await client.get("/api/v1/notes", headers=headers(alice))).json()["notes"]
     assert len(owner_notes) == 1 and owner_notes[0]["body"] == "Alice changed"
-    edited = await client.patch(
-        "/api/v1/shared-notes/" + note["id"],
-        headers=headers(bob),
-        json={"body": "Bob changed", "version": 1},
-    )
-    assert edited.status_code == 409, edited.text
+    edit_headers = {**headers(bob), "Idempotency-Key": "00000000-0000-4000-8000-000000000001"}
+    ids = set()
+    for _ in range(3):
+        edited = await client.patch(
+            "/api/v1/shared-notes/" + note["id"],
+            headers=edit_headers,
+            json={"body": "Bob changed", "version": 1},
+        )
+        assert edited.status_code == 409, edited.text
+        ids.add(edited.json()["conflict_id"])
+    assert len(ids) == 1
+    assert len((await client.get("/api/v1/notes", headers=headers(alice))).json()["notes"]) == 2
     conflict = await client.get(
         "/api/v1/shared-notes/" + edited.json()["conflict_id"], headers=headers(bob)
     )
     assert conflict.status_code == 200, conflict.text
     assert conflict.json()["body"] == "Bob changed"
+    copy_path = f"/api/v1/notes/{edited.json()['conflict_id']}/shares/{bob['account']['id']}"
+    assert (await client.delete(copy_path, headers=headers(alice))).status_code == 204
+    replay = await client.patch(
+        "/api/v1/shared-notes/" + note["id"],
+        headers=edit_headers,
+        json={"body": "Bob changed", "version": 1},
+    )
+    assert replay.status_code == 404
+    assert (
+        await client.get(
+            "/api/v1/shared-notes/" + edited.json()["conflict_id"], headers=headers(bob)
+        )
+    ).status_code == 404
 
 
 async def test_export_is_scoped_and_does_not_use_legacy_sqlite(hosted):
@@ -1861,3 +1892,78 @@ async def test_direct_note_notification_tracks_only_the_current_grant(hosted):
     ).status_code == 204
     assert (await client.get(path, headers=headers(bob))).json()["notifications"] == []
     assert (await client.post(f"{path}/{item['id']}/read", headers=headers(bob))).status_code == 404
+
+
+@pytest.mark.parametrize("maximum", [0, 500_000, 50_000_000])
+async def test_metadata_advertises_effective_account_upload_limit(hosted, maximum):
+    from spunto.account_policy import AccountPolicy
+
+    client, manager, users, settings = hosted
+    alice = users[0]
+
+    class Limits:
+        async def resources(self, account_id):
+            return {"file_bytes": maximum}
+
+    manager.account_policy = AccountPolicy(manager.accounts, Limits())
+    manager.store.account_policy = manager.account_policy
+    await manager.account_policy.prepare(alice["account"]["id"])
+    response = await client.get("/api/v1/meta", headers=headers(alice))
+    assert response.status_code == 200
+    assert response.json()["max_upload_bytes"] == min(maximum, settings.max_upload_bytes)
+
+
+async def test_share_and_inbox_pages_honor_expiry(hosted):
+    client, manager, (alice, bob, _), _settings = hosted
+    owner, recipient = headers(alice), headers(bob)
+    grant = {"user_id": bob["account"]["id"], "role": "editor"}
+    notes = []
+    for i in range(3):
+        note = (
+            await client.post("/api/v1/notes", headers=owner, json={"body": f"Page {i}"})
+        ).json()
+        notes.append(note["id"])
+        path = f"/api/v1/notes/{note['id']}/shares"
+        response = await client.post(
+            path, headers=owner, json={**grant, "expires_at": "2099-01-01T00:00:00Z"}
+        )
+        assert response.status_code == 200, response.text
+    for deadline in ("2001-01-01T00:00:00Z", "2099-01-01T00:00:00"):
+        assert (
+            await client.post(path, headers=owner, json={**grant, "expires_at": deadline})
+        ).status_code == 422
+    for url, key, who in [
+        ("shared-notes", "notes", recipient),
+        ("notifications", "notifications", recipient),
+        ("note-shares/outgoing", "grants", owner),
+    ]:
+        cursor = None
+        seen = []
+        for _ in range(2):
+            params = {"limit": 2}
+            if cursor:
+                params["cursor"] = cursor
+            page = await client.get("/api/v1/" + url, headers=who, params=params)
+            assert page.status_code == 200, page.text
+            if key == "notifications":
+                assert page.json()["unread_count"] == 3
+            for item in page.json()[key]:
+                assert "body" not in item
+                seen.append(item["id" if key == "notes" else "note_id"])
+            cursor = page.json()["next_cursor"]
+        assert cursor is None and sorted(seen) == sorted(notes)
+    async with manager.accounts.transaction() as conn:
+        await conn.execute(
+            "UPDATE public.spunto_note_share SET expires_at=now()-interval '1 minute' "
+            "WHERE grantee_id=%s AND note_id=%s",
+            (grant["user_id"], notes[0]),
+        )
+    detail = "/api/v1/shared-notes/" + notes[0]
+    assert (await client.get(detail, headers=recipient)).status_code == 404
+    assert (
+        await client.patch(detail, headers=recipient, json={"body": "Too late", "version": 1})
+    ).status_code == 404
+    assert (await client.get("/api/v1/notifications", headers=recipient)).json()[
+        "unread_count"
+    ] == 2
+    assert len((await client.get("/api/v1/shared-notes", headers=recipient)).json()["notes"]) == 2

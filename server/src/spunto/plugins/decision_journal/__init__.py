@@ -166,11 +166,11 @@ async def entry_for_note(ctx, note_id, note=None):
     return None
 
 
-def summary(state, now):
+def summary(state, now, zone=UTC):
     due = state["review_date"]
     status = state["status"]
     if due and status != "closed":
-        today = datetime.fromtimestamp(now / 1000, UTC).date().isoformat()
+        today = datetime.fromtimestamp(now / 1000, zone).date().isoformat()
         date = tr("Review due {date}" if due <= today else "Review on {date}", date=due)
         return f"{tr(status.capitalize())} · {date}"
     return tr(status.capitalize())
@@ -683,6 +683,48 @@ async def review_result(ctx, root, outcome_id, state):
     return {"type": "notes", "ids": [outcome_id, root["id"]]}
 
 
+async def watch_command(ctx, root, source, confirm, source_version):
+    watch = await ctx.storage.records.get("watch", root["id"])
+    current = source["version"]
+    baseline = watch.get("version") if watch else None
+    args = {"note_id": root["id"], "manager": True, "operation": "watch", "source_version": current}
+    if confirm:
+        if source_version != current or confirm not in ("ack", "off"):
+            raise conflict()
+        next_version = current if confirm == "ack" else None
+        if not await ctx.storage.records.compare_and_set(
+            "watch",
+            root["id"],
+            watch,
+            {"version": next_version},
+            note_id=source["id"],
+            key=str(next_version) if next_version else None,
+            source_versions={source["id"]: current, root["id"]: root["version"]},
+        ):
+            raise conflict()
+        return text(tr("Source tracking updated."))
+    items = [{"type": "notes", "ids": [source["id"]]}]
+    if not baseline:
+        items.extend(
+            [
+                text(tr("Show a review item when this source changes.")),
+                action("journal", tr("Track source"), **args, confirm="ack"),
+            ]
+        )
+    else:
+        if baseline != current:
+            items.extend(
+                [
+                    text(tr("This source changed. Your decision and outcomes are unchanged.")),
+                    action("journal", tr("Acknowledge"), **args, confirm="ack"),
+                ]
+            )
+        else:
+            items.append(text(tr("Source is current.")))
+        items.append(action("journal", tr("Stop tracking"), **args, confirm="off"))
+    return {"ui": 1, "items": items}
+
+
 @plugin.command("journal")
 async def journal(
     ctx: Ctx,
@@ -694,6 +736,8 @@ async def journal(
     due=False,
     manager=False,
     operation=None,
+    confirm=None,
+    source_version=None,
     base_version=None,
     review_on="",
 ):
@@ -702,9 +746,11 @@ async def journal(
         entry = await entry_for_note(ctx, note_id)
         if entry is None:
             return text(tr("This decision is unavailable."))
-        state, root, _ = entry
+        state, root, source = entry
         if manager and root["id"] != note_id:
             return text(tr("This decision is unavailable."))
+        if operation == "watch" and source:
+            return await watch_command(ctx, root, source, confirm, source_version)
         if operation == "schedule":
             if base_version is None:
                 return form(
@@ -753,7 +799,10 @@ async def journal(
             state = updated
         elif operation is not None:
             raise ValueError("Unknown journal action.")
-        items = [text(summary(state, ctx.clock())), {"type": "notes", "ids": [state["note_id"]]}]
+        items = [
+            text(summary(state, ctx.clock(), ctx.zone)),
+            {"type": "notes", "ids": [state["note_id"]]},
+        ]
         if outcome_cursor is not None and not isinstance(outcome_cursor, str):
             raise ValueError("Invalid outcome cursor.")
         recent = manager and (outcome_cursor is None or outcome_cursor.startswith("r:"))
@@ -809,6 +858,19 @@ async def journal(
                     **({"manager": True} if manager else {}),
                 )
             )
+        if source:
+            watch = await ctx.storage.records.get("watch", root["id"])
+            baseline = watch.get("version") if watch else None
+            label = (
+                tr("Track source")
+                if not baseline
+                else tr("Review source")
+                if baseline != source["version"]
+                else tr("Tracking source")
+            )
+            items.append(
+                action("journal", label, note_id=root["id"], manager=manager, operation="watch")
+            )
         if manager:
             items.append(
                 action(
@@ -830,10 +892,19 @@ async def journal(
             query=query,
             status=status,
             due=due,
-            today=datetime.fromtimestamp(ctx.clock() / 1000, UTC).date().isoformat(),
+            today=datetime.fromtimestamp(ctx.clock() / 1000, ctx.zone).date().isoformat(),
             cursor=cursor,
         )
-        refs = [{"id": row["id"], "reason": summary(row, ctx.clock())} for row in page["decisions"]]
+        refs = [
+            {
+                "id": row["id"],
+                "reason": summary(row, ctx.clock(), ctx.zone)
+                + (" · " + tr("Review source") if row["source_changed"] else ""),
+            }
+            for row in page["decisions"]
+        ]
+        if due and not cursor:
+            ctx._response_details["due_count"] = page.get("due_count", 0)
         no_matches = bool(query or status or due)
     else:
         page = await ctx.notes.query(view="journal", limit=10, cursor=cursor)
@@ -841,7 +912,7 @@ async def journal(
         for note in page["notes"]:
             entry = await entry_for_note(ctx, note["id"], note)
             if entry:
-                refs.append({"id": note["id"], "reason": summary(entry[0], ctx.clock())})
+                refs.append({"id": note["id"], "reason": summary(entry[0], ctx.clock(), ctx.zone)})
         no_matches = bool(page["notes"])
     items = (
         [{"type": "notes", "items": refs}]

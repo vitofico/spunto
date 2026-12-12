@@ -41,6 +41,7 @@ export function StatusPage() {
   const plugin = (id: string) => catalog.data?.plugins.find((p) => p.id === id);
   const name = (id: string) => plugin(id)?.name ?? humanize(id);
   const data = query.data;
+  const progress = data?.job_progress;
   const ai = data?.ai as
     | {
         enabled: boolean;
@@ -55,22 +56,10 @@ export function StatusPage() {
         }[];
       }
     | undefined;
-  const database = data?.database as
-    | {
-        size_bytes: number;
-        size_kind?: string;
-        notes: number;
-        private_notes: number;
-        trashed_notes: number;
-      }
-    | undefined;
-  const backup = data?.backup as
-    | { last_at?: string | null; age_hours?: number | null; managed?: boolean }
-    | undefined;
-  const jobs = data?.jobs as
-    { plugin_id: string; status: string; count: number }[] | undefined;
-  const plugins = data?.plugins as
-    { id: string; state: string; last_error?: string | null }[] | undefined;
+  const database = data?.database;
+  const backup = data?.backup;
+  const jobs = data?.jobs;
+  const plugins = data?.plugins;
   return (
     <div className={styles.status}>
       <h1>{t("aisettings.server_status")}</h1>
@@ -83,6 +72,11 @@ export function StatusPage() {
           <p className="muted">
             Spunto {String(data?.version)} {t("settingsstatus.database_schema")}{" "}
             {String(data?.schema)}
+            {data?.backend === "sqlite"
+              ? " · SQLite"
+              : data?.backend === "postgres"
+                ? " · PostgreSQL"
+                : ""}
           </p>
           <dl className={styles.counts}>
             {[
@@ -126,6 +120,11 @@ export function StatusPage() {
                   })
                 : t("settingsstatus.no_backup_yet")}
           </p>
+          {!!backup?.incomplete && (
+            <p className="notice" role="status">
+              {t("settingsstatus.incomplete", { count: backup.incomplete })}
+            </p>
+          )}
           <h2>{t("settings.ai")}</h2>
           <p>
             {ai?.enabled
@@ -168,6 +167,40 @@ export function StatusPage() {
                 ? ` · ${pluginDiagnostic(plugin(p.id), p.last_error)}`
                 : ""}
             </p>
+          ))}
+          {progress?.map((item) => (
+            <section key={item.plugin_id}>
+              <h3>{name(item.plugin_id)}</h3>
+              <p>
+                {t("jobs.counts", {
+                  runnable: item.runnable_count,
+                  scheduled: item.scheduled_count,
+                  running: item.running_count,
+                  dead: item.dead_count,
+                })}
+              </p>
+              {item.oldest_runnable_age_seconds !== null && (
+                <p>
+                  {t("jobs.age", {
+                    minutes: Math.floor(item.oldest_runnable_age_seconds / 60),
+                  })}
+                </p>
+              )}
+              <p>
+                {t("jobs.last_success", {
+                  date: item.last_success_at
+                    ? formatWhen(item.last_success_at)
+                    : t("jobs.never"),
+                })}
+              </p>
+              {item.next_retry_at && (
+                <p>
+                  {t("jobs.next_retry", {
+                    date: formatWhen(item.next_retry_at),
+                  })}
+                </p>
+              )}
+            </section>
           ))}
           {jobs?.map((j, i) => (
             <p className={styles.facts} key={i}>

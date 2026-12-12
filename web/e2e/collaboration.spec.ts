@@ -213,9 +213,13 @@ test("workspace selection survives reload while labels, drafts and viewer contro
   await expect(page.getByRole("button", { name: /^Actions for/ })).toHaveCount(
     0,
   );
-  await expect(
-    page.getByRole("link", { name: "studio 1", exact: false }),
-  ).toBeVisible();
+  const studio = page.getByRole("link", {
+    name: "#studio · 1 note",
+    exact: true,
+  });
+  await expect(studio).toBeVisible();
+  await expect(studio).toHaveAttribute("href", "/l/studio");
+  await expect(page.locator('a[href="/l/personal"]')).toHaveCount(0);
   await page.keyboard.press("Control+k");
   await expect(
     page.getByRole("option", { name: "New note", exact: true }),
@@ -241,6 +245,7 @@ test("shared editors autosave without Save, retain typing during an ACK and pres
   const state = await fixture(page);
   state.editor();
   await page.goto(`/shared/n/${note.id}?workspace_id=other-space`);
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
   const editor = page.getByLabel("Note text");
   const resume = state.pauseNextSave();
   try {
@@ -288,13 +293,16 @@ test("shared-note viewers cannot edit; editors save through the shared API and r
   await expect(page.getByRole("textbox")).toHaveCount(0);
   state.editor();
   await page.reload();
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
   await page.getByLabel("Note text").fill("My collaboration edit");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
   await expect(page.getByRole("main").getByRole("status")).toHaveText("Saved");
   expect(state.writes).toEqual(["/api/v1/shared-notes/" + note.id]);
   state.conflict();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
   await page.getByLabel("Note text").fill("Conflicting collaboration edit");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Review conflicting edits" }),
   ).toBeVisible();
@@ -308,7 +316,7 @@ test("shared-note viewers cannot edit; editors save through the shared API and r
     page.getByRole("link", { name: "Open preserved edit" }),
   ).toHaveAttribute("href", /workspace_id=other-space/);
   await expect(
-    page.getByRole("button", { name: "Save", exact: true }),
+    page.getByRole("button", { name: "Done", exact: true }),
   ).toBeDisabled();
 });
 

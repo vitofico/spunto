@@ -16,6 +16,7 @@ import {
   useWorkspaceRole,
 } from "../lib";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
+import { NoteAudience } from "../features/NoteAudience";
 import { ShareNote } from "../features/Collaboration";
 import { Editor, sourceOffset } from "../components/core/Editor";
 import { NoteDiff } from "../components/core/NoteDiff";
@@ -66,6 +67,36 @@ function Back() {
     </Link>
   );
 }
+// Evidence numbers blank-line-separated Markdown paragraphs. A heading and
+// prose on consecutive lines can render as two siblings within one paragraph.
+export function relatedBlock(
+  content: HTMLElement,
+  body: string,
+  paragraph: number,
+  range?: [number, number],
+) {
+  const paragraphs = body.split(/\n\s*\n/);
+  const source = paragraphs[paragraph - 1];
+  if (!source) return;
+  const [offset, length] = Array.isArray(range) ? range : [0, 0];
+  const text =
+    offset >= 0 && length > 0 ? source.slice(offset, offset + length) : source;
+  const normalize = (s: string) =>
+    s.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[\s\p{P}\p{S}]+/gu, "");
+  const target = normalize(text);
+  const blocks = Array.from(content.children);
+  if (target) {
+    const matches = blocks.filter((block) =>
+      normalize(block.textContent ?? "").includes(target),
+    );
+    if (matches.length === 1) return matches[0];
+    const prior = paragraphs
+      .slice(0, paragraph - 1)
+      .filter((p) => normalize(p).includes(target)).length;
+    if (matches[prior]) return matches[prior];
+  }
+  if (blocks.length === paragraphs.length) return blocks[paragraph - 1];
+}
 type Choice = { label: string; run: () => Promise<void>; primary?: boolean };
 /** "Edited on two devices": the saved text against the other version, and three ways out. */
 function Conflict({
@@ -73,11 +104,15 @@ function Conflict({
   mine,
   mineName,
   choices,
+  loadError,
+  onRetry,
 }: {
   saved: string | null;
   mine: string;
   mineName: "yours" | "this copy";
   choices: Choice[];
+  loadError?: string | null;
+  onRetry?: () => void;
 }) {
   useLanguage();
   const [comparing, setComparing] = useState(false);
@@ -100,7 +135,17 @@ function Conflict({
       </p>
       {comparing &&
         (saved === null ? (
-          <p className="muted">{t("note.opening_the_saved_version")}</p>
+          <p
+            className={loadError ? "error" : "muted"}
+            role={loadError ? "alert" : "status"}
+          >
+            {loadError ?? t("note.opening_the_saved_version")}{" "}
+            {loadError && (
+              <button className="button" onClick={onRetry}>
+                {t("app.try_again")}
+              </button>
+            )}
+          </p>
         ) : (
           <>
             <p className="diff-legend">
@@ -126,7 +171,11 @@ function Conflict({
                     try {
                       await choice.run();
                     } catch (reason) {
-                      setError(failure(reason));
+                      setError(
+                        reason instanceof Error && !(reason instanceof ApiError)
+                          ? reason.message
+                          : failure(reason),
+                      );
                     } finally {
                       setBusy(false);
                     }
@@ -168,21 +217,41 @@ function History({ note, revisions }: { note: Note; revisions: Revision[] }) {
               <button
                 className="button"
                 onClick={async (e) => {
-                  if (
-                    !(await confirm({
-                      opener: e.currentTarget,
-                      title: t("note.restore_this_version"),
-                      body: t("note.the_current_text_stays_in_history"),
-                      confirmLabel: t("note.restore"),
-                    }))
-                  )
-                    return;
                   try {
-                    await api.restoreRevision(note.id, revision.version);
+                    const opener = e.currentTarget;
+                    const current = await api.note(note.id);
+                    if (
+                      !(await confirm({
+                        opener,
+                        title: t("note.restore_this_version"),
+                        body: (
+                          <>
+                            <p>{t("note.the_current_text_stays_in_history")}</p>
+                            <NoteDiff
+                              before={current.body}
+                              after={revision.body}
+                            />
+                          </>
+                        ),
+                        confirmLabel: t("note.restore"),
+                      }))
+                    )
+                      return;
+                    await api.restoreRevision(
+                      note.id,
+                      revision.version,
+                      current.version,
+                    );
                     await invalidateContent();
                     toast.show({ message: t("note.version_restored") });
                   } catch (error) {
-                    toast.show({ message: failure(error) });
+                    if (
+                      error instanceof ApiError &&
+                      (error.status === 409 || error.status === 412)
+                    ) {
+                      await invalidateContent();
+                      toast.show({ message: t("recovery.restore_changed") });
+                    } else toast.show({ message: failure(error) });
                   }
                 }}
               >
@@ -228,13 +297,41 @@ function NoteEditor({ note }: { note: NoteDetail }) {
   );
   const toolsAllowed =
     role === "owner" && !trashed && !editing && !linkDraftBlocked && online;
+  const [reviewCopy, setReviewCopy] = useState<Note | null>(null);
+  const reviewDraft = useRef(draft.body);
+  reviewDraft.current = draft.body;
   const [reviewBase, setReviewBase] = useState<Note | null>(null);
+  const [compareError, setCompareError] = useState<string | null>(null);
+  const [compareAttempt, setCompareAttempt] = useState(0);
   const flag = useNoteFlag();
   const toast = useToast();
   const [confirm, dialog] = useConfirm();
   const links = useNoteLinks(note);
   const historyRef = useRef<HTMLDetailsElement>(null);
-  const showHistory = new URLSearchParams(useSearch()).get("history") === "1";
+  const article = useRef<HTMLDivElement>(null);
+  const params = new URLSearchParams(useSearch());
+  const paragraph = Number(params.get("paragraph"));
+  const revision = Number(params.get("revision"));
+  useEffect(() => {
+    if (
+      !Number.isSafeInteger(paragraph) ||
+      paragraph < 1 ||
+      revision !== note.version ||
+      draft.dirty ||
+      editing
+    )
+      return;
+    const content = article.current?.querySelector<HTMLElement>(".note-body");
+    const block =
+      content &&
+      relatedBlock(content, note.body, paragraph, history.state?.passageRange);
+    if (block instanceof HTMLElement) {
+      block.tabIndex = -1;
+      block.focus({ preventScroll: true });
+      block.scrollIntoView?.({ block: "center" });
+    }
+  }, [paragraph, revision, note.version, note.id, draft.dirty, editing]);
+  const showHistory = params.get("history") === "1";
   const [historyOpen, setHistoryOpen] = useState(showHistory);
   const revisions = useHistory(note.id, historyOpen);
   const labelChanges = (note.suggestions ?? []).filter(
@@ -257,25 +354,58 @@ function NoteEditor({ note }: { note: NoteDetail }) {
     if (draft.state === "saving") setEverSaved(true);
   }, [draft.state]);
   useEffect(() => {
+    setReviewCopy(null);
     if (!draft.conflict) {
       setReviewBase(null);
       return;
     }
     let cancelled = false;
+    setCompareError(null);
     void api.note(note.id).then(
       (latest) => {
         if (!cancelled) setReviewBase(latest);
       },
-      () => {},
+      (error) => {
+        if (!cancelled) setCompareError(failure(error));
+      },
     );
     return () => {
       cancelled = true;
     };
-  }, [draft.conflict, note.id]);
+  }, [draft.conflict, note.id, compareAttempt]);
   const copyId =
     draft.conflict && draft.conflict !== note.id ? draft.conflict : null;
+  const checkedReview = async () => {
+    const [latest, copy] = await Promise.all([
+      api.note(note.id),
+      copyId ? api.note(copyId) : undefined,
+    ]);
+    if (
+      !reviewBase ||
+      latest.version !== reviewBase.version ||
+      latest.body !== reviewBase.body ||
+      reviewDraft.current !== draft.body ||
+      (copy && copy.version !== (reviewCopy?.version ?? 1))
+    ) {
+      setReviewBase(latest);
+      setReviewCopy(copy ?? null);
+      throw new Error(
+        t("sharednotes.the_saved_note_changed_again_review_its_latest"),
+      );
+    }
+    return { latest: reviewBase, copy };
+  };
   const trashCopy = async (id: string) => {
-    await api.flags(id, { trashed: true });
+    // A generated copy starts at v1. Preserve it if someone has edited it.
+    try {
+      await api.flags(id, { trashed: true }, 1);
+    } catch (error) {
+      toast.show({
+        message: failure(error),
+        actionLabel: t("slots.open"),
+        onAction: () => navigate("/n/" + id),
+      });
+    }
     await invalidateContent();
   };
   // Replacing keeps App's history depth marker (history.state) on the entry.
@@ -334,6 +464,7 @@ function NoteEditor({ note }: { note: NoteDetail }) {
           label: note.private
             ? t("note.let_ai_and_agents_read_it")
             : t("note.make_private"),
+          hint: t("note.private_notes_stay_out_of_ai_and_agent"),
           onSelect: () =>
             void api
               .flags(note.id, { private: !note.private })
@@ -380,6 +511,7 @@ function NoteEditor({ note }: { note: NoteDetail }) {
             </span>
           )}
           <Provenance note={note} />
+          <NoteAudience privateNote={note.private} />
         </div>
         <div className="row note-tools">
           <ShareNote id={note.id} />
@@ -413,9 +545,29 @@ function NoteEditor({ note }: { note: NoteDetail }) {
       {note.conflict_of && !trashed && (
         <CopyConflict note={note} original={note.conflict_of} />
       )}
+      {draft.alternate && (
+        <button
+          className="button"
+          type="button"
+          disabled={draft.state === "saving"}
+          onClick={draft.alternate}
+        >
+          {t("draft.alternate")}
+        </button>
+      )}
+      {draft.conflict && reviewCopy && reviewCopy.version > 1 && (
+        <section className="notice">
+          <Link href={"/n/" + reviewCopy.id}>
+            {t("sharednotes.open_preserved_edit")}
+          </Link>
+          <NoteDiff before={draft.body} after={reviewCopy.body} />
+        </section>
+      )}
       {draft.conflict && (
         <Conflict
           saved={reviewBase?.body ?? null}
+          loadError={compareError}
+          onRetry={() => setCompareAttempt((value) => value + 1)}
           mine={draft.body}
           mineName="yours"
           choices={[
@@ -423,37 +575,52 @@ function NoteEditor({ note }: { note: NoteDetail }) {
               label: t("note.keep_mine"),
               primary: true,
               run: async () => {
-                const latest = await api.note(note.id);
+                const { latest, copy } = await checkedReview();
                 if (!draft.resumeReviewed(latest))
                   throw new Error(t("note.keep_this_page_open_and_try_again"));
                 if (!(await draft.save())) return;
-                if (copyId) await trashCopy(copyId);
+                if (copy && copy.version === 1) await trashCopy(copy.id);
               },
             },
             {
               label: t("note.keep_saved"),
               run: async () => {
-                const latest = await api.note(note.id);
+                const { latest, copy } = await checkedReview();
                 if (!draft.discard(latest))
                   throw new Error(t("note.keep_this_page_open_and_try_again"));
                 setEditing(false);
-                if (copyId) await trashCopy(copyId);
+                if (copy && copy.version === 1) await trashCopy(copy.id);
               },
             },
             {
               label: t("review.keep_both"),
               run: async () => {
+                const { latest, copy } = await checkedReview();
                 let kept: string;
-                if (copyId) {
-                  const copy = await api.note(copyId);
-                  if (copy.body !== draft.body)
-                    await api.updateNote(copyId, draft.body, copy.version);
+                if (
+                  copyId &&
+                  copy &&
+                  (copy.version === 1 || copy.body === draft.body)
+                ) {
+                  if (copy.body !== draft.body) {
+                    await api.updateNote(
+                      copyId,
+                      draft.body,
+                      copy.version,
+                      createIdempotencyKey(),
+                    );
+                  }
                   kept = copyId;
                 } else
                   kept = (
-                    await api.createNote(draft.body, createIdempotencyKey())
+                    await api.createNote(
+                      draft.body,
+                      createIdempotencyKey(),
+                      undefined,
+                      note.private,
+                    )
                   ).id;
-                draft.discard(await api.note(note.id));
+                draft.discard(latest);
                 setEditing(false);
                 await invalidateContent();
                 toast.show({
@@ -490,6 +657,7 @@ function NoteEditor({ note }: { note: NoteDetail }) {
         />
       ) : (
         <div
+          ref={article}
           className={trashed ? undefined : "note-read"}
           onClick={(e) => {
             const target = e.target as HTMLElement;
@@ -599,20 +767,45 @@ function CopyConflict({ note, original }: { note: Note; original: string }) {
   const [, navigate] = useLocation();
   const toast = useToast();
   const [saved, setSaved] = useState<Note | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let cancelled = false;
+    setLoadError(null);
     void api.note(original).then(
       (value) => {
         if (!cancelled) setSaved(value);
       },
-      () => {},
+      (error) => {
+        if (!cancelled) setLoadError(failure(error));
+      },
     );
     return () => {
       cancelled = true;
     };
-  }, [original]);
+  }, [original, attempt]);
+  const reviewed = async () => {
+    const [latest, copy] = await Promise.all([
+      api.note(original),
+      api.note(note.id),
+    ]);
+    if (
+      !saved ||
+      latest.version !== saved.version ||
+      latest.body !== saved.body ||
+      copy.version !== note.version ||
+      copy.body !== note.body
+    ) {
+      setSaved(latest);
+      await invalidateContent();
+      throw new Error(
+        t("sharednotes.the_saved_note_changed_again_review_its_latest"),
+      );
+    }
+    return saved;
+  };
   const settle = async (message: string) => {
-    await api.flags(note.id, { trashed: true });
+    await api.flags(note.id, { trashed: true }, note.version);
     await invalidateContent();
     navigate("/n/" + original, { replace: true, state: history.state });
     toast.show({
@@ -628,6 +821,8 @@ function CopyConflict({ note, original }: { note: Note; original: string }) {
   return (
     <Conflict
       saved={saved?.body ?? null}
+      loadError={loadError}
+      onRetry={() => setAttempt((value) => value + 1)}
       mine={note.body}
       mineName="this copy"
       choices={[
@@ -635,14 +830,22 @@ function CopyConflict({ note, original }: { note: Note; original: string }) {
           label: t("note.keep_this_copy"),
           primary: true,
           run: async () => {
-            const latest = await api.note(original);
-            await api.updateNote(original, note.body, latest.version);
+            const latest = await reviewed();
+            await api.updateNote(
+              original,
+              note.body,
+              latest.version,
+              createIdempotencyKey(),
+            );
             await settle(t("note.kept_this_copy_it_moved_into_the_original"));
           },
         },
         {
           label: t("note.keep_the_original"),
-          run: () => settle(t("note.copy_moved_to_trash")),
+          run: async () => {
+            await reviewed();
+            await settle(t("note.copy_moved_to_trash"));
+          },
         },
         {
           label: t("review.keep_both"),

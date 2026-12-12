@@ -28,7 +28,7 @@ additionalProperties = false
 [settings.properties.language]
 title = "Spoken language"
 type = "string"
-enum = ["auto", "it", "en"]
+enum = ["auto", "it", "en", "fr", "de", "es"]
 default = "auto"
 [settings.properties.keep_link]
 title = "Keep the recording in the note"

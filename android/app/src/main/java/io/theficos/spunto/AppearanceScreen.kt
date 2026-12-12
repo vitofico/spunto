@@ -39,7 +39,7 @@ internal fun applyWindowNightMode(context:Context,mode:String) {
 }
 
 /** 05 §8.4 (R24): compact theme cards and "Only on this phone"; mode, pure black and wallpaper colours; the reading face and size. */
-@Composable fun AppearanceScreen(theme:String,mode:String,black:Boolean,wallpaper:Boolean,onTheme:(String)->Unit,onMode:(String)->Unit,onBlack:(Boolean)->Unit,onWallpaper:(Boolean)->Unit,themeOverride:Boolean=true,onUseInstance:(()->Unit)?=null,catalog:ThemeCatalog=ThemeCatalog(builtInThemeCards,false),accent:String?=null,onAccent:((String?)->Unit)?=null,instanceName:String=defaultTheme.name,readingFace:String="serif",readingSize:String="M",onReadingFace:(String)->Unit={},onReadingSize:(String)->Unit={},backgroundStyle:String="woodgrain",onBackgroundStyle:(String)->Unit={},compactCapture:Boolean=false,onCompactCapture:(Boolean)->Unit={}) {
+@Composable fun AppearanceScreen(theme:String,mode:String,black:Boolean,wallpaper:Boolean,onTheme:(String)->Unit,onMode:(String)->Unit,onBlack:(Boolean)->Unit,onWallpaper:(Boolean)->Unit,themeOverride:Boolean=true,onUseInstance:(()->Unit)?=null,catalog:ThemeCatalog=ThemeCatalog(builtInThemeCards,false),accent:String?=null,onAccent:((String?)->Unit)?=null,instanceName:String=defaultTheme.name,readingFace:String="serif",readingSize:String="M",onReadingFace:(String)->Unit={},onReadingSize:(String)->Unit={},backgroundStyle:String="woodgrain",onBackgroundStyle:(String)->Unit={},compactCapture:Boolean=false,onCompactCapture:(Boolean)->Unit={},dailyEntrySettings:(@Composable ()->Unit)?=null,writingOptions:(@Composable ()->Unit)?=null) {
  val resources=LocalContext.current.resources
  val dark=mode=="dark" || mode=="system" && isSystemInDarkTheme()
  val selectedCard=catalog.cards.firstOrNull { it.id==theme && it.available }
@@ -79,6 +79,7 @@ internal fun applyWindowNightMode(context:Context,mode:String) {
     }
    }
   }
+  dailyEntrySettings?.let {settings -> item {settings()} }
   item {
    SettingsSection(resources.getString(R.string.settings_theme))
    if(selectedCard?.retired==true) Text(resources.getString(R.string.settings_using_theme,selectedCard.name),Modifier.padding(horizontal=SpuntoSpacing.s20),style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -113,6 +114,7 @@ internal fun applyWindowNightMode(context:Context,mode:String) {
   }
   item {
    SettingsSection(resources.getString(R.string.settings_reading))
+   Text(resources.getString(R.string.local_open_note),Modifier.padding(horizontal=SpuntoSpacing.s20),style=MaterialTheme.typography.bodySmall)
    AppearanceGroup {
     Text(resources.getString(R.string.settings_face),Modifier.padding(start=SpuntoSpacing.s16,end=SpuntoSpacing.s16,top=SpuntoSpacing.s12),style=MaterialTheme.typography.bodyLarge)
     Segmented(listOf("serif" to resources.getString(R.string.settings_serif),"sans" to resources.getString(R.string.settings_sans)),normalizedReadingFace(readingFace),onReadingFace)
@@ -122,6 +124,7 @@ internal fun applyWindowNightMode(context:Context,mode:String) {
    }
    Text(resources.getString(R.string.settings_a_thought_worth_keeping_in_your_own),Modifier.padding(horizontal=SpuntoSpacing.s20,vertical=SpuntoSpacing.s16),style=spuntoType(readingFace,readingSize).reading)
   }
+  if(writingOptions!=null) item { writingOptions() }
  }
 }
 

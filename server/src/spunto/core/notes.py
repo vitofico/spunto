@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import builtins
 import hashlib
 import json
 import re
@@ -12,7 +13,9 @@ import aiosqlite
 
 from spunto.api.errors import Problem
 from spunto.auth.tokens import Principal
+from spunto.core import label_queries
 from spunto.core.merge import merge
+from spunto.core.plugin_search import search_extra
 from spunto.core.text import fold, label_key, labels, rewrite_labels, search_query, title_of
 from spunto.core.text import set_labels as apply_labels
 from spunto.store.db import Store, now_ms
@@ -113,7 +116,7 @@ class Notes:
         if not self.principal.writable:
             raise Problem(403, "read_only_token", "This token is read-only.")
 
-    def _visibility(self, alias: str = "n") -> tuple[str, list]:
+    def _visibility(self, alias: str = "n") -> tuple[str, builtins.list]:
         conditions, args = [], []
         if not self.principal.private_ok:
             conditions.append(f"{alias}.private=0")
@@ -141,7 +144,7 @@ class Notes:
 
     async def _serialize_many(
         self, conn, rows, *, render: bool = False, include_plugins: bool = True
-    ) -> list[dict]:
+    ) -> builtins.list[dict]:
         if not rows:
             return []
         ids = [row["id"] for row in rows]
@@ -188,7 +191,12 @@ class Notes:
                 "AND p.switch='on' ORDER BY p.position,a.plugin_id,a.kind",
                 ids,
             ):
-                annotations[annotation["note_id"]].append(annotation)
+                annotations[annotation["note_id"]].append(
+                    {**dict(annotation), "payload": json.loads(annotation["payload"])}
+                )
+        visible_ids = await self._visible_reference_ids(
+            conn, [item["payload"] for group in annotations.values() for item in group]
+        )
         results = []
         for row in rows:
             source = {"kind": row["source_kind"], "ref": row["source_ref"]}
@@ -252,7 +260,7 @@ class Notes:
                     if meta:
                         continue
                     meta = True
-                item["payload"] = await self._visible_components(conn, json.loads(item["payload"]))
+                item["payload"] = self._filter_components(item["payload"], visible_ids)
                 if item["payload"] is None:
                     continue
                 if render:
@@ -283,29 +291,56 @@ class Notes:
 
         return results
 
+    @staticmethod
+    def _references(payload):
+        if isinstance(payload, list):
+            for item in payload:
+                yield from Notes._references(item)
+        elif isinstance(payload, dict):
+            if payload.get("type") == "notes":
+                for item in payload.get("ids", payload.get("items", [])):
+                    yield item if isinstance(item, str) else item.get("id")
+            else:
+                for value in payload.values():
+                    yield from Notes._references(value)
+
+    async def _visible_reference_ids(self, conn, payload):
+        from itertools import batched
+
+        visibility, args = self._visibility()
+        visible = set()
+        for ids in batched(set(self._references(payload)), 400, strict=False):
+            rows = await conn.execute_fetchall(
+                f"SELECT n.id FROM note n WHERE ({visibility}) AND n.trashed_at IS NULL "  # noqa: S608
+                + "AND n.id IN ("
+                + ",".join("?" for _ in ids)
+                + ")",
+                [*args, *ids],
+            )
+            visible.update(row["id"] for row in rows)
+        return visible
+
     async def _visible_components(self, conn, payload):
+        return self._filter_components(payload, await self._visible_reference_ids(conn, payload))
+
+    def _filter_components(self, payload, visible_ids):
         if isinstance(payload, list):
             return [
                 result
                 for item in payload
-                if (result := await self._visible_components(conn, item)) is not None
+                if (result := self._filter_components(item, visible_ids)) is not None
             ]
         if not isinstance(payload, dict):
             return payload
         if payload.get("type") == "notes":
             key = "ids" if "ids" in payload else "items"
-            visible = []
-            for item in payload.get(key, []):
-                note_id = item if isinstance(item, str) else item.get("id")
-                try:
-                    await self._row(conn, note_id)
-                except Problem as exc:
-                    if exc.status != 404:
-                        raise
-                    continue
-                visible.append(item)
+            visible = [
+                item
+                for item in payload.get(key, [])
+                if (item if isinstance(item, str) else item.get("id")) in visible_ids
+            ]
             return {**payload, key: visible} if visible else None
-        return {key: await self._visible_components(conn, value) for key, value in payload.items()}
+        return {key: self._filter_components(value, visible_ids) for key, value in payload.items()}
 
     async def _index(self, conn, row) -> None:
         prior = await conn.execute_fetchall(
@@ -322,22 +357,19 @@ class Notes:
                     (label.key, label.path, now_ms()),
                 )
                 await conn.execute(
-                    "INSERT OR IGNORE INTO note_label SELECT ?,id FROM label WHERE key=?",
+                    "INSERT OR IGNORE INTO note_label(note_id,label_id) "
+                    "SELECT ?,id FROM label WHERE key=?",
                     (row["id"], label.key),
                 )
         await conn.execute("DELETE FROM note_fts WHERE rowid=?", (row["fts_id"],))
-        extra = await conn.execute_fetchall(
-            "SELECT t.text FROM note_text t JOIN plugin p ON p.id=t.plugin_id "
-            "WHERE t.note_id=? AND p.state='enabled' AND p.switch='on' ORDER BY p.position",
-            (row["id"],),
-        )
+        extra = await search_extra(conn, row["id"])
         await conn.execute(
             "INSERT INTO note_fts(rowid,title,body,extra) VALUES (?,?,?,?)",
             (
                 row["fts_id"],
                 fold(row["title"]),
                 fold(row["body"]),
-                fold("\n".join(r[0] for r in extra)),
+                extra,
             ),
         )
         attachment_ids = set(re.findall(r"/a/([0-9a-fA-F-]{36})(?![0-9a-fA-F-])", row["body"]))
@@ -361,7 +393,8 @@ class Notes:
         await conn.execute("DELETE FROM note_attachment WHERE note_id=?", (row["id"],))
         for attachment_id in attachment_ids:
             await conn.execute(
-                "INSERT OR IGNORE INTO note_attachment SELECT ?,id FROM attachment WHERE id=?",
+                "INSERT OR IGNORE INTO note_attachment(note_id,attachment_id) "
+                "SELECT ?,id FROM attachment WHERE id=?",
                 (row["id"], attachment_id),
             )
             if attachment_id not in prior_attachments:
@@ -393,7 +426,9 @@ class Notes:
                     (row["id"], previous[0]["version"]),
                 )
         await conn.execute(
-            "INSERT INTO note_revision VALUES (?,?,?,?,?,?)",
+            "INSERT INTO note_revision(note_id,version,body,change_kind,changed_by,"
+            "changed_at) "
+            "VALUES (?,?,?,?,?,?)",
             (row["id"], row["version"], row["body"], kind, self.principal.id, row["updated_at"]),
         )
 
@@ -656,7 +691,8 @@ class Notes:
                 )
             if op_id:
                 await conn.execute(
-                    "INSERT INTO applied_op VALUES (?,?,?,?)",
+                    "INSERT INTO applied_op(credential_id,op_id,result,applied_at) "
+                    "VALUES (?,?,?,?)",
                     (operation_owner, op_id, json.dumps(result), now),
                 )
             return result
@@ -698,68 +734,94 @@ class Notes:
                 conn, row, row["body"], "adopt", changes={"machine": 0}, coalesce=False
             )
 
-    async def edit(self, id: str, body: str, base_version: int) -> dict:
+    async def _edit_base(self, conn, row, incoming, version, *, restore=False):
+        if version > row["version"] and not restore:
+            raise Problem(409, "resync_required", "Reconcile after the server restore.")
+        if version >= row["version"] or incoming == row["body"]:
+            return None
+        rows = await conn.execute_fetchall(
+            "SELECT body FROM note_revision WHERE note_id=? AND version=?", (row["id"], version)
+        )
+        return rows[0][0] if rows else None
+
+    @staticmethod
+    async def _merge_body(row, incoming, version, ancestor):
+        """None explicitly requests a preserved copy. Never approximate a missing base."""
+        if version == row["version"] or incoming == row["body"]:
+            return incoming
+        if ancestor is None:
+            return None
+        merged = await asyncio.to_thread(merge, ancestor, row["body"], incoming)
+        return merged if merged is not None and len(merged) <= MAX_BODY else None
+
+    def _operation(self, kind, key, *args):
+        if not key:
+            return None
+        actor = self.principal.id
+        if self.principal.kind == "session":
+            actor = self.principal.user_id or "local"
+        # The scoped database already isolates workspaces. Keep direct shares distinct.
+        path = "shared" if getattr(self.store, "shared_note_id", None) else "direct"
+        scope = f"{kind}:{path}:{self.principal.kind}:{actor}"
+        return scope, key, hashlib.sha256(json.dumps(args).encode()).hexdigest()
+
+    @staticmethod
+    async def _receipt(conn, operation):
+        if operation:
+            receipts = await conn.execute_fetchall(
+                "SELECT result FROM applied_op WHERE credential_id=? AND op_id=?", operation[:2]
+            )
+            if receipts:
+                prior = json.loads(receipts[0][0])
+                if prior["digest"] != operation[2]:
+                    raise Problem(409, "idempotency_mismatch", "The request ID was already used.")
+                return prior["outcome"]
+        return None
+
+    @staticmethod
+    async def _record(conn, operation, result):
+        if operation:
+            outcome = {
+                k: result[k]
+                for k in ("id", "version", "conflict", "conflict_id", "merged")
+                if k in result
+            }
+            await conn.execute(
+                "INSERT INTO applied_op(credential_id,op_id,result,applied_at) VALUES (?,?,?,?)",
+                (
+                    *operation[:2],
+                    json.dumps({"digest": operation[2], "outcome": outcome}),
+                    now_ms(),
+                ),
+            )
+
+    async def edit(self, id: str, body: str, base_version: int, *, request_id=None) -> dict:
         self._write_allowed()
         _body(body, allow_empty=True)
+        operation = self._operation("edit", request_id, id, body, base_version)
         while True:
             async with self.store.read() as conn:
                 snapshot = await self._row(conn, id)
-                if base_version > snapshot["version"]:
-                    raise Problem(
-                        409,
-                        "resync_required",
-                        "The server has an older version; reconcile after its restore.",
-                    )
-                ancestors = (
-                    await conn.execute_fetchall(
-                        "SELECT body FROM note_revision WHERE note_id=? AND version=?",
-                        (id, base_version),
-                    )
-                    if base_version < snapshot["version"]
-                    else []
-                )
-            merged = (
-                body
-                if base_version == snapshot["version"] or body == snapshot["body"]
-                else await asyncio.to_thread(merge, ancestors[0][0], snapshot["body"], body)
-                if ancestors
-                else None
-            )
-            # A clean merge can exceed the per-note budget; preserve each valid full body.
-            if merged is not None and len(merged) > MAX_BODY:
-                merged = None
+                ancestor = await self._edit_base(conn, snapshot, body, base_version)
+            merged = await self._merge_body(snapshot, body, base_version, ancestor)
             async with self.store.write() as conn:
                 row = await self._row(conn, id)
+                prior = await self._receipt(conn, operation)
+                if prior:
+                    if prior.get("conflict"):
+                        await self._row(conn, prior["conflict_id"])
+                        return {**prior, "replayed": True}
+                    # Acknowledge without applying the edit again. Always return a
+                    # currently visible representation, even after later edits.
+                    return {
+                        **await self._serialize(conn, row),
+                        **({"merged": True} if prior.get("merged") else {}),
+                    }
                 if row["version"] != snapshot["version"]:
                     continue
-                if merged is not None:
-                    result = await self._update(
-                        conn, row, merged, "edit" if base_version == row["version"] else "merge"
-                    )
-                    if base_version < snapshot["version"]:
-                        result["merged"] = True
-                    return result
-                copy = await self._insert(
-                    conn,
-                    body,
-                    str(uuid.uuid7()),
-                    row["created_at"],
-                    {
-                        "kind": row["source_kind"],
-                        "ref": row["source_ref"],
-                        "url": row["source_url"],
-                    },
-                    bool(row["private"]),
-                    origin=row["origin"],
-                    conflict_of=id,
-                )
-                # Commit the preserved incoming text before returning HTTP 409.
-                return {
-                    "conflict": True,
-                    "conflict_id": copy["id"],
-                    "version": row["version"],
-                    "note": copy,
-                }
+                result = await self._commit_edit(conn, row, body, base_version, merged)
+                await self._record(conn, operation, result)
+                return result
 
     async def edit_in_transaction(
         self, conn, id, body, base_version, *, restore=False, machine=False, coalesce=True
@@ -767,27 +829,24 @@ class Notes:
         """Sync stores both the domain result and the receipt in this transaction."""
         _body(body, allow_empty=True)
         row = await self._row(conn, id, include_trashed=restore)
-        current = row["version"]
-        if base_version > current and not restore:
-            raise Problem(409, "resync_required", "Reconcile after the server restore.")
-        ancestors = (
-            await conn.execute_fetchall(
-                "SELECT body FROM note_revision WHERE note_id=? AND version=?",
-                (id, base_version),
-            )
-            if base_version < current
-            else []
+        ancestor = await self._edit_base(conn, row, body, base_version, restore=restore)
+        merged = await self._merge_body(row, body, base_version, ancestor)
+        return await self._commit_edit(
+            conn,
+            row,
+            body,
+            base_version,
+            merged,
+            restore=restore,
+            machine=machine,
+            coalesce=coalesce,
         )
-        merged = (
-            body
-            if base_version == current or body == row["body"]
-            else (
-                await asyncio.to_thread(merge, ancestors[0][0], row["body"], body)
-                if ancestors
-                else None
-            )
-        )
-        if merged is not None and len(merged) <= MAX_BODY:
+
+    async def _commit_edit(
+        self, conn, row, body, base_version, merged, *, restore=False, machine=False, coalesce=True
+    ):
+        id, current = row["id"], row["version"]
+        if merged is not None:
             result = await self._update(
                 conn, row, merged, "edit" if base_version == current else "merge", coalesce=coalesce
             )
@@ -808,24 +867,112 @@ class Notes:
         return {"conflict": True, "conflict_id": copy["id"], "version": current, "note": copy}
 
     async def append(
-        self, id: str, text: str, expected_version: int | None = None, separator: str = "paragraph"
+        self,
+        id: str,
+        text: str,
+        expected_version: int | None = None,
+        separator: str = "paragraph",
+        *,
+        request_id: str | None = None,
     ) -> dict:
         self._write_allowed()
         if not text:
             raise Problem(422, "validation_failed", "text must not be empty.")
         async with self.store.write() as conn:
             row = await self._row(conn, id)
+            if request_id:
+                # A separate namespace keeps create and append identifiers independent.
+                owner = "append:" + self.principal.id
+                fingerprint = hashlib.sha256(
+                    json.dumps([id, text, separator, expected_version]).encode()
+                ).hexdigest()
+                prior = await conn.execute_fetchall(
+                    "SELECT result FROM applied_op WHERE credential_id=? AND op_id=?",
+                    (owner, request_id),
+                )
+                if prior:
+                    receipt = json.loads(prior[0][0])
+                    if receipt["fingerprint"] != fingerprint:
+                        raise Problem(
+                            409, "id_conflict", "This request_id belongs to another append."
+                        )
+                    return {"id": id, "version": receipt["version"]}
             if expected_version is not None and expected_version != row["version"]:
                 raise Problem(
                     409,
                     "version_conflict",
                     f"That note is now version {row['version']}; read it and retry.",
                 )
-            return await self._update(
+            result = await self._update(
                 conn, row, row["body"] + ("\n" if separator == "line" else "\n\n") + text, "append"
             )
+            if request_id:
+                await conn.execute(
+                    "INSERT INTO applied_op(credential_id,op_id,result,applied_at) "
+                    "VALUES (?,?,?,?)",
+                    (
+                        owner,
+                        request_id,
+                        json.dumps({"fingerprint": fingerprint, "version": result["version"]}),
+                        now_ms(),
+                    ),
+                )
+            return result
 
-    async def set_labels(self, id: str, add: list[str], remove: list[str]) -> dict:
+    async def daily_entry(self, entry_id: str, day: date, captured_at: datetime, text: str):
+        """One running note per workspace, account and client-selected local day."""
+        self._write_allowed()
+        if not self.principal.owner:
+            raise Problem(403, "owner_required", "Use a session or paired device.")
+        stamp = int(captured_at.timestamp() * 1000)
+        if (
+            stamp < 0
+            or stamp > now_ms() + 86_400_000
+            or (captured_at.date() - day).days not in (0, 1)
+            or not text.strip()
+            or len(text) > 20_000
+        ):
+            raise Problem(422, "validation_failed", "Check the entry text, day and time.")
+        actor = self.principal.user_id or "local"
+        key = f"daily:{actor}:{day.isoformat()}"
+        operation = (
+            f"daily:{actor}",
+            entry_id,
+            hashlib.sha256(
+                json.dumps([day.isoformat(), captured_at.isoformat(), text]).encode()
+            ).hexdigest(),
+        )
+        async with self.store.write() as conn:
+            prior = await self._receipt(conn, operation)
+            if prior:
+                await self._row(conn, prior["id"], include_trashed=True)
+                return prior
+            # Reserve a namespace in the unique origin key, separate from import plugins.
+            rows = await conn.execute_fetchall("SELECT id FROM note WHERE import_key=?", (key,))
+            entry = f"{captured_at.isoformat(timespec='seconds')}\n\n{text}"
+            if rows:
+                row = await self._row(conn, rows[0][0], include_trashed=True)
+                if row["trashed_at"] is not None:
+                    raise Problem(409, "daily_note_unavailable", "Restore the daily note first.")
+                result = await self._update(
+                    conn, row, row["body"] + "\n\n" + entry, "append", coalesce=False
+                )
+            else:
+                result = await self._insert(
+                    conn,
+                    f"# {day.isoformat()}\n\n" + entry,
+                    str(uuid.uuid7()),
+                    stamp,
+                    {"kind": "android", "ref": "daily"},
+                    False,
+                )
+                await conn.execute("UPDATE note SET import_key=? WHERE id=?", (key, result["id"]))
+            await self._record(conn, operation, result)
+            return {"id": result["id"], "version": result["version"]}
+
+    async def set_labels(
+        self, id: str, add: builtins.list[str], remove: builtins.list[str]
+    ) -> dict:
         self._write_allowed()
         try:
             for path in [*add, *remove]:
@@ -842,9 +989,14 @@ class Notes:
                 return await self._serialize(conn, row)
             return await self._update(conn, row, body, "label_rewrite", coalesce=False)
 
-    async def flags(self, id: str, flags: dict, clocks: dict | None = None) -> dict:
+    async def flags(
+        self, id: str, flags: dict, clocks: dict | None = None, *, expected_version=None
+    ) -> dict:
         self._write_allowed()
         async with self.store.write() as conn:
+            if expected_version is not None:
+                row = await self._row(conn, id, include_trashed=True)
+                self._require_version(row, expected_version)
             return await self.flags_in_transaction(conn, id, flags, clocks)
 
     async def flags_in_transaction(self, conn, id, flags, clocks=None):
@@ -886,7 +1038,7 @@ class Notes:
             )
         return result
 
-    async def revisions(self, id: str) -> list[dict]:
+    async def revisions(self, id: str) -> builtins.list[dict]:
         async with self.store.read() as conn:
             await self._row(conn, id, include_trashed=True)
             rows = await conn.execute_fetchall(
@@ -898,12 +1050,20 @@ class Notes:
             )
             return [{**dict(r), "changed_at": iso(r["changed_at"])} for r in rows]
 
-    async def restore_revision(self, id: str, version: int) -> dict:
+    @staticmethod
+    def _require_version(row, expected_version):
+        if expected_version is not None and row["version"] != expected_version:
+            raise Problem(409, "version_conflict", "The note changed. Review it again.")
+
+    async def restore_revision(
+        self, id: str, version: int, *, expected_version: int | None = None
+    ) -> dict:
         self._write_allowed()
         if self.principal.kind != "session":
             raise Problem(403, "session_required", "Restore history from an owner session.")
         async with self.store.write() as conn:
             row = await self._row(conn, id, include_trashed=True)
+            self._require_version(row, expected_version)
             revisions = await conn.execute_fetchall(
                 "SELECT body FROM note_revision WHERE note_id=? AND version=?", (id, version)
             )
@@ -926,7 +1086,8 @@ class Notes:
             for record in journal_records:
                 prefix = "decision:" if record["collection"] == "decisions" else "outcome:"
                 await conn.execute(
-                    "INSERT INTO applied_op VALUES (?,?,?,?) "
+                    "INSERT INTO applied_op(credential_id,op_id,result,applied_at) "
+                    "VALUES (?,?,?,?) "
                     "ON CONFLICT(credential_id,op_id) DO NOTHING",
                     (
                         "plugin:decision-journal",
@@ -956,7 +1117,7 @@ class Notes:
         )
         for output in outputs:
             await conn.execute(
-                "INSERT OR REPLACE INTO tombstone VALUES (?,?,?,?)",
+                "INSERT OR REPLACE INTO tombstone(kind,id,change_seq,deleted_at) VALUES (?,?,?,?)",
                 (output["kind"], output["id"], await sequence(conn), now_ms()),
             )
         event_flags = {
@@ -969,7 +1130,8 @@ class Notes:
         deleted_seq = await sequence(conn)
         await conn.execute(
             (
-                "INSERT INTO tombstone VALUES ('note',?,?,?) ON CONFLICT(kind,id) DO "
+                "INSERT INTO tombstone(kind,id,change_seq,deleted_at) "
+                "VALUES ('note',?,?,?) ON CONFLICT(kind,id) DO "
                 "UPDATE SET "
                 "change_seq=excluded.change_seq,deleted_at=excluded.deleted_at"
             ),
@@ -990,18 +1152,40 @@ class Notes:
                 )
             await self._delete(conn, row)
 
-    async def empty_trash(self) -> int:
+    @staticmethod
+    def _selection_revision(rows, *context):
+        digest = hashlib.sha256(json.dumps(context).encode())
+        for row in rows:
+            digest.update(json.dumps([row["id"], row["change_seq"]]).encode())
+        return digest.hexdigest()
+
+    async def trash_preview(self) -> dict:
+        if self.principal.kind != "session":
+            raise Problem(403, "session_required", "Review trash from an owner session.")
+        async with self.store.read() as conn:
+            rows = await conn.execute_fetchall(
+                "SELECT id,change_seq FROM note WHERE trashed_at IS NOT NULL ORDER BY id"
+            )
+        return {"count": len(rows), "revision": self._selection_revision(rows, "trash")}
+
+    async def empty_trash(self, revision: str) -> int:
         if self.principal.kind != "session":
             raise Problem(403, "session_required", "Empty the trash from an owner session.")
         async with self.store.write() as conn:
             rows = await conn.execute_fetchall(
-                "SELECT *,rowid AS fts_id FROM note WHERE trashed_at IS NOT NULL"
+                "SELECT *,rowid AS fts_id FROM note WHERE trashed_at IS NOT NULL ORDER BY id"
             )
+            if self._selection_revision(rows, "trash") != revision:
+                raise Problem(
+                    409, "trash_changed", "Trash changed. Review it again before deleting."
+                )
             for row in rows:
                 await self._delete(conn, row)
             return len(rows)
 
-    def _filters(self, label_paths: list[str], from_date, to_date) -> tuple[list[str], list]:
+    def _filters(
+        self, label_paths: builtins.list[str], from_date, to_date
+    ) -> tuple[builtins.list[str], builtins.list]:
         visibility, args = self._visibility()
         conditions = [f"({visibility})"]
         for path in label_paths:
@@ -1026,25 +1210,28 @@ class Notes:
     async def list(
         self,
         view: str = "timeline",
-        labels: list[str] | None = None,
+        labels: builtins.list[str] | None = None,
         from_date=None,
         to_date=None,
         limit: int = 50,
         cursor: str | None = None,
         render: bool = False,
+        titles_only: bool = False,
     ) -> dict:
-        builtins = {
+        builtin_views = {
             "timeline",
             "archive",
             "trash",
             "conflicts",
             "all",
             "pinned",
+            "active-pinned",
+            "active-unlabeled",
             "recent",
             "search",
         }
         conditions, args = self._filters(labels or [], from_date, to_date)
-        if view not in builtins:
+        if view not in builtin_views:
             from spunto.host.views import compile_filter
 
             host = getattr(self.store, "plugin_host", None)
@@ -1072,6 +1259,16 @@ class Notes:
                     "trash": ["n.trashed_at IS NOT NULL"],
                     "conflicts": ["n.trashed_at IS NULL", "n.conflict_of IS NOT NULL"],
                     "pinned": ["n.trashed_at IS NULL", "n.pinned=1"],
+                    "active-pinned": [
+                        "n.trashed_at IS NULL",
+                        "n.archived_at IS NULL",
+                        "n.pinned=1",
+                    ],
+                    "active-unlabeled": [
+                        "n.trashed_at IS NULL",
+                        "n.archived_at IS NULL",
+                        "NOT EXISTS (SELECT 1 FROM note_label nl WHERE nl.note_id=n.id)",
+                    ],
                     "recent": ["n.trashed_at IS NULL"],
                     "search": ["n.trashed_at IS NULL", "n.archived_at IS NULL"],
                     "all": [],
@@ -1099,12 +1296,29 @@ class Notes:
         async with self.store.read() as conn:
             # The fragments are fixed above; all caller values remain bound parameters.
             rows = await conn.execute_fetchall(
-                "SELECT n.* FROM note n WHERE "  # noqa: S608
+                (
+                    "SELECT n.id,n.title,n.pinned,n.created_at,n.origin,n.source_kind,n.source_ref "
+                    if titles_only
+                    else "SELECT n.* "
+                )
+                + "FROM note n WHERE "  # noqa: S608
                 + " AND ".join(conditions)
                 + f" ORDER BY {order} LIMIT ?",
                 [*args, limit + 1],
             )
-            result = await self._serialize_many(conn, rows[:limit], render=render)
+            if titles_only:
+                result = [
+                    {
+                        "id": r["id"],
+                        "title": r["title"],
+                        "pinned": bool(r["pinned"]),
+                        "origin": r["origin"],
+                        "source": {"kind": r["source_kind"], "ref": r["source_ref"]},
+                    }
+                    for r in rows[:limit]
+                ]
+            else:
+                result = await self._serialize_many(conn, rows[:limit], render=render)
         last = rows[limit - 1] if len(rows) > limit else None
         return {
             "notes": result,
@@ -1120,10 +1334,50 @@ class Notes:
             else None,
         }
 
+    async def _keyword_candidates(self, conn, conditions, args, match, ranked, position=None):
+        conditions, args = list(conditions), list(args)
+        conditions.append("note_fts MATCH ?")
+        args.append(match)
+        join = " JOIN note_fts ON note_fts.rowid=n.rowid"
+        if position is not None:
+            if not position:
+                return []
+            conditions.append("n.id IN (" + ",".join("?" for _ in position) + ")")
+            candidates = await conn.execute_fetchall(
+                "SELECT n.id FROM note n" + join + " WHERE " + " AND ".join(conditions),  # noqa: S608
+                [*args, *position],
+            )
+            visible_ids = {row["id"] for row in candidates}
+            candidates = [{"id": note_id} for note_id in position if note_id in visible_ids]
+        else:
+            # FTS5's rank ordering can stream a limited result. Calling bm25 in
+            # SELECT and sorting entire note bodies materializes every match.
+            order = "note_fts.rank" if ranked else "n.created_at DESC,n.id DESC"
+            if ranked:
+                conditions.append("note_fts.rank MATCH 'bm25(2.0,1.0,0.5)'")
+            query = (
+                "SELECT n.id"  # noqa: S608
+                + (",n.updated_at,note_fts.rank AS score" if ranked else "")
+                + " FROM note n"
+                + join
+                + " WHERE "
+                + " AND ".join(conditions)
+                + f" ORDER BY {order} LIMIT 50"
+            )
+            if ranked:
+                # Equal scores (a duplicate, say) put the newer note first; only
+                # the 50 kept candidates are sorted again.
+                query = (
+                    f"SELECT id FROM ({query}) AS ranked"  # noqa: S608
+                    " ORDER BY score,updated_at DESC,id DESC"
+                )
+            candidates = await conn.execute_fetchall(query, args)
+        return candidates
+
     async def search(
         self,
         query: str = "",
-        labels: list[str] | None = None,
+        labels: builtins.list[str] | None = None,
         from_date=None,
         to_date=None,
         include_archived: bool = False,
@@ -1135,6 +1389,7 @@ class Notes:
         mode: str = "hybrid",
         machine: bool | None = None,
         match_any: bool = False,
+        note_ids: builtins.list[str] | None = None,
     ) -> dict:
         if len(query) > MAX_QUERY:
             raise Problem(
@@ -1148,6 +1403,17 @@ class Notes:
         match = re.sub(r'"[^"]*"', lambda term: fold(term[0]), match)
         conditions, args = self._filters([*(labels or []), *inline], from_date, to_date)
         conditions.append("n.trashed_at IS NULL")
+        if note_ids is not None:
+            if (
+                not isinstance(note_ids, list)
+                or len(note_ids) > 500
+                or any(not isinstance(value, str) or len(value) != 36 for value in note_ids)
+            ):
+                raise Problem(422, "validation_failed", "Invalid note scope.")
+            if not note_ids:
+                return {"hits": [], "next_cursor": None, "semantic": "off"}
+            conditions.append("n.id IN (" + ",".join("?" for _ in note_ids) + ")")
+            args.extend(note_ids)
         if not include_archived:
             conditions.append("n.archived_at IS NULL")
         if machine is not None:
@@ -1162,6 +1428,18 @@ class Notes:
                 for plugin_id, plugin in host.plugins.items()
             )
         )
+
+        async def full_rows(conn, candidates):
+            ids = [row["id"] for row in candidates]
+            if not ids:
+                return []
+            found = await conn.execute_fetchall(
+                "SELECT * FROM note WHERE id IN (" + ",".join("?" for _ in ids) + ")",  # noqa: S608
+                ids,
+            )
+            by_id = {row["id"]: row for row in found}
+            return [by_id[note_id] for note_id in ids]
+
         if mode == "hybrid" and match and sources:
             fingerprint = hashlib.sha256(
                 json.dumps(
@@ -1179,24 +1457,19 @@ class Notes:
             position = _cursor(cursor, fingerprint)
             semantic = "on"
             if position is None:
+
+                async def keyword_page():
+                    async with self.store.read() as conn:
+                        return await self._keyword_candidates(
+                            conn, conditions, args, match, sort == "relevance"
+                        )
+
                 keyword, rankings = await asyncio.gather(
-                    self.search(
-                        query,
-                        labels,
-                        from_date,
-                        to_date,
-                        include_archived,
-                        sort,
-                        50,
-                        render=False,
-                        mode="keyword",
-                        machine=machine,
-                        match_any=match_any,
-                    ),
+                    keyword_page(),
                     host.search_sources(query, principal=self.principal),
                 )
                 semantic = "on" if any(ok for _, ok in rankings) else "unavailable"
-                keyword_ids = [hit["id"] for hit in keyword["hits"]]
+                keyword_ids = [hit["id"] for hit in keyword]
                 meaning_ids = {note_id for ids, _ in rankings for note_id in ids}
                 # Search extensions can only nominate IDs; core enforces every scope and filter.
                 if meaning_ids:
@@ -1245,7 +1518,7 @@ class Notes:
                 return {"hits": [], "next_cursor": None, "semantic": semantic}
             async with self.store.read() as conn:
                 rows = await conn.execute_fetchall(
-                    "SELECT n.* FROM note n WHERE "  # noqa: S608
+                    "SELECT n.id,n.private,n.machine FROM note n WHERE "  # noqa: S608
                     + " AND ".join(conditions)
                     + " AND n.id IN ("
                     + ",".join("?" for _ in position)
@@ -1264,7 +1537,9 @@ class Notes:
                     )
                 ]
                 serialized = await self._serialize_many(
-                    conn, [found[note_id] for note_id, _ in eligible[:limit]], render=render
+                    conn,
+                    await full_rows(conn, [found[note_id] for note_id, _ in eligible[:limit]]),
+                    render=render,
                 )
                 hits = [
                     {**note, "match": kind}
@@ -1276,17 +1551,6 @@ class Notes:
                 "next_cursor": _next(remaining, fingerprint) if remaining else None,
                 "semantic": semantic,
             }
-
-        async def full_rows(conn, candidates):
-            ids = [row["id"] for row in candidates]
-            if not ids:
-                return []
-            found = await conn.execute_fetchall(
-                "SELECT * FROM note WHERE id IN (" + ",".join("?" for _ in ids) + ")",  # noqa: S608
-                ids,
-            )
-            by_id = {row["id"]: row for row in found}
-            return [by_id[note_id] for note_id in ids]
 
         if not match:
             view = "recent" if include_archived else "search"
@@ -1334,43 +1598,10 @@ class Notes:
             or len(set(position)) != len(position)
         ):
             raise Problem(422, "validation_failed", "Invalid search cursor.")
-        conditions.append("note_fts MATCH ?")
-        args.append(match)
-        join = " JOIN note_fts ON note_fts.rowid=n.rowid"
         async with self.store.read() as conn:
-            if position is not None:
-                if not position:
-                    return {"hits": [], "next_cursor": None, "semantic": "off"}
-                conditions.append("n.id IN (" + ",".join("?" for _ in position) + ")")
-                candidates = await conn.execute_fetchall(
-                    "SELECT n.id FROM note n" + join + " WHERE " + " AND ".join(conditions),  # noqa: S608
-                    [*args, *position],
-                )
-                visible_ids = {row["id"] for row in candidates}
-                candidates = [{"id": note_id} for note_id in position if note_id in visible_ids]
-            else:
-                # FTS5's rank ordering can stream a limited result. Calling bm25 in
-                # SELECT and sorting entire note bodies materializes every match.
-                order = "note_fts.rank" if ranked else "n.created_at DESC,n.id DESC"
-                if ranked:
-                    conditions.append("note_fts.rank MATCH 'bm25(2.0,1.0,0.5)'")
-                query = (
-                    "SELECT n.id"  # noqa: S608
-                    + (",n.updated_at,note_fts.rank AS score" if ranked else "")
-                    + " FROM note n"
-                    + join
-                    + " WHERE "
-                    + " AND ".join(conditions)
-                    + f" ORDER BY {order} LIMIT 50"
-                )
-                if ranked:
-                    # Equal scores (a duplicate, say) put the newer note first; only
-                    # the 50 kept candidates are sorted again.
-                    query = (
-                        f"SELECT id FROM ({query}) AS ranked"  # noqa: S608
-                        " ORDER BY score,updated_at DESC,id DESC"
-                    )
-                candidates = await conn.execute_fetchall(query, args)
+            candidates = await self._keyword_candidates(
+                conn, conditions, args, match, ranked, position
+            )
             rows = await full_rows(conn, candidates[:limit])
             hits = [
                 {**note, "match": "keyword"}
@@ -1386,39 +1617,70 @@ class Notes:
         }
 
     async def labels(
-        self, prefix: str | None = None, limit: int = 500, *, include_archived: bool = True
+        self,
+        prefix: str | None = None,
+        limit: int = 500,
+        *,
+        include_archived: bool = True,
+        after: str | None = None,
     ) -> dict:
         """Labels with note counts. The web rail leaves archived notes out, so its
         counts match the label views, which never show archived notes."""
         visibility, args = self._visibility()
-        archived = "" if include_archived else "AND n.archived_at IS NULL "
         async with self.store.read() as conn:
-            rows = await conn.execute_fetchall(
-                "SELECT n.id,l.key,l.path FROM label l JOIN note_label nl ON "  # noqa: S608
-                "nl.label_id=l.id "  # noqa: S608
-                "JOIN note n ON nl.note_id=n.id WHERE n.trashed_at IS NULL "
-                f"{archived}AND ({visibility}) ORDER BY l.id",  # noqa: S608
-                args,
+            result = await label_queries.vocabulary(
+                conn,
+                postgres=getattr(self.store, "backend", None) == "postgres",
+                visibility=visibility,
+                args=args,
+                prefix=prefix,
+                include_archived=include_archived,
             )
-        counts, displays = {}, {}
-        for row in rows:
-            keys, paths = row["key"].split("/"), row["path"].split("/")
-            for depth in range(1, len(keys) + 1):
-                key, path = "/".join(keys[:depth]), "/".join(paths[:depth])
-                displays.setdefault(key, path)
-                sets = counts.setdefault(key, [set(), set()])
-                sets[0].add(row["id"])
-                if depth == len(keys):
-                    sets[1].add(row["id"])
-        prefix_key = fold(prefix or "")
-        result = [
-            {"path": displays[k], "count": len(v[0]), "own_count": len(v[1])}
-            for k, v in sorted(counts.items())
-            if fold(displays[k]).startswith(prefix_key)
-        ]
-        return {"labels": result[:limit], "total": len(result)}
+        total = len(result)
+        if after is not None:
+            result = [item for item in result if label_key(item["path"]) > after]
+        return {"labels": result[:limit], "total": total}
 
-    async def rewrite_label(self, old: str, new: str | None) -> int:
+    async def label_impact(self, old: str, new: str | None) -> dict:
+        key = label_key(old)
+        if new is not None:
+            label_key(new)
+        async with self.store.read() as conn:
+            rows = await label_queries.candidates(conn, old)
+        samples = []
+        descendants = set()
+        count = 0
+        for row in rows:
+            before = row["body"]
+            after = rewrite_labels(before, old, new)
+            if before == after:
+                continue
+            count += 1
+            if len(descendants) < 50:
+                descendants.update(t.path for t in labels(before) if t.key.startswith(key + "/"))
+            if len(samples) < 3:
+                at = next(
+                    (i for i, (a, b) in enumerate(zip(before, after, strict=False)) if a != b),
+                    min(len(before), len(after)),
+                )
+                start = max(0, at - 70)
+                samples.append(
+                    {
+                        "id": row["id"],
+                        "before": before[start : at + 160],
+                        "after": after[start : at + 160],
+                    }
+                )
+        return {
+            "notes": count,
+            "samples": samples,
+            "descendants": sorted(descendants)[:50],
+            "revision": self._selection_revision(rows, "label", old, new),
+        }
+
+    async def rewrite_label(
+        self, old: str, new: str | None, *, expected_revision: str | None = None
+    ) -> int:
         if self.principal.kind != "session":
             raise Problem(
                 403, "session_required", "Change the label vocabulary from an owner session."
@@ -1427,17 +1689,20 @@ class Notes:
             label_key(old)
             if new is not None:
                 label_key(new)
+            async with self.store.write() as conn:
+                rows = await label_queries.candidates(conn, old)
+                if expected_revision is not None and expected_revision != self._selection_revision(
+                    rows, "label", old, new
+                ):
+                    raise Problem(
+                        409, "label_changed", "The affected notes changed. Review the label again."
+                    )
+                changed = 0
+                for row in rows:
+                    body = rewrite_labels(row["body"], old, new)
+                    if body != row["body"]:
+                        await self._update(conn, dict(row), body, "label_rewrite", coalesce=False)
+                        changed += 1
+                return changed
         except ValueError as exc:
             raise Problem(422, "validation_failed", str(exc)) from None
-        async with self.store.write() as conn:
-            rows = await conn.execute_fetchall("SELECT *,rowid AS fts_id FROM note")
-            changed = 0
-            for row in rows:
-                try:
-                    body = rewrite_labels(row["body"], old, new)
-                except ValueError as exc:
-                    raise Problem(422, "validation_failed", str(exc)) from None
-                if body != row["body"]:
-                    await self._update(conn, dict(row), body, "label_rewrite", coalesce=False)
-                    changed += 1
-            return changed

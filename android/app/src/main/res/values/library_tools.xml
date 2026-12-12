@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+ <string name="image_open">Inspect image</string>
+ <string name="image_zoom_in">Zoom in</string>
+ <string name="image_zoom_out">Zoom out</string>
+ <string name="image_reset">Fit image</string>
+ <string name="image_unavailable">Image unavailable. Reconnect or try again.</string>
+ <string name="image_retry">Retry</string>
+ <string name="image_number">Image %1$d</string>
+ <string name="image_remove">Remove image %1$d</string>
+ <string name="link_insert">Insert note link</string>
+ <string name="link_none">No matching notes on this phone.</string>
+ <string name="search_include_archived">Include archived</string>
+ <string name="search_remember">Remember searches</string>
+ <string name="filter_utc_hint">Dates use UTC calendar days, both online and offline.</string>
+ <string name="repairs_title">Sync repairs</string>
+ <string name="repairs_scope">Review every note and attachment waiting for attention.</string>
+ <string name="repairs_last_attempt">Last sync attempt: %1$s</string>
+ <string name="repairs_empty">No sync repairs needed.</string>
+ <string name="repairs_file">%1$s · %2$d local bytes · %3$s</string>
+ <string name="local_library_title">Transfer phone library</string>
+ <string name="local_library_scope">An offline archive of notes, drafts, history and local media. No credentials. Restore only into an empty, unpaired library; note identities are renewed before sync.</string>
+ <string name="local_library_export">Export local archive</string>
+ <string name="local_library_import">Restore local archive</string>
+ <string name="local_library_consent">The archive includes private notes and unfinished drafts. Anyone with the file can read them. Choose a trusted destination.</string>
+ <string name="local_library_preview">Verified archive: %1$d notes, %2$d drafts, %3$d media files. Restore into this empty phone library?</string>
+ <string name="local_library_busy">Preparing and verifying local files…</string>
+ <string name="local_library_done">Local library transfer complete.</string>
+ <string name="local_library_failed">Transfer could not finish. Check that the library is unpaired, media is available, and the archive is valid. Existing notes are kept.</string>
+ <string name="local_library_empty_required">Restore requires an empty library with no account or server binding.</string>
+ <string name="shared_note_browser">Shared notes in browser</string>
+ <string name="local_writing_metrics">Accepted %1$d of %2$d suggestions · last model build %3$d ms. Counts stay on this phone.</string>
+</resources>

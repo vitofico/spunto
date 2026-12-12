@@ -150,6 +150,7 @@ export type Callbacks = {
   formSubmitOnChange?: boolean;
   commandLabel?: (id: string, title: string, args: Args) => string;
   displayText?: (text: string) => string;
+  renderText?: (value: unknown) => ReactNode;
   result?: boolean;
   onOpenNote?: () => void;
   primaryCommand?: string;
@@ -179,7 +180,11 @@ export function VocabularyItem({
   switch (value.type) {
     case "text":
       return (
-        <p>{actions.displayText?.(String(value.text)) ?? String(value.text)}</p>
+        <p>
+          {actions.renderText?.(value) ??
+            actions.displayText?.(String(value.text)) ??
+            String(value.text)}
+        </p>
       );
     case "markdown":
       return typeof value.html === "string" ? (

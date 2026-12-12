@@ -75,6 +75,7 @@ async function fixture(page: Page) {
         ...initial,
         id: crypto.randomUUID(),
         body,
+        private: request.postDataJSON().private === true,
         title: body.split("\n")[0],
         html: "<p>" + body.replaceAll("<", "&lt;") + "</p>",
       };
@@ -356,9 +357,11 @@ test("conflict recovery compares both versions and keeps later local typing acro
   await page.getByLabel("Edit note").fill("Earlier submitted local text");
   state.conflictNext();
   await page.getByLabel("Edit note").press("Control+s");
-  const notice = page.getByRole("region", { name: "Edited on two devices" });
+  const notice = page.getByRole("region", {
+    name: "Two versions of this note",
+  });
   await expect(notice).toContainText(
-    "Edited on two devices. Both versions are kept",
+    "This note has two versions. Compare them to choose what to keep.",
   );
   await page
     .getByLabel("Edit note")
@@ -625,6 +628,7 @@ async function holdAttachment(page: Page) {
   const endpoint = "**/api/v1/attachments";
   await page.route(endpoint, async (route) => {
     await pending;
+    if (route.request().failure()) return;
     await route.fulfill({
       json: {
         id: "image",
@@ -642,7 +646,11 @@ async function holdAttachment(page: Page) {
     buffer: Buffer.from("image"),
   });
   await started;
-  return async () => {
+  return async (expectResponse = true) => {
+    if (!expectResponse) {
+      release();
+      return;
+    }
     const finished = page.waitForResponse(endpoint);
     release();
     await (await finished).finished();
@@ -661,11 +669,12 @@ test("an image upload preserves later typing, selection, and focus", async ({
   await editor.evaluate((field: HTMLTextAreaElement) => {
     field.setSelectionRange(7, 11, "backward");
   });
-  const save = page.getByRole("button", { name: "Save", exact: true });
-  await save.focus();
+  // Save is intentionally disabled during upload; another enabled control can keep focus.
+  const control = page.getByRole("checkbox", { name: /^private$/i });
+  await control.focus();
   await complete();
   await expect(editor).toHaveValue("First. More typing.\n" + imageSnippet);
-  await expect(save).toBeFocused();
+  await expect(control).toBeFocused();
   expect(
     await editor.evaluate((field: HTMLTextAreaElement) => [
       field.selectionStart,
@@ -675,7 +684,30 @@ test("an image upload preserves later typing, selection, and focus", async ({
   ).toEqual([7, 11, "backward"]);
 });
 
-test("a delayed upload stays out of the next capture draft", async ({
+test("a capture waits for its selected image before Save and leaves the next draft clean", async ({
+  page,
+}) => {
+  const state = await fixture(page);
+  await page.goto("/");
+  const editor = page.getByLabel("New note");
+  await editor.fill("First draft.");
+  const complete = await holdAttachment(page);
+  await editor.press("Control+Enter");
+  await expect(editor).toHaveValue("First draft.");
+  await expect(
+    page.getByRole("button", { name: "Save", exact: true }),
+  ).toBeDisabled();
+  await complete();
+  await expect(editor).toHaveValue("First draft.\n" + imageSnippet);
+  await editor.press("Control+Enter");
+  await expect(editor).toHaveValue("");
+  await editor.fill("Next draft.");
+  await expect(editor).toHaveValue("Next draft.");
+  expect(state.notes().some((note) => note.body.includes(imageSnippet))).toBe(
+    true,
+  );
+});
+test("explicitly cancelling an upload lets the next capture stay separate", async ({
   page,
 }) => {
   await fixture(page);
@@ -683,15 +715,283 @@ test("a delayed upload stays out of the next capture draft", async ({
   const editor = page.getByLabel("New note");
   await editor.fill("First draft.");
   const complete = await holdAttachment(page);
+  const cancelled = page.waitForEvent("requestfailed", {
+    predicate: (request) =>
+      new URL(request.url()).pathname.endsWith("/attachments"),
+  });
+  await page.getByRole("button", { name: "Cancel note.png" }).click();
+  await cancelled;
   await editor.press("Control+Enter");
   await expect(editor).toHaveValue("");
   await editor.fill("Next draft.");
-  await complete();
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      ),
-  );
+  await complete(false);
   await expect(editor).toHaveValue("Next draft.");
+});
+
+test("expanded machine previews, mixed lists and named tasks survive compact layout", async ({
+  page,
+}) => {
+  const state = await fixture(page);
+  const paragraph = "Long body with accented words è, ö and ü. ".repeat(24);
+  Object.assign(state.notes()[0], {
+    machine: true,
+    html:
+      "<h1>Machine title</h1><p>" +
+      paragraph +
+      '</p><ul><li>Plain item</li><li><input type="checkbox" data-checkbox-index="0" data-checkbox-offset="26"> Read it again<ul><li>Another item</li></ul></li></ul>',
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  const body = page.locator(".note-body > p");
+  await expect(
+    page.getByRole("checkbox", { name: "Read it again", exact: true }),
+  ).toHaveCount(1);
+  await expect
+    .poll(() => body.evaluate((el) => el.scrollHeight > el.clientHeight))
+    .toBe(true);
+  await page.getByRole("button", { name: "Show more", exact: true }).click();
+  await expect
+    .poll(() => body.evaluate((el) => el.scrollHeight <= el.clientHeight + 1))
+    .toBe(true);
+  await expect(body).toHaveCSS("font-family", /Inter/);
+  const plain = page.getByText("Plain item", { exact: true });
+  await expect(plain).not.toHaveCSS("list-style-type", "none");
+  await expect(page.locator("li.task-row")).toHaveCSS(
+    "list-style-type",
+    "none",
+  );
+  await page.getByRole("button", { name: "Show less" }).click();
+  await expect
+    .poll(() => body.evaluate((el) => el.scrollHeight > el.clientHeight))
+    .toBe(true);
+});
+
+test("old note URLs retain query and hash when opening the canonical route", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.goto("/notes/" + initial.id + "?from=agent#item");
+  await expect(page).toHaveURL("/n/" + initial.id + "?from=agent#item");
+  await expect(
+    page.getByRole("button", { name: "Edit", exact: true }),
+  ).toBeVisible();
+});
+
+test("language download failures keep the saved choice and can retry without a reload", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.addInitScript(() => localStorage.setItem("spunto:language", "fr"));
+  const catalog =
+    /\/(?:assets\/fr-[^/]+\.json|src\/locales\/fr\.json(?:\?import)?)$/;
+  await page.route(catalog, (route) => route.abort());
+  await page.goto("/");
+  const retry = page.getByRole("button", { name: /^Retry/ });
+  await expect(retry).toBeVisible();
+  expect(
+    await page.evaluate(() => localStorage.getItem("spunto:language")),
+  ).toBe("fr");
+  await page.unroute(catalog);
+  await retry.click();
+  await expect(page.locator("html")).toHaveAttribute("lang", "fr");
+  await expect(retry).toHaveCount(0);
+});
+
+test("a 2,000-note timeline bounds cards, preserves focus and supports explicit pages", async ({
+  page,
+}) => {
+  const state = await fixture(page);
+  const notes = state.notes();
+  for (let n = 1; n < 2000; n++)
+    notes.push({
+      ...initial,
+      id: crypto.randomUUID(),
+      title: "Entry " + n,
+      html:
+        "<h1>Entry " +
+        n +
+        "</h1><p>Text " +
+        n +
+        " " +
+        "variable ".repeat(n % 60) +
+        "</p>",
+    });
+  await page.goto("/");
+  const cards = page.locator("article[data-note-id]");
+  await expect(cards).toHaveCount(250);
+  const first = cards.first().locator("a.time");
+  await first.focus();
+  await page.evaluate(() =>
+    window.scrollTo(0, document.documentElement.scrollHeight),
+  );
+  const last = page.locator('[data-note-id="' + notes.at(-1)!.id + '"] a.time');
+  await expect(last).toHaveCount(1);
+  await expect(first).toBeFocused();
+  await expect(cards).toHaveCount(250);
+  await last.click();
+  await expect(page).toHaveURL("/n/" + notes.at(-1)!.id);
+  await page.goBack();
+  await expect(last).toBeInViewport();
+  await page
+    .getByRole("checkbox", { name: "Browse one page at a time" })
+    .check();
+  await expect(cards).toHaveCount(50);
+  await page.getByRole("button", { name: "Next page" }).click();
+  await expect(
+    page.locator('[data-note-id="' + notes[50].id + '"] a.time'),
+  ).toBeFocused();
+  await page.keyboard.press("k");
+  await expect(
+    page.locator('[data-note-id="' + notes[49].id + '"] a.time'),
+  ).toBeFocused();
+});
+test("a label capture reconnects from All notes after reload with its original key and privacy", async ({
+  page,
+}) => {
+  const state = await fixture(page);
+  await page.goto("/l/ideas");
+  state.setOffline(true);
+  await page.getByLabel("New note").fill("Label capture");
+  await page.getByRole("checkbox", { name: /^private$/i }).check();
+  await page.getByLabel("New note").press("Control+Enter");
+  await expect.poll(() => state.keys.length).toBeGreaterThan(0);
+  const key = state.keys[0];
+  await page.goto("/");
+  state.setOffline(false);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect
+    .poll(
+      () =>
+        state.notes().filter((note) => note.body === "Label capture #ideas")
+          .length,
+    )
+    .toBe(1);
+  expect(
+    state.notes().find((note) => note.body === "Label capture #ideas")?.private,
+  ).toBe(true);
+  expect(new Set(state.keys)).toEqual(new Set([key]));
+});
+
+test("accented labels stay distinct at capture and discoverable in the palette", async ({
+  page,
+}) => {
+  const state = await fixture(page);
+  await page.route("**/api/v1/labels", (route) =>
+    route.fulfill({
+      json: {
+        total: 3,
+        labels: [
+          { key: "perché", path: "perché", count: 2 },
+          { key: "perche", path: "perche", count: 1 },
+          { key: "ideas/books", path: "Ideas/Books", count: 1 },
+        ],
+      },
+    }),
+  );
+  await page.goto("/l/perch%C3%A9");
+  const field = page.getByLabel("New note");
+  await field.fill("Idea #perche");
+  await field.press("Control+Enter");
+  await expect.poll(() => state.notes()[0].body).toBe("Idea #perche #perché");
+  await page.keyboard.press("Control+k");
+  const dialog = page.getByRole("dialog", { name: "Search and commands" });
+  const query = dialog.getByRole("searchbox");
+  for (const name of ["ideas", " #IDEAS ", "#ideas/books"]) {
+    await query.fill(name);
+    await expect(
+      dialog.getByRole("option", { name: /#Ideas\/Books/ }),
+    ).toBeVisible();
+  }
+  await query.fill("#perche");
+  await expect(dialog.getByRole("option", { name: /#perché/ })).toBeVisible();
+  await expect(dialog.getByRole("option", { name: /^#perche/ })).toBeVisible();
+});
+
+test("collapsed navigation reopens and distinguishes nested label names", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.route("**/api/v1/labels", (route) =>
+    route.fulfill({
+      json: {
+        total: 2,
+        labels: ["work/inbox", "home/inbox"].map((path) => ({
+          key: path,
+          path,
+          count: 2,
+        })),
+      },
+    }),
+  );
+  await page.goto("/");
+  const first = page.getByRole("link", { name: /#work\/inbox.*2 notes/ });
+  await expect(first).toHaveAttribute("href", "/l/work/inbox");
+  await expect(
+    page.getByRole("link", { name: /#home\/inbox.*2 notes/ }),
+  ).toHaveAttribute("href", "/l/home/inbox");
+  await page.keyboard.press("[");
+  await expect(first).toHaveCount(0);
+  await page.keyboard.press("g");
+  await page.keyboard.press("l");
+  await expect(first).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL("/l/work/inbox");
+});
+
+test("narrow German capture keeps label choices, tools and chip targets reachable", async ({
+  page,
+}) => {
+  const state = await fixture(page);
+  state.notes()[0].labels = ["eins", "zwei", "archiv/drei", "archiv/vier"];
+  await page.addInitScript(() => localStorage.setItem("spunto:language", "de"));
+  await page.route("**/api/v1/labels", (route) =>
+    route.fulfill({
+      json: {
+        total: 6,
+        labels: Array.from({ length: 6 }, (_, n) => {
+          const path = "tag" + n + "x".repeat(34);
+          return { key: path, path, count: 1 };
+        }),
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 320, height: 470 });
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("lang", "de");
+  const chips = page.locator(".entry-meta .label-pill");
+  await expect(chips).toHaveCount(4);
+  for (const chip of await chips.all())
+    expect((await chip.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  const input = page.locator("#composer");
+  await input.focus();
+  await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 320);
+  await input.fill("a\n#ta\n" + "test\n".repeat(98));
+  await input.evaluate((field: HTMLTextAreaElement) => {
+    field.setSelectionRange(5, 5);
+    window.scrollTo(0, 0);
+  });
+  await input.press("g");
+  const selected = page.locator('.autocomplete [aria-selected="true"]');
+  for (let n = 0; n < 6; n++) {
+    await expect(selected).toBeInViewport();
+    await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 320);
+    await input.press("ArrowDown");
+  }
+  await expect(input).toBeFocused();
+});
+
+test("About opens bundled licensing and privacy documents without an additional service", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.goto("/settings/about");
+  await page.getByText("AGPL-3.0-only", { exact: true }).click();
+  await expect(page.locator(".legal-text").first()).toContainText(
+    "GNU AFFERO GENERAL PUBLIC LICENSE",
+  );
+  await expect(page.getByRole("link", { name: "Source code" })).toHaveAttribute(
+    "href",
+    /^https?:/,
+  );
+  await expect(page.locator(".legal-text").last()).toContainText("Spunto");
 });

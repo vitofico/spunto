@@ -1,17 +1,21 @@
 """Space membership and explicit, revocable, signed-in individual-note grants."""
 
 import re
-from typing import Literal
+import uuid
+from collections import defaultdict
+from datetime import UTC, datetime
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 from spunto.api.deps import current_session
 from spunto.api.errors import Problem, problem_response
+from spunto.api.share_pages import boundary, continuation
 from spunto.auth.tokens import Principal
 from spunto.core.attachments import path_for
-from spunto.core.notes import Notes
+from spunto.core.notes import Notes, iso
 from spunto.store.db import now_ms
 from spunto.store.sharing import SharedEditStore
 
@@ -39,6 +43,17 @@ class Grant(BaseModel):
     user_id: str | None = Field(None, min_length=1, max_length=80)
     username: str | None = Field(None, min_length=3, max_length=64)
     role: Literal["editor", "viewer"] = "viewer"
+
+
+class NoteGrant(Grant):
+    expires_at: AwareDatetime | None = None
+
+    @field_validator("expires_at")
+    @classmethod
+    def future(cls, value):
+        if value is not None and value <= datetime.now(UTC):
+            raise ValueError("Choose a future expiry.")
+        return value
 
 
 class GrantRole(BaseModel):
@@ -162,7 +177,7 @@ async def shares(note_id: str, request: Request):
     manager, _, workspace, _ = await owned_note(request, note_id)
     return {
         "shares": await manager.accounts.all(
-            "SELECT a.id AS user_id,a.email,a.display_name,c.username,s.role "
+            "SELECT a.id AS user_id,a.email,a.display_name,c.username,s.role,s.expires_at "
             "FROM public.spunto_note_share s "
             "JOIN public.spunto_account a ON a.id=s.grantee_id "
             "LEFT JOIN public.spunto_local_credential c ON c.user_id=a.id "
@@ -173,7 +188,7 @@ async def shares(note_id: str, request: Request):
 
 
 @router.post("/notes/{note_id}/shares")
-async def share(note_id: str, body: Grant, request: Request):
+async def share(note_id: str, body: NoteGrant, request: Request):
     manager, account, workspace, _ = await owned_note(request, note_id)
     recipient = await manager.accounts.recipient(
         email=body.email, user_id=body.user_id, username=body.username
@@ -183,10 +198,19 @@ async def share(note_id: str, body: Grant, request: Request):
     async with manager.accounts.transaction() as conn:
         await conn.execute(
             "INSERT INTO public.spunto_note_share "
-            "(workspace_id,note_id,grantee_id,role,created_by,created_at) "
-            "VALUES (%s,%s,%s,%s,%s,%s) "
-            "ON CONFLICT(workspace_id,note_id,grantee_id) DO UPDATE SET role=excluded.role",
-            (workspace["id"], note_id, recipient["id"], body.role, account["id"], now_ms()),
+            "(workspace_id,note_id,grantee_id,role,created_by,created_at,expires_at) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s) "
+            "ON CONFLICT(workspace_id,note_id,grantee_id) DO UPDATE SET role=excluded.role, "
+            "expires_at=excluded.expires_at",
+            (
+                workspace["id"],
+                note_id,
+                recipient["id"],
+                body.role,
+                account["id"],
+                now_ms(),
+                body.expires_at,
+            ),
         )
     return {
         "user_id": recipient["id"],
@@ -213,7 +237,8 @@ async def change_share_role(note_id: str, user_id: str, body: GrantRole, request
 
 @router.delete("/notes/{note_id}/shares/{user_id}", status_code=204)
 async def unshare(note_id: str, user_id: str, request: Request):
-    manager, _, workspace, _ = await owned_note(request, note_id)
+    manager, account, workspace = context(request)
+    await manager.accounts.require_owner(account["id"], workspace["id"])
     async with manager.accounts.transaction() as conn:
         await conn.execute(
             "DELETE FROM public.spunto_note_share WHERE workspace_id=%s AND note_id=%s "
@@ -284,6 +309,7 @@ async def grant_for(request, note_id):
         "SELECT s.*,a.display_name AS shared_by FROM public.spunto_note_share s "
         "JOIN public.spunto_account a ON a.id=s.created_by "
         "WHERE s.grantee_id=%s AND s.note_id=%s "
+        "AND (s.expires_at IS NULL OR s.expires_at>clock_timestamp()) "
         "AND (%s::text IS NULL OR s.workspace_id=%s)",
         (account["id"], note_id, workspace_id, workspace_id),
     )
@@ -292,23 +318,88 @@ async def grant_for(request, note_id):
     return rows[0]
 
 
+async def titles(store, ids, *, include_trashed=False):
+    """Fetch summaries in one scoped query per workspace without rendering bodies."""
+    async with store.read() as conn:
+        rows = await conn.execute_fetchall(
+            "SELECT id,title,updated_at FROM note WHERE id IN ("  # noqa: S608
+            + ",".join("?" for _ in ids)
+            + ")"
+            + ("" if include_trashed else " AND trashed_at IS NULL"),
+            ids,
+        )
+    return {
+        row["id"]: {"id": row["id"], "title": row["title"], "updated_at": iso(row["updated_at"])}
+        for row in rows
+    }
+
+
 @router.get("/shared-notes")
-async def shared_notes(request: Request):
+async def shared_notes(
+    request: Request, cursor: str | None = None, limit: int = Query(50, ge=1, le=100)
+):
     manager, account, _ = context(request)
+    scope = "received:" + account["id"]
+    stamp, space, note = boundary(cursor, scope, 2)
     grants = await manager.accounts.all(
         "SELECT s.*,a.display_name AS shared_by FROM public.spunto_note_share s "
         "JOIN public.spunto_account a ON a.id=s.created_by "
-        "WHERE s.grantee_id=%s ORDER BY s.created_at DESC LIMIT 500",
-        (account["id"],),
+        "WHERE s.grantee_id=%s AND (s.expires_at IS NULL OR s.expires_at>clock_timestamp()) "
+        "AND (%s::bigint IS NULL OR (s.created_at,s.workspace_id,s.note_id)<(%s,%s,%s)) "
+        "ORDER BY s.created_at DESC,s.workspace_id DESC,s.note_id DESC LIMIT %s",
+        (account["id"], stamp, stamp, space, note, limit + 1),
     )
+    by_space = defaultdict(list)
+    for grant in grants[:limit]:
+        by_space[grant["workspace_id"]].append(grant["note_id"])
+    summaries = {}
+    for workspace_id, ids in by_space.items():
+        store = manager.store.for_workspace(workspace_id, account["id"], "viewer")
+        summaries[workspace_id] = await titles(store, ids)
     result = []
-    for grant in grants:
-        try:
-            result.append(await shared_note(request, grant))
-        except Problem as exc:
-            if exc.status != 404:
-                raise
-    return {"notes": result}
+    for grant in grants[:limit]:
+        space_id = grant["workspace_id"]
+        if item := summaries[space_id].get(grant["note_id"]):
+            result.append(
+                {
+                    **item,
+                    "workspace_id": space_id,
+                    "shared_by": grant["shared_by"],
+                    "share_role": grant["role"],
+                }
+            )
+    return {
+        "notes": result,
+        "next_cursor": continuation(grants, limit, scope, "workspace_id", "note_id"),
+    }
+
+
+@router.get("/note-shares/outgoing")
+async def outgoing(
+    request: Request, cursor: str | None = None, limit: int = Query(50, ge=1, le=100)
+):
+    manager, account, workspace = context(request)
+    await manager.accounts.require_owner(account["id"], workspace["id"])
+    scope = "sent:" + workspace["id"]
+    stamp, note, user = boundary(cursor, scope, 2)
+    rows = await manager.accounts.all(
+        "SELECT s.note_id,s.grantee_id AS user_id,s.role,s.expires_at,s.created_at,"
+        "a.email,a.display_name,c.username FROM public.spunto_note_share s "
+        "JOIN public.spunto_account a ON a.id=s.grantee_id "
+        "LEFT JOIN public.spunto_local_credential c ON c.user_id=a.id "
+        "WHERE s.workspace_id=%s AND (%s::bigint IS NULL OR "
+        "(s.created_at,s.note_id,s.grantee_id)<(%s,%s,%s)) "
+        "ORDER BY s.created_at DESC,s.note_id DESC,s.grantee_id DESC LIMIT %s",
+        (workspace["id"], stamp, stamp, note, user, limit + 1),
+    )
+    items = rows[:limit]
+    if items:
+        notes = await titles(
+            request.state.services.store, [r["note_id"] for r in items], include_trashed=True
+        )
+        for row in items:
+            row["title"] = notes.get(row["note_id"], {}).get("title", "")
+    return {"grants": items, "next_cursor": continuation(rows, limit, scope, "note_id", "user_id")}
 
 
 @router.get("/shared-notes/{note_id}")
@@ -317,7 +408,12 @@ async def read_shared(note_id: str, request: Request):
 
 
 @router.patch("/shared-notes/{note_id}")
-async def edit_shared(note_id: str, body: SharedEdit, request: Request):
+async def edit_shared(
+    note_id: str,
+    body: SharedEdit,
+    request: Request,
+    idempotency_key: Annotated[uuid.UUID | None, Header()] = None,
+):
     grant = await grant_for(request, note_id)
     services, principal = await shared_services(request, grant)
     # Grant lock, note edit, conflict copy and its grant share one database commit.
@@ -334,12 +430,20 @@ async def edit_shared(note_id: str, body: SharedEdit, request: Request):
             note_id,
             body.body,
             body.version,
+            request_id=str(idempotency_key) if idempotency_key else None,
         )
         if result.get("conflict"):
-            await conn.execute(
-                "SELECT spunto.grant_conflict_copy(?,?)",
-                (note_id, result["conflict_id"]),
-            )
+            if result.get("replayed"):
+                copy_access = await conn.execute_fetchall(
+                    "SELECT spunto.lock_shared_note(?)", (result["conflict_id"],)
+                )
+                if not copy_access[0][0]:
+                    raise Problem(404, "not_found", "That note is unavailable.")
+            else:
+                await conn.execute(
+                    "SELECT spunto.grant_conflict_copy(?,?)",
+                    (note_id, result["conflict_id"]),
+                )
             response = problem_response(
                 409, "version_conflict", "Your conflicting edit was preserved."
             )

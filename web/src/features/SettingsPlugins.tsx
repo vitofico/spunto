@@ -1,3 +1,5 @@
+import { DueDecisionPreference } from "./DueDecisionPreference";
+import { AutoLabelPreview } from "./AutoLabelPreview";
 import { supportsCollections } from "./collectionsAccess";
 import CommandResult from "./CommandResult";
 import { isBundledPlugin, localizeCatalog } from "../lib/localizePlugins";
@@ -6,6 +8,7 @@ import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { api } from "../lib/api";
+import { fold } from "../lib/text";
 import { safeError } from "../lib/errors";
 import { useToast } from "../components/core/Toast";
 import type { Args, Plugin, AICapability } from "../lib/types";
@@ -514,6 +517,8 @@ export function PluginManager() {
     queryFn: api.catalog,
     select: (data) => localizeCatalog(data),
   });
+  const [filter, setFilter] = useState("");
+  const needle = fold(filter.trim());
   const [onlyOn, setOnlyOn] = useState(false);
   const [enable, setEnable] = useState<Plugin | null>(null);
   const opener = useRef<HTMLElement>(null);
@@ -522,6 +527,9 @@ export function PluginManager() {
     query.data?.plugins.filter(
       (p) => p.category !== "look" || p.state === "removed",
     ) ?? [];
+  const matches = (p: Plugin) =>
+    (!onlyOn || p.switch === "on") &&
+    (!needle || fold(p.name + " " + (p.description ?? "")).includes(needle));
   const pendingEnable = plugins.find((p) => p.id === enable?.id);
   const canConfirmEnable = pendingEnable && canConfirmPlugin(pendingEnable);
   const enabled = plugins.filter((p) => p.switch === "on").length;
@@ -548,6 +556,15 @@ export function PluginManager() {
           </p>
         )
       )}
+      <label className={styles.formField}>
+        {t("settingsplugins.find")}
+        <input
+          type="search"
+          className="field"
+          value={filter}
+          onChange={(e) => setFilter(e.currentTarget.value)}
+        />
+      </label>
       <div className={styles.segments}>
         <button aria-pressed={!onlyOn} onClick={() => setOnlyOn(false)}>
           {t("settingsplugins.all")}
@@ -559,6 +576,9 @@ export function PluginManager() {
         </button>
       </div>
       {query.isPending && <p>{t("settingsplugins.loading_plugins")}</p>}
+      {needle && query.data && !plugins.some(matches) && (
+        <p role="status">{t("settingsplugins.no_match")}</p>
+      )}
       {["capture", "organize", "recall", "develop", "agents", "data"].map(
         (category) => {
           const all = plugins.filter(
@@ -567,7 +587,7 @@ export function PluginManager() {
                 ? "data"
                 : (p.category ?? "data")) === category,
           );
-          const items = all.filter((p) => !onlyOn || p.switch === "on");
+          const items = all.filter(matches);
           if (!items.length) return null;
           return (
             <section key={category}>
@@ -989,6 +1009,12 @@ export function PluginPage({ id }: { id: string }) {
     <>
       {page}
       {back}
+      {plugin.id === "decision-journal" && plugin.origin === "bundled" && (
+        <DueDecisionPreference />
+      )}
+      {plugin.id === "label-suggestions" && plugin.origin === "bundled" && (
+        <AutoLabelPreview enabled={plugin.state === "enabled"} />
+      )}
       <div className={styles.between}>
         <h1>{plugin.name}</h1>
         {plugin.pinned_by_env ? (
@@ -1044,6 +1070,18 @@ export function PluginPage({ id }: { id: string }) {
           `category.${["capture", "organize", "recall", "develop", "agents", "data", "look"].includes(plugin.category) ? plugin.category : "data"}`,
         )}{" "}
         · {pluginOrigin(plugin)} · {plugin.version}
+        {plugin.package_digest && (
+          <>
+            <br />
+            <code>SHA-256 {plugin.package_digest}</code>
+          </>
+        )}
+        {plugin.pinned_digest && (
+          <>
+            <br />
+            <code>📌 SHA-256 {plugin.pinned_digest}</code>
+          </>
+        )}
       </p>
       {!!plugin.pinned_by_env && (
         <p className={styles.secret}>

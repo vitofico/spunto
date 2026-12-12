@@ -4,9 +4,10 @@ import re
 import uuid
 
 from spunto.api.errors import Problem
-from spunto.core.text import title_of
+from spunto.core.text import label_key, title_of
 from spunto.host import Ctx, Plugin
 from spunto.host.language import tr
+from spunto.host.vocabulary import CommandResult
 from spunto.plugins.context_packs import (
     NONE,
     caption,
@@ -198,14 +199,17 @@ async def render(ctx, desk_id):
         actions.append(connect)
     primary, *secondary = actions
     details = summary(data, states, snapshot=False)
-    return output(
-        {"type": "markdown", "text": f"# {data['title']}"},
-        text(next_step),
-        primary,
-        *([{"type": "markdown", "text": details}] if details else []),
-        *secondary,
-        command("edit", tr("Desk details"), **args, action="details"),
-        command("desk", tr("All thinking desks")),
+    return CommandResult(
+        output(
+            {"type": "markdown", "text": f"# {data['title']}"},
+            text(next_step),
+            primary,
+            *([{"type": "markdown", "text": details}] if details else []),
+            *secondary,
+            command("edit", tr("Desk details"), **args, action="details"),
+            command("desk", tr("All thinking desks")),
+        ),
+        desk_summary={"id": desk_id, "title": data["title"]},
     )
 
 
@@ -239,9 +243,80 @@ def choices(note_id=None, *, back=False):
         },
         command("edit", tr("Combine notes"), **start_args, mode="collision"),
     ]
+    if not note_id:
+        items.append(command("desk", tr("Suggest a pair"), action="pair"))
     if back:
         items.append(command("desk", tr("All thinking desks")))
     return output(*items)
+
+
+def roots(note):
+    return {label_key(path.split("/")[0]) for path in note["labels"]}
+
+
+async def pair(ctx, keep, skip, side):
+    notes = [
+        note for note in (await ctx.notes.metadata_page(labels=True))["notes"] if note["id"] != skip
+    ]
+    if len(notes) < 2:
+        return text(tr("Two different notes are needed."))
+    fixed = (
+        next((n for n in notes if n["id"] == keep), None)
+        if keep
+        else next((n for n in notes if roots(n)), notes[0])
+    )
+    if not fixed or side not in (0, 1):
+        return text(tr("That source note is unavailable."))
+
+    def rank(note):
+        a, b = roots(fixed), roots(note)
+        distance = abs(note["created_at"] - fixed["created_at"])
+        return (bool(a and b and a.isdisjoint(b)), distance)
+
+    partner = max((n for n in notes if n["id"] != fixed["id"]), key=rank)
+    selected = []
+    for candidate in [fixed, partner] if side == 0 else [partner, fixed]:
+        note = await ctx.notes.get(candidate["id"])
+        if not note or note["machine"] or note["archived"]:
+            return text(tr("That source note is unavailable."))
+        selected.append(note)
+    items = [
+        text(tr("Compare dates and topics. Swap either note or keep the pair.")),
+        {
+            "type": "notes",
+            "items": [
+                {
+                    "id": n["id"],
+                    "reason": " · ".join([n["created_at"][:10], *sorted(roots(n))])[:280],
+                }
+                for n in selected
+            ],
+        },
+    ]
+    if len(notes) > 2 or skip:
+        for i in [0, 1]:
+            items.append(
+                command(
+                    "desk",
+                    tr("Swap {n}", n=i + 1),
+                    action="pair",
+                    keep=selected[1 - i]["id"],
+                    skip=selected[i]["id"],
+                    side=1 - i,
+                )
+            )
+    return output(
+        *items,
+        command(
+            "edit",
+            tr("Create desk"),
+            title=tr("New thinking desk"),
+            mode="collision",
+            request_id=str(uuid.uuid4()),
+            pair_sources=[source(n) for n in selected],
+        ),
+        command("desk", tr("Back to choices"), action="new"),
+    )
 
 
 @plugin.command("desk")
@@ -251,8 +326,13 @@ async def desk(
     cursor: str | None = None,
     note_id: str | None = None,
     action: str | None = None,
+    keep=None,
+    skip=None,
+    side=0,
 ):
     owner(ctx)
+    if action == "pair":
+        return await pair(ctx, keep, skip, side)
     if action not in {None, "new"}:
         raise ValueError("unknown thinking desk navigation")
     if desk_id:
@@ -334,6 +414,7 @@ async def edit(
     action: str = "save",
     request_id: str | None = None,
     note_id: str | None = None,
+    pair_sources=None,
 ):
     owner(ctx)
     old = await load(ctx, desk_id, expected_revision) if desk_id else None
@@ -465,6 +546,14 @@ async def edit(
             source_versions={b["id"]: b["version"] for b, _ in states} or None,
             request_id=f"desk:{desk_id}:{old['revision']}",
         )
+        if (
+            ctx._host.states.get("decision-journal", {}).get("state") == "enabled"
+            and ctx._host.catalog_metadata["decision-journal"]["origin"] == "bundled"
+        ):
+            ctx._response_details["decision_seed"] = {
+                "note_id": note["id"],
+                "rationale": old["thinking"][:700],
+            }
         return output(
             text(tr("Private note saved. Open it below or return to your desk to keep working.")),
             {"type": "notes", "ids": [note["id"]]},
@@ -541,6 +630,27 @@ async def edit(
             if note is None:
                 raise ValueError("source unavailable")
             data["sources"] = [{**source(note), "created_at": note["created_at"]}]
+        if pair_sources is not None:
+            if (
+                not isinstance(pair_sources, list)
+                or len(pair_sources) != 2
+                or mode != "collision"
+                or note_id
+            ):
+                raise ValueError("invalid pair")
+            for baseline in pair_sources:
+                if not isinstance(baseline, dict):
+                    raise ValueError("invalid pair")
+                live = await ctx.notes.get(identifier(baseline.get("id")))
+                if (
+                    not live
+                    or source(live) != baseline
+                    or live["archived"]
+                    or live["machine"]
+                    or any(n["id"] == live["id"] for n in data["sources"])
+                ):
+                    conflict()
+                data["sources"].append({**source(live), "created_at": live["created_at"]})
     return await save(ctx, desk_id, old, data)
 
 
@@ -550,6 +660,7 @@ async def sources(
     desk_id: str,
     expected_revision: int,
     query: str = "",
+    cursor: str | None = None,
     add: str = NONE,
     remove: str = NONE,
     refresh: bool = False,
@@ -637,7 +748,9 @@ async def sources(
                 else tr("Desk notes updated.")
             ),
         )
-    return await render_sources(ctx, desk_id, old, states, query=query, picker=picker)
+    return await render_sources(
+        ctx, desk_id, old, states, query=query, picker=picker, cursor=cursor
+    )
 
 
 def source_captions(states):
@@ -647,7 +760,9 @@ def source_captions(states):
     ]
 
 
-async def render_sources(ctx, desk_id, data, states, *, query="", picker=False, feedback=None):
+async def render_sources(
+    ctx, desk_id, data, states, *, query="", picker=False, feedback=None, cursor=None
+):
     actions = {
         "remove": {
             "type": "string",
@@ -693,10 +808,25 @@ async def render_sources(ctx, desk_id, data, states, *, query="", picker=False, 
             ),
             *([] if ready else [back]),
         )
-    hits = (
-        (await ctx.notes.search(query, limit=5, mode="keyword"))["hits"]
+    page = (
+        await ctx.notes.search(query, limit=5, mode="keyword", cursor=cursor)
         if query
-        else (await ctx.notes.query(limit=5, machine=True))["notes"]
+        else await ctx.notes.query(limit=5, machine=True, cursor=cursor)
+    )
+    hits = page["hits"] if query else page["notes"]
+    next_matches = (
+        [
+            command(
+                "sources",
+                tr("Next source matches"),
+                desk_id=desk_id,
+                expected_revision=data["revision"],
+                query=query,
+                cursor=page["next_cursor"],
+            )
+        ]
+        if page["next_cursor"]
+        else []
     )
     hits = [n for n in hits if n["id"] not in {b["id"] for b in data["sources"]}]
     return output(
@@ -725,6 +855,7 @@ async def render_sources(ctx, desk_id, data, states, *, query="", picker=False, 
                 },
             }
         ),
+        *next_matches,
         back,
     )
 

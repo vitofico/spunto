@@ -70,6 +70,27 @@ class ReleaseSourceTest(unittest.TestCase):
             check=False,
         )
 
+    def test_pending_notes_follow_the_allocated_code_in_each_checkout(self):
+        for language in ("en-US", "it-IT"):
+            directory = self.source / f"fastlane/metadata/android/{language}/changelogs"
+            directory.mkdir(parents=True)
+            (directory / "pending.txt").write_text(language)
+            (directory / "1.txt").write_text("history")
+        self.git(self.source, "add", "fastlane")
+        self.git(self.source, "commit", "-qm", "Store fixture")
+        tree = ""
+        for name in ("plan", "publish"):
+            path = self.clone(name)
+            result = self.prepare(path, self.date, tree)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            tree = result.stdout.strip()
+            code = next(line.split("=")[1] for line in (path / "android/gradle.properties").read_text().splitlines() if line.startswith("spuntoVersionCode="))
+            for language in ("en-US", "it-IT"):
+                directory = path / f"fastlane/metadata/android/{language}/changelogs"
+                self.assertEqual((directory / f"{code}.txt").read_text(), language)
+                self.assertEqual((directory / "1.txt").read_text(), "history")
+                self.assertFalse((directory / "pending.txt").exists())
+
     def test_independent_jobs_prepare_identical_trees_without_publishing(self):
         first, second = self.clone("first"), self.clone("second")
         a = self.prepare(first, self.date)

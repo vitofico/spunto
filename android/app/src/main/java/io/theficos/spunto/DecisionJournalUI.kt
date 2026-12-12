@@ -75,6 +75,26 @@ internal fun DecisionCaptureToggle(
     )
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun DecisionDatePicker(value:String,enabled:Boolean,onPicked:(String)->Unit) {
+    var open by remember {mutableStateOf(false)}
+    val choose=stringResource(R.string.core_choose_date)
+    TextButton(enabled=enabled,onClick={open=true}) { Text(choose) }
+    if(open && enabled) {
+        val selected=value.takeIf(::validDecisionDate)?.let(::pickerDateMillis)
+        val state=androidx.compose.material3.rememberDatePickerState(initialSelectedDateMillis=selected,yearRange=1..9999)
+        androidx.compose.material3.DatePickerDialog(onDismissRequest={open=false},confirmButton={
+            TextButton(enabled=state.selectedDateMillis!=null,onClick={
+                state.selectedDateMillis?.let {onPicked(pickerDate(it))}
+                open=false
+            }) {Text(choose)}
+        },dismissButton={TextButton(onClick={open=false}) {Text(stringResource(R.string.core_cancel))}}) {
+            androidx.compose.material3.DatePicker(state)
+        }
+    }
+}
+
 @Composable
 internal fun DecisionCaptureFields(
     decision: DecisionJournal, available: Boolean, editable: Boolean,
@@ -93,6 +113,7 @@ internal fun DecisionCaptureFields(
         label = { Text(stringResource(R.string.decision_review_date)) }, isError = !validDate,
         supportingText = { Text(stringResource(if (validDate) R.string.decision_date_hint else R.string.decision_invalid_date)) },
     )
+    DecisionDatePicker(decision.reviewOn, editable && available) { onChange(decision.copy(reviewOn=it)) }
 }
 
 @Composable
@@ -257,6 +278,7 @@ internal fun DecisionForm(schema: JsonObject, command: String, initial: JsonObje
         }),
         hiddenFields = commandFormHiddenFields(schema) + if (inheritedPrivacy) setOf("private") else emptySet(),
         submitEnabled = online, retainEdits = true,
+        dateAction = { value, setDate -> DecisionDatePicker(value,!running,setDate) },
         choiceLabel = { field, value -> if (field == "status") statusLabels[value.jsonPrimitive.content] else null },
         invalidInputMessage = stringResource(R.string.decision_check_fields),
         validateInput = { args -> dateError.takeUnless { validDecisionDate(args.string("review_on").trim()) } },

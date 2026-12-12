@@ -26,7 +26,12 @@ const scopeNames: () => Record<string, string> = () => ({
 function credentialName(c: Credential) {
   return c.kind === "session" ? browserName(c.name) : c.name;
 }
-function credentialFacts(c: Credential) {
+export function credentialFacts(
+  c: Pick<
+    Credential,
+    "kind" | "client" | "scope" | "private_ok" | "external_ok"
+  >,
+) {
   // Private and external-note limits only exist on access tokens.
   if (c.kind === "pat")
     return [
@@ -117,6 +122,11 @@ function CredentialRows({ kind }: { kind: "tokens" | "devices" }) {
               <li className={styles.plugin} key={c.id}>
                 <div className={styles.between}>
                   <div>
+                    {c.expires_at &&
+                      Date.parse(c.expires_at) > Date.now() &&
+                      Date.parse(c.expires_at) - Date.now() < 7 * 86400000 && (
+                        <p role="status">{t("access.expires_soon")}</p>
+                      )}
                     <strong title={c.kind === "session" ? c.name : undefined}>
                       {credentialName(c)}
                     </strong>
@@ -193,6 +203,7 @@ function TokenCreator({
   const [privateOk, setPrivate] = useState(false);
   const [externalOk, setExternal] = useState(false);
   const [expires, setExpires] = useState("");
+  const [duration, setDuration] = useState("30");
   const client = useQueryClient();
   const create = useMutation({
     mutationFn: async (input: TokenInput) => {
@@ -215,7 +226,8 @@ function TokenCreator({
   const ready =
     !create.isPending &&
     !!name.trim() &&
-    (!expires || new Date(expires).getTime() > Date.now());
+    (duration !== "custom" ||
+      (!!expires && new Date(expires).getTime() > Date.now()));
   const close = () => {
     if (!submitting.current) setOpen(false);
   };
@@ -235,6 +247,7 @@ function TokenCreator({
           setPrivate(false);
           setExternal(false);
           setExpires("");
+          setDuration("30");
           setOpen(true);
         }}
       >
@@ -279,7 +292,14 @@ function TokenCreator({
                 client: clientName,
                 private_ok: scope !== "status" && privateOk,
                 external_ok: scope !== "status" && externalOk,
-                expires_at: expires ? new Date(expires).toISOString() : null,
+                expires_at:
+                  duration === "never"
+                    ? null
+                    : duration === "custom"
+                      ? new Date(expires).toISOString()
+                      : new Date(
+                          Date.now() + Number(duration) * 86400000,
+                        ).toISOString(),
               });
             }}
           >
@@ -363,18 +383,52 @@ function TokenCreator({
                   </label>
                 </>
               )}
-              <label className={styles.formField}>
-                {t("settingsaccess.expires_at_optional")}
-                <input
-                  className="field"
-                  type="datetime-local"
-                  value={expires}
-                  onChange={(e) => setExpires(e.target.value)}
-                />
+              <p role="status">
+                {credentialFacts({
+                  kind: "pat",
+                  client: clientName,
+                  scope,
+                  private_ok: privateOk,
+                  external_ok: externalOk,
+                })}
+                .
+              </p>
+              {scope !== "status" && !externalOk && (
+                <p className="muted">{t("access.externalHint")}</p>
+              )}
+              <div className={styles.formField}>
+                <label>
+                  {t("access.duration")}
+                  <select
+                    className="field"
+                    value={duration}
+                    onChange={(event) => setDuration(event.target.value)}
+                  >
+                    <option value="7">{t("access.seven_days")}</option>
+                    <option value="30">{t("access.thirty_days")}</option>
+                    <option value="90">{t("access.ninety_days")}</option>
+                    <option value="custom">{t("access.custom")}</option>
+                    <option value="never">{t("access.never")}</option>
+                  </select>
+                </label>
+                {duration === "custom" && (
+                  <label>
+                    {t("settingsaccess.expires_at_optional")}
+                    <input
+                      className="field"
+                      type="datetime-local"
+                      value={expires}
+                      onChange={(e) => setExpires(e.target.value)}
+                    />
+                    <small>
+                      {Intl.DateTimeFormat().resolvedOptions().timeZone}
+                    </small>
+                  </label>
+                )}
                 <small>
-                  {t("settingsaccess.leave_blank_for_no_expiry_you_can_revoke")}
+                  {duration === "never" && t("access.no_expiry_help")}
                 </small>
-              </label>
+              </div>
             </fieldset>
           </form>
           <ErrorLine error={create.error} />

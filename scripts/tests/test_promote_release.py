@@ -120,6 +120,22 @@ class PromoteReleaseTest(unittest.TestCase):
         self.run_git(self.other, "push", "origin", "main")
         return head
 
+    def test_only_exact_paired_changelog_moves_are_permitted(self):
+        directories = [self.root / f"fastlane/metadata/android/{lang}/changelogs" for lang in ("en-US", "it-IT")]
+        for folder in directories:
+            folder.mkdir(parents=True)
+            (folder / "pending.txt").write_text(folder.parent.name)
+        base = self.commit(self.root, "Pending notes")
+        self.write_versions("2026.10.20.1", 15)
+        for folder in directories:
+            (folder / "pending.txt").rename(folder / "15.txt")
+        head = self.commit(self.root, "Versioned notes")
+        self.assertEqual(PROMOTE.verify_prepared_commit(self.root, base, ANDROID, self.environment), head)
+        (directories[0] / "15.txt").write_text("unreviewed")
+        self.run_git(self.root, "commit", "-a", "--amend", "--no-edit")
+        with self.assertRaises(PROMOTE.PromotionError):
+            PROMOTE.verify_prepared_commit(self.root, base, ANDROID, self.environment)
+
     def test_atomic_main_and_two_lightweight_tags_publish_prepared_commit(self):
         head = self.prepare()
         with patch.object(PROMOTE, "dispatch") as dispatch:

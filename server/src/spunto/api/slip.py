@@ -88,11 +88,13 @@ async def dismiss_slip(body: Dismiss, principal: PrincipalDep, services: Service
             (body.plugin_id, body.note_id),
         )
         await conn.execute(
-            "INSERT OR REPLACE INTO tombstone VALUES ('annotation',?,?,?)",
+            "INSERT OR REPLACE INTO tombstone(kind,id,change_seq,deleted_at) "
+            "VALUES ('annotation',?,?,?)",
             (f"{body.plugin_id}/{body.note_id}/slip", await sequence(conn), now_ms()),
         )
         await conn.execute(
-            "INSERT INTO setting VALUES ('host:slip_dismissed',?) ON CONFLICT(key) "
+            "INSERT INTO setting(key,value) "
+            "VALUES ('host:slip_dismissed',?) ON CONFLICT(key) "
             "DO UPDATE SET value=excluded.value",
             (json.dumps(_day(services.settings)[0]),),
         )

@@ -1,7 +1,7 @@
-import { t, useLanguage } from "../lib/i18n";
+import { getLanguage, t, useLanguage } from "../lib/i18n";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useSearch as useLocationSearch } from "wouter";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import {
   api,
   useDraftEditor,
@@ -10,6 +10,7 @@ import {
   type SharedNote,
 } from "../lib";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
+import { toggleRenderedCheckbox } from "../components/core/NoteCard";
 import { NoteBody } from "../components/core/NoteCard";
 
 function sharedPath(id: string, workspaceId: string) {
@@ -18,8 +19,8 @@ function sharedPath(id: string, workspaceId: string) {
 function SharedEditor({ note }: { note: SharedNote }) {
   useLanguage();
   const update = useCallback(
-    (id: string, body: string, version: number) =>
-      api.updateSharedNote(id, body, version, note.workspace_id),
+    (id: string, body: string, version: number, key?: string) =>
+      api.updateSharedNote(id, body, version, note.workspace_id, key),
     [note.workspace_id],
   );
   const draft = useDraftEditor({
@@ -30,6 +31,7 @@ function SharedEditor({ note }: { note: SharedNote }) {
   const [latest, setLatest] = useState<SharedNote | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(draft.dirty);
   useEffect(() => {
     if (!draft.conflict) {
       setLatest(null);
@@ -50,15 +52,44 @@ function SharedEditor({ note }: { note: SharedNote }) {
   }, [draft.conflict, note.id, note.workspace_id]);
   return (
     <>
-      <label className="stack">
-        {t("sharednotes.note_text")}
-        <textarea
-          className="field"
-          rows={16}
-          value={draft.body}
-          onChange={(event) => draft.setBody(event.target.value)}
+      {draft.alternate && (
+        <button
+          className="button"
+          type="button"
+          disabled={draft.state === "saving"}
+          onClick={() => {
+            setEditing(true);
+            draft.alternate?.();
+          }}
+        >
+          {t("draft.alternate")}
+        </button>
+      )}
+      {editing || draft.conflict ? (
+        <label className="stack">
+          {t("sharednotes.note_text")}
+          <textarea
+            className="field"
+            rows={16}
+            value={draft.body}
+            onChange={(event) => draft.setBody(event.target.value)}
+          />
+        </label>
+      ) : (
+        <NoteBody
+          note={note}
+          body={draft.body}
+          onCheckbox={(offset) => {
+            draft.setBody(toggleRenderedCheckbox(draft.body, offset));
+            void draft.save();
+          }}
         />
-      </label>
+      )}
+      {!editing && !draft.dirty && !draft.conflict && (
+        <button className="button" onClick={() => setEditing(true)}>
+          {t("note.edit")}
+        </button>
+      )}
       {draft.conflict && (
         <section
           className="card stack"
@@ -112,13 +143,21 @@ function SharedEditor({ note }: { note: SharedNote }) {
           )}
         </section>
       )}
-      <button
-        className="button primary"
-        disabled={draft.state === "saving" || !!draft.conflict || !draft.dirty}
-        onClick={() => void draft.save()}
-      >
-        {t("sharednotes.save")}
-      </button>
+      {(editing || draft.dirty || draft.conflict) && (
+        <button
+          className="button primary"
+          disabled={draft.state === "saving" || !!draft.conflict}
+          onClick={() => {
+            if (!draft.dirty) setEditing(false);
+            else
+              void draft.save().then((saved) => {
+                if (saved) setEditing(false);
+              });
+          }}
+        >
+          {t("collaboration.done")}
+        </button>
+      )}
       <p role="status">
         {draft.state === "saving"
           ? t("app.saving")
@@ -203,11 +242,14 @@ export default function SharedNotesPage({ id }: { id?: string }) {
 function SharedList() {
   useLanguage();
   const hosted = useHosted();
-  const query = useQuery({
+  const query = useInfiniteQuery({
     queryKey: ["shared-notes"],
-    queryFn: api.sharedNotes,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => api.sharedNotes(pageParam),
+    getNextPageParam: (page) => page.next_cursor ?? undefined,
     enabled: hosted,
   });
+  const notes = query.data?.pages.flatMap((page) => page.notes) ?? [];
   useDocumentTitle(t("app.shared_with_me"));
   return (
     <>
@@ -222,12 +264,12 @@ function SharedList() {
         <p className="error" role="alert">
           {query.error.message}
         </p>
-      ) : !query.data?.notes.length ? (
+      ) : !notes.length ? (
         <p className="muted">
           {t("sharednotes.notes_shared_with_your_account_will_appear_here")}
         </p>
       ) : (
-        query.data.notes.map((note) => (
+        notes.map((note) => (
           <article className="entry" key={note.workspace_id + ":" + note.id}>
             <Link href={sharedPath(note.id, note.workspace_id)}>
               {note.title || t("sharednotes.shared_note")}
@@ -239,9 +281,20 @@ function SharedList() {
                 ? t("collaboration.can_edit")
                 : t("collaboration.can_view")}
             </p>
-            <NoteBody note={note} />
+            <time dateTime={note.updated_at}>
+              {new Date(note.updated_at).toLocaleDateString(getLanguage())}
+            </time>
           </article>
         ))
+      )}
+      {query.hasNextPage && (
+        <button
+          className="button"
+          disabled={query.isFetchingNextPage}
+          onClick={() => void query.fetchNextPage()}
+        >
+          {t("search.load_more_results")}
+        </button>
       )}
     </>
   );

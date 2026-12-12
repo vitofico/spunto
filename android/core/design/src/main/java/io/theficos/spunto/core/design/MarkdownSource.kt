@@ -42,3 +42,35 @@ fun markdownSourceSpans(body:String):List<MarkdownSourceSpan> {
  visit(sourceParser.parse(body))
  return ranges
 }
+
+/** Offer whole top-level Markdown blocks, never a partial list, quote or fence.
+ * Ranges exclude separator newlines so replacing a section preserves its neighbours. */
+fun writingSections(body:String,limit:Int):List<IntRange> {
+ require(limit>0)
+ val sections=mutableListOf<IntRange>()
+ var start=-1
+ var end=0
+ var count=0
+ fun flush() {
+  if(start>=0) sections+=start until end
+  start=-1;count=0
+ }
+ var block=sourceParser.parse(body).firstChild
+ while(block!=null) {
+  val spans=block.sourceSpans
+  if(spans.isNotEmpty()) {
+   val from=spans.first().inputIndex
+   val to=spans.last().let {it.inputIndex+it.length}
+   val size=body.codePointCount(from,to)
+   if(block is Heading || start>=0 && count+body.codePointCount(end,from)+size>limit) flush()
+   if(size in 1..limit) {
+    if(start<0) start=from else count+=body.codePointCount(end,from)
+    count+=size
+    end=to
+   }
+  }
+  block=block.next
+ }
+ flush()
+ return sections
+}

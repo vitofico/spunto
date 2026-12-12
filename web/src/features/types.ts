@@ -13,12 +13,6 @@ export type SchemaProperty = {
   "x-secret"?: boolean;
   "x-scope"?: "device";
 };
-export type SettingsSchema = {
-  type: "object";
-  properties?: Record<string, SchemaProperty>;
-  required?: string[];
-  additionalProperties?: false;
-};
 export type Vocabulary = {
   type: string;
   fallback?: Vocabulary | "drop" | "Open on the web";

@@ -9,7 +9,6 @@ from fastapi import FastAPI
 
 from spunto import __version__
 from spunto.ai.gateway import Gateway
-from spunto.ai.vectors import VectorIndex
 from spunto.api import (
     access,
     ai,
@@ -32,9 +31,7 @@ from spunto.api.deps import Services
 from spunto.api.network import SecurityHeadersMiddleware, WrongHostMiddleware
 from spunto.auth import owner
 from spunto.config import OperatorError, Settings
-from spunto.core.attachments import Attachments
-from spunto.core.plugin_notes import PluginNotes
-from spunto.host import Host
+from spunto.host.bootstrap import plugin_host
 from spunto.jobs import backup, maintenance
 from spunto.mcp import MCP
 from spunto.store.db import DB_NAME, Store
@@ -86,15 +83,8 @@ async def startup(settings: Settings) -> AsyncIterator[Services]:
                 )
             services.ai = Gateway(store, settings)
             await services.ai.selection.load()
-            services.vectors = VectorIndex(store, services.ai)
-            services.host = Host(
-                store,
-                settings,
-                notes_factory=PluginNotes,
-                attachments_factory=Attachments,
-                gateway=services.ai,
-                vectors=services.vectors,
-            )
+            services.host = plugin_host(store, settings, services.ai)
+            services.vectors = services.host.vectors
             await services.host.discover()
             store.plugin_host = services.host
             store.event_sink = services.host.emit

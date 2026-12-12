@@ -105,6 +105,25 @@ class Records:
         self.ctx.check()
         return json.loads(rows[0][0]) if rows else default
 
+    async def get_many(self, collection, record_ids):
+        """Read at most one metadata page in one transaction."""
+        self.ctx.check()
+        if not isinstance(record_ids, list) or len(record_ids) > 500:
+            raise ValueError("at most 500 record IDs")
+        ids = list(dict.fromkeys(key(value) for value in record_ids))
+        if not ids:
+            return {}
+        async with self.ctx._host.store.read() as conn:
+            rows = await conn.execute_fetchall(
+                "SELECT id,data FROM plugin_record WHERE plugin_id=? AND collection=? "  # noqa: S608
+                + "AND id IN ("
+                + ",".join("?" for _ in ids)
+                + ")",
+                [self.ctx.plugin_id, key(collection), *ids],
+            )
+        self.ctx.check()
+        return {row["id"]: json.loads(row["data"]) for row in rows}
+
     async def list(
         self,
         collection,

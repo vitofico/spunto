@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import json
 import os
 import re
 import uuid
@@ -77,6 +78,7 @@ async def write_attachment(
     filename=None,
     mime=None,
     capture_note=None,
+    capture_language=None,
     check=lambda: None,
     clock=now_ms,
     to_thread=asyncio.to_thread,
@@ -118,7 +120,10 @@ async def write_attachment(
                     "created_at": clock(),
                 }
                 await conn.execute(
-                    "INSERT INTO attachment VALUES (?,?,?,?,?,?,?,?)", tuple(result.values())
+                    "INSERT INTO attachment(id,sha256,mime,size,filename,width,height,"
+                    "created_at) "
+                    "VALUES (?,?,?,?,?,?,?,?)",
+                    tuple(result.values()),
                 )
                 store.emit("attachment.added")
             if capture_note and media in {"audio/ogg", "audio/opus", "audio/wav", "audio/x-wav"}:
@@ -126,9 +131,15 @@ async def write_attachment(
                 await conn.execute(
                     "INSERT INTO plugin_record(plugin_id,collection,id,note_id,key,data,updated_at)"
                     " VALUES('voice-memos','host:capture-markers',?,"
-                    "(SELECT id FROM note WHERE id=?),?,'{}',?) "
+                    "(SELECT id FROM note WHERE id=?),?,?,?) "
                     "ON CONFLICT(plugin_id,collection,id) DO NOTHING",
-                    (capture_note + "/" + result["id"], capture_note, capture_note, clock()),
+                    (
+                        capture_note + "/" + result["id"],
+                        capture_note,
+                        capture_note,
+                        json.dumps({"language": capture_language} if capture_language else {}),
+                        clock(),
+                    ),
                 )
             check()
             # Quota rejection happens before publication. Only rename/directory fsync
@@ -185,6 +196,21 @@ class Attachments:
             if note is None:
                 return []
             rows = await linked_attachments(conn, note_id, limit=limit)
+            if self.ctx.plugin_id == "voice-memos":
+                markers = await conn.execute_fetchall(
+                    "SELECT id,data FROM plugin_record WHERE plugin_id='voice-memos' "
+                    "AND collection='host:capture-markers' AND key=?",
+                    (note_id,),
+                )
+                languages = {
+                    marker["id"]: json.loads(marker["data"]).get("language") for marker in markers
+                }
+                rows = [
+                    {**dict(row), "recording_language": lang}
+                    if (lang := languages.get(note_id + "/" + row["id"]))
+                    else row
+                    for row in rows
+                ]
         self.ctx.check("attachments.read")
         return [{**dict(row), "note_id": note_id, "note_version": note["version"]} for row in rows]
 

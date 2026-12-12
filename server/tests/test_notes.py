@@ -833,3 +833,247 @@ async def test_body_edits_preserve_existing_label_links_and_refresh_search(domai
     await domain.store.drain_events()
     assert relabelled["labels"] == ["Third"] and await label_rows() != before
     assert changes.count("labels.changed") == 1
+
+
+async def test_cached_web_conflict_and_stale_restore(signed_in):
+    server = signed_in
+    original = await post_note(server, "Original")
+    url = "/api/v1/notes/" + original["id"]
+    headers = {**ORIGIN, "If-Match": '"1"'}
+    assert (
+        await server.client.patch(url, headers=headers, json={"body": "Other"})
+    ).status_code == 200
+    headers["Idempotency-Key"] = str(uuid.uuid4())
+    copies = []
+    for _ in range(3):
+        response = await server.client.patch(url, headers=headers, json={"body": "My draft"})
+        assert response.status_code == 409
+        copies.append(response.json()["conflict_id"])
+    assert len(set(copies)) == 1
+    assert len((await server.client.get("/api/v1/notes")).json()["notes"]) == 2
+    mismatch = await server.client.patch(url, headers=headers, json={"body": "Different"})
+    assert mismatch.json()["code"] == "idempotency_mismatch"
+    headers["Idempotency-Key"] = str(uuid.uuid4())
+    second = await server.client.patch(url, headers=headers, json={"body": "Different"})
+    assert second.json()["conflict_id"] != copies[0]
+    restore = url + "/revisions/1/restore"
+    stale = await server.client.post(restore + "?expected_version=1", headers=ORIGIN)
+    assert stale.status_code == 409 and stale.json()["code"] == "version_conflict"
+    assert (await server.client.get(url)).json()["version"] == 2
+    restored = await server.client.post(restore + "?expected_version=2", headers=ORIGIN)
+    assert restored.json()["body"] == "Original" and restored.json()["version"] == 3
+    stale = await server.client.post(
+        url + "/flags?expected_version=2", headers=ORIGIN, json={"trashed": True}
+    )
+    assert stale.status_code == 409 and not (await server.client.get(url)).json()["trashed"]
+
+
+@pytest.mark.parametrize("count", [2, 3, 299, 300])
+async def test_owner_tools_preserve_thresholds_without_entry_modules(domain, count, monkeypatch):
+    import sys
+
+    modules = [
+        f"spunto.plugins.{plugin}"
+        for plugin in ("image_text", "voice_memos", "label_suggestions", "title_summary")
+    ]
+    for module in modules:
+        monkeypatch.delitem(sys.modules, module, raising=False)
+    note = await domain.create("word " * count)
+    tools = (await domain.get(note["id"], note_tools=True))["note_tool_inputs"]
+    assert tools == {
+        "image": False,
+        "audio": False,
+        "link": False,
+        "title_summary": count >= 300,
+        "labels": count >= 3,
+        "short_text": True,
+    }
+    assert all(name not in sys.modules for name in modules)
+
+
+async def test_daily_entries_converge_across_devices_and_midnight(signed_in):
+    import asyncio
+    from datetime import UTC, datetime
+
+    devices = [
+        Notes(signed_in.services.store, Principal(name, "device", name, "full", private_ok=True))
+        for name in ("left", "right")
+    ]
+
+    async def send(index):
+        captured = datetime(
+            2026,
+            1,
+            1 if index < 5 else 2,
+            23 if index < 5 else 0 if index < 7 else 5,
+            index,
+            tzinfo=UTC,
+        )
+        return await devices[index % 2].daily_entry(
+            str(uuid.UUID(int=index + 1)),
+            captured.date().replace(day=1 if index < 7 else 2),
+            captured,
+            f"Entry {index}!",
+        )
+
+    indices = [*range(9, -1, -2), *range(8, -1, -2)]
+    first = await asyncio.gather(*(send(i) for i in indices))
+    again = await asyncio.gather(*(send(i) for i in indices))
+    assert first == again
+    assert len({row["id"] for row in first}) == 2
+    for i, receipt in zip(indices, first, strict=True):
+        note = await devices[0].get(receipt["id"])
+        assert note["body"].count(f"Entry {i}!") == 1
+        assert note["body"].startswith("# 2026-01-0" + ("1" if i < 7 else "2"))
+    request = {
+        "entry_id": str(uuid.uuid4()),
+        "day": "2026-01-01",
+        "captured_at": "2026-01-02T00:31:00+01:00",
+        "text": "shared clock",
+    }
+    path = "/api/v1/notes/daily-entry"
+    saved = await signed_in.client.post(path, json=request, headers=ORIGIN)
+    assert saved.status_code == 200 and saved.json()["id"] == first[-1]["id"]
+    replay = await signed_in.client.post(path, json=request, headers=ORIGIN)
+    assert replay.json() == saved.json()
+    mismatch = await signed_in.client.post(
+        path, json={**request, "text": "Changed"}, headers=ORIGIN
+    )
+    assert mismatch.status_code == 409 and mismatch.json()["code"] == "idempotency_mismatch"
+
+
+async def test_page_batches_nested_references_and_preserves_order(domain, monkeypatch):
+    import json
+    from dataclasses import replace
+
+    import aiosqlite
+
+    plain = await domain.create("Visible")
+    private = await domain.create("Private", private=True)
+    trash = await domain.create("Trash")
+    await domain.flags(trash["id"], {"trashed": True})
+    ids = [plain["id"], private["id"], trash["id"], str(uuid.uuid7()), plain["id"]]
+    parents = [await domain.create(f"Parent {index}") for index in range(10)]
+    async with domain.store.write() as conn:
+        await conn.execute(
+            "INSERT INTO plugin(id,version,kind,switch,state,position) "
+            "VALUES ('refs','1','server','on','enabled',0)"
+        )
+        for parent in parents:
+            await conn.execute(
+                "INSERT INTO annotation(plugin_id,note_id,kind,payload,change_seq,updated_at) "
+                "VALUES ('refs',?,'panel',?,1,?)",
+                (
+                    parent["id"],
+                    json.dumps(
+                        {
+                            "items": [
+                                {"type": "notes", "ids": ids},
+                                {"type": "notes", "ids": [ids[2]]},
+                            ]
+                        }
+                    ),
+                    now_ms(),
+                ),
+            )
+    original = aiosqlite.Connection.execute_fetchall
+    queries = []
+
+    async def count(conn, sql, *args, **kwargs):
+        queries.append(sql)
+        return await original(conn, sql, *args, **kwargs)
+
+    monkeypatch.setattr(aiosqlite.Connection, "execute_fetchall", count)
+    for allowed in (False, True):
+        reader = Notes(domain.store, replace(domain.principal, private_ok=allowed))
+        for limit in (5, 10):
+            queries.clear()
+            hits = (await reader.search("Parent", mode="keyword", limit=limit))["hits"]
+            assert len(queries) <= 7 and len(hits) == limit
+            expected = [ids[0], ids[1], ids[0]] if allowed else [ids[0], ids[0]]
+            for hit in hits:
+                assert hit["annotations"][0]["payload"]["items"] == [
+                    {"type": "notes", "ids": expected}
+                ]
+
+
+@pytest.mark.parametrize("transactional", [False, True])
+async def test_exact_merge_over_body_limit_preserves_each_valid_body(domain, transactional):
+    note = await domain.create("one\ntwo")
+    current = "a" * 60_000 + "\ntwo"
+    incoming = "one\n" + "b" * 60_000
+    await domain.edit(note["id"], current, 1)
+    if transactional:
+        async with domain.store.write() as conn:
+            result = await domain.edit_in_transaction(conn, note["id"], incoming, 1)
+    else:
+        result = await domain.edit(note["id"], incoming, 1)
+    assert result["conflict"]
+    assert (await domain.get(note["id"]))["body"] == current
+    assert (await domain.get(result["conflict_id"]))["body"] == incoming
+
+
+async def test_racing_rest_edit_retries_merge_against_latest_snapshot(domain, monkeypatch):
+    note = await domain.create("one\ntwo")
+    original = domain._merge_body
+    seen = []
+
+    async def raced(row, *args):
+        seen.append(row["version"])
+        decision = await original(row, *args)
+        if len(seen) == 1:
+            await domain.append(note["id"], "third", separator="line")
+        return decision
+
+    monkeypatch.setattr(domain, "_merge_body", raced)
+    result = await domain.edit(note["id"], "ONE\ntwo", 1)
+    assert seen == [1, 2]
+    assert result["body"] == "ONE\ntwo\nthird" and result["merged"]
+
+
+async def test_restore_refuses_unreviewed_new_head(domain):
+    note = await domain.create("Original")
+    review = await domain.edit(note["id"], "Reviewed", note["version"])
+    later = await domain.edit(note["id"], "Newer", review["version"])
+    with pytest.raises(Problem) as failure:
+        await domain.restore_revision(note["id"], 1, expected_version=review["version"])
+    assert failure.value.code == "version_conflict"
+    assert (await domain.get(note["id"]))["body"] == "Newer"
+    restored = await domain.restore_revision(note["id"], 1, expected_version=later["version"])
+    assert restored["body"] == "Original"
+
+
+async def test_label_selection_is_indexed_and_fenced(domain, monkeypatch):
+    from spunto.core import notes
+
+    source = await domain.create("Test #Café_X #café_x/idea `#café_x`")
+    await domain.create("Unrelated #caféZX/idea #café_xmore")
+    assert (await domain.labels("cafe_x"))["labels"] == [
+        {"path": "Café_X", "count": 1, "own_count": 1},
+        {"path": "café_x/idea", "count": 1, "own_count": 1},
+        {"path": "café_xmore", "count": 1, "own_count": 1},
+    ]
+    preview = await domain.label_impact("CAFÉ_X", "changed")
+    assert preview["notes"] == 1
+    assert preview["samples"] == [
+        {
+            "id": source["id"],
+            "before": source["body"],
+            "after": "Test #changed #changed/idea `#café_x`",
+        }
+    ]
+    await domain.edit(source["id"], "Updated #café_x", 1)
+    with pytest.raises(Problem) as failure:
+        await domain.rewrite_label("CAFÉ_X", "changed", expected_revision=preview["revision"])
+    assert failure.value.code == "label_changed"
+    fresh = await domain.label_impact("CAFÉ_X", "changed")
+    seen = []
+    rewrite = notes.rewrite_labels
+
+    def track(body, *args):
+        seen.append(body)
+        return rewrite(body, *args)
+
+    monkeypatch.setattr(notes, "rewrite_labels", track)
+    assert await domain.rewrite_label("CAFÉ_X", "changed", expected_revision=fresh["revision"]) == 1
+    assert seen == ["Updated #café_x"]

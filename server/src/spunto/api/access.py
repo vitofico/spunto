@@ -1,6 +1,7 @@
 """Owner token management and status-token-only monitoring."""
 
 import asyncio
+import json
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -13,8 +14,7 @@ from spunto.api.errors import Problem
 from spunto.auth import owner, passwords, sessions, tokens
 from spunto.core.notes import iso
 from spunto.store.db import DB_NAME, now_ms
-from spunto.store.migrations import LATEST
-from spunto.store.snapshot import taken_at
+from spunto.store.snapshot import inventory
 
 router = APIRouter(prefix="/api/v1", tags=["Access"])
 
@@ -99,21 +99,134 @@ async def _backup_status(services):
     directory = services.settings.backup_dir
 
     def inspect():
-        candidates = [(taken_at(path), path) for path in directory.glob("spunto-*.db")]
-        candidates = [(when, path) for when, path in candidates if when is not None]
-        if not candidates:
-            return {"last_at": None, "size_bytes": None, "age_hours": None}
-        when, path = max(candidates)
-        return {
-            "last_at": when.isoformat().replace("+00:00", "Z"),
-            "size_bytes": path.stat().st_size,
-            "age_hours": round((datetime.now(UTC) - when).total_seconds() / 3600, 2),
-        }
+        candidates, incomplete = inventory(directory)
+        for when, path in sorted(candidates, reverse=True):
+            try:
+                size = path.stat().st_size
+            except OSError:
+                continue
+            return {
+                "incomplete": incomplete,
+                "last_at": when.isoformat().replace("+00:00", "Z"),
+                "size_bytes": size,
+                "age_hours": round((datetime.now(UTC) - when).total_seconds() / 3600, 2),
+            }
+        return {"last_at": None, "size_bytes": None, "age_hours": None, "incomplete": incomplete}
 
     return await asyncio.to_thread(inspect)
 
 
-@router.get("/status")
+async def _job_progress(store, now: int) -> list[dict]:
+    """Progress metadata only: no job args, note IDs or failure payloads."""
+    async with store.read() as conn:
+        rows = await conn.execute_fetchall(
+            "SELECT plugin_id,"
+            "sum(CASE WHEN status='queued' AND run_after<=? THEN 1 ELSE 0 END) AS runnable_count,"
+            "sum(CASE WHEN status='queued' AND run_after>? AND attempts=0 THEN 1 ELSE 0 END) "
+            "AS scheduled_count,"
+            "sum(CASE WHEN status='running' THEN 1 ELSE 0 END) AS running_count,"
+            "sum(CASE WHEN status='dead' THEN 1 ELSE 0 END) AS dead_count,"
+            "min(CASE WHEN status='queued' AND run_after<=? THEN "
+            "CASE WHEN run_after>created_at THEN run_after ELSE created_at END END) "
+            "AS oldest_runnable_at,"
+            "min(CASE WHEN status='queued' AND attempts>0 AND run_after>? "
+            "THEN run_after END) AS next_retry_at "
+            "FROM job GROUP BY plugin_id ORDER BY plugin_id",
+            (now, now, now, now),
+        )
+        plugins = await conn.execute_fetchall("SELECT id,last_run_at FROM plugin")
+    progress: dict[str, dict] = {
+        row["id"]: {"plugin_id": row["id"], "last_success_at": iso(row["last_run_at"])}
+        for row in plugins
+    }
+    for row in rows:
+        item = progress.setdefault(
+            row["plugin_id"], {"plugin_id": row["plugin_id"], "last_success_at": None}
+        )
+        item.update(dict(row))
+    result = []
+    for _, item in sorted(progress.items()):
+        oldest = item.get("oldest_runnable_at")
+        result.append(
+            {
+                **item,
+                **{
+                    key: item.get(key, 0)
+                    for key in ("runnable_count", "scheduled_count", "running_count", "dead_count")
+                },
+                "oldest_runnable_at": iso(oldest),
+                "oldest_runnable_age_seconds": max(0, (now - oldest) // 1000)
+                if oldest is not None
+                else None,
+                "next_retry_at": iso(item.get("next_retry_at")),
+            }
+        )
+    return result
+
+
+class DatabaseStatus(BaseModel):
+    size_bytes: int
+    size_kind: Literal["database_file", "note_rows"]
+    notes: int
+    private_notes: int
+    trashed_notes: int
+
+
+class BackupStatus(BaseModel):
+    last_at: str | None
+    size_bytes: int | None
+    age_hours: float | None
+    managed: bool = False
+    incomplete: int = 0
+
+
+class JobProgress(BaseModel):
+    plugin_id: str
+    runnable_count: int
+    scheduled_count: int
+    running_count: int
+    dead_count: int
+    oldest_runnable_at: str | None
+    oldest_runnable_age_seconds: int | None
+    last_success_at: str | None
+    next_retry_at: str | None
+
+
+class JobCount(BaseModel):
+    plugin_id: str
+    status: str
+    count: int
+
+
+class PluginStatus(BaseModel):
+    id: str
+    switch: str
+    state: str
+    last_run_at: str | None
+    last_error: str | None
+
+
+class ServerStatus(BaseModel):
+    version: str
+    schema_version: int = Field(alias="schema")
+    backend: Literal["postgres", "sqlite"]
+    sync_epoch: str
+    theme_failures: list[dict]
+    change_seq: int
+    uptime_seconds: int
+    database: DatabaseStatus
+    backup: BackupStatus
+    login_slowdown: bool
+    ai: dict
+    plugins: list[PluginStatus]
+    jobs: list[JobCount]
+    job_progress: list[JobProgress]
+    capture_progress: list[dict]
+    network_destinations: list[dict]
+    credentials: list[dict]
+
+
+@router.get("/status", response_model=ServerStatus, response_model_exclude_unset=True)
 async def status(request: Request, services: ServicesDep):
     authorization = request.headers.get("authorization")
     if authorization:
@@ -135,6 +248,13 @@ async def status(request: Request, services: ServicesDep):
     else:
         await current_session(request, services)
     async with services.store.read() as conn:
+        schema = (
+            await conn.execute_fetchall(
+                "SELECT coalesce(max(version),0) FROM public.spunto_schema_migration"
+                if services.hosted
+                else "PRAGMA user_version"
+            )
+        )[0][0]
         counts = (
             await conn.execute_fetchall(
                 "SELECT count(*) AS notes,sum(private) AS private,"
@@ -148,6 +268,10 @@ async def status(request: Request, services: ServicesDep):
         meta = dict(await conn.execute_fetchall("SELECT key,value FROM meta"))
         jobs = await conn.execute_fetchall(
             "SELECT plugin_id,status,count(*) AS count FROM job GROUP BY plugin_id,status"
+        )
+        capture_progress = await conn.execute_fetchall(
+            "SELECT plugin_id,value FROM plugin_kv WHERE key='capture_progress' "
+            "AND plugin_id IN ('email-in','telegram')"
         )
         destinations = await conn.execute_fetchall(
             "SELECT plugin_id,substr(key,12) AS host,CAST(value AS INTEGER) AS count "
@@ -163,7 +287,8 @@ async def status(request: Request, services: ServicesDep):
         size = await asyncio.to_thread(lambda: path.stat().st_size)
     return {
         "version": __version__,
-        "schema": LATEST,
+        "schema": schema,
+        "backend": "postgres" if services.hosted else "sqlite",
         "sync_epoch": meta["sync_epoch"],
         "theme_failures": [
             {"id": card["id"], "name": card["name"], "reason": card["reason"]}
@@ -201,6 +326,10 @@ async def status(request: Request, services: ServicesDep):
         if services.host
         else [],
         "jobs": [dict(row) for row in jobs],
+        "job_progress": await _job_progress(services.store, now_ms()),
+        "capture_progress": [
+            {"plugin_id": row["plugin_id"], **json.loads(row["value"])} for row in capture_progress
+        ],
         "network_destinations": [dict(row) for row in destinations],
         "credentials": [
             {

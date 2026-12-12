@@ -4,16 +4,14 @@ import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.sqlite.db.SupportSQLiteQuery
 import io.theficos.spunto.core.model.labelKey
 import kotlinx.serialization.json.*
-import org.commonmark.node.*
-import org.commonmark.parser.IncludeSourceSpans
-import org.commonmark.parser.Parser
+import io.theficos.spunto.core.model.taskMarkers
 import java.time.*
 
 enum class TimelineKind { HOME, ARCHIVE, TRASH, LABEL, PLUGIN }
 data class CreatedRange(val fromInclusive:Long?=null,val beforeExclusive:Long?=null) {
  init { require(fromInclusive==null || beforeExclusive==null || fromInclusive<beforeExclusive) { "From must be on or before To." } }
  companion object {
-  fun parse(from:String,to:String,zone:ZoneId=ZoneId.systemDefault()):CreatedRange = CreatedRange(
+  fun parse(from:String,to:String,zone:ZoneId=java.time.ZoneOffset.UTC):CreatedRange = CreatedRange(
    from.takeIf { it.isNotBlank() }?.let { LocalDate.parse(it.trim()).atStartOfDay(zone).toInstant().toEpochMilli() },
    to.takeIf { it.isNotBlank() }?.let { LocalDate.parse(it.trim()).plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() })
  }
@@ -63,26 +61,30 @@ fun viewMembership(output:PluginOutputEntity):ViewMembershipEntity?=runCatching 
  ViewMembershipEntity(output.id,note,plugin,kind.substringAfter(':'))
 }.getOrNull()
 
-private val taskParser=Parser.builder().includeSourceSpans(IncludeSourceSpans.BLOCKS_AND_INLINES).build()
-/** Server task_counts counts leading inline checkbox lines, excluding fenced and inline code. */
-fun openTaskCount(body:String):Int {
- val lines=body.lines();var count=0
- fun walk(node:Node) {
-  if(node is Paragraph || node is Heading) {
-   val codeRanges=mutableListOf<SourceSpan>()
-   fun codeSpans(child:Node) { if(child is Code) codeRanges.addAll(child.sourceSpans);var next=child.firstChild;while(next!=null) { codeSpans(next);next=next.next } }
-   codeSpans(node)
-   node.sourceSpans.forEach { span ->
-    val raw=lines.getOrNull(span.lineIndex).orEmpty().drop(span.columnIndex).take(span.length)
-    val heading=if(node is Heading) Regex("^ {0,3}#{1,6}\\s+").find(raw)?.value?.length ?: 0 else 0
-    val content=raw.drop(heading)
-    Regex("^\\s*\\[ ]\\s").find(content)?.let {
-     val column=span.columnIndex+heading+content.indexOf('[')
-     if(codeRanges.none { it.lineIndex==span.lineIndex && column>=it.columnIndex && column<it.columnIndex+it.length }) count++
-    }
-   }
+fun openTaskCount(body:String):Int = taskMarkers(body).count { !it.checked }
+
+/** Keep archive matches in search and apply the same normalized descendant semantics as the timeline. */
+internal fun searchCandidates(query:io.theficos.spunto.core.model.SearchQuery,fromInclusive:Long?,beforeExclusive:Long?):SupportSQLiteQuery {
+ val args=mutableListOf<Any?>()
+ val sql=buildString {
+  append("SELECT n.*")
+  if(query.expression==null) append(" FROM notes n")
+  else {
+   // SQLite can otherwise scan the trash index first and rerun MATCH for each live note.
+   // CROSS JOIN fixes the loop order so each FTS hit needs just one rowid lookup.
+   append(",matchinfo(notes_fts,'pcnalx') AS info")
+   append(" FROM notes_fts CROSS JOIN notes n ON n.rowid=notes_fts.rowid")
   }
-  var child=node.firstChild;while(child!=null) { walk(child);child=child.next }
+  append(" WHERE n.trashed=0")
+  query.expression?.let { append(" AND notes_fts MATCH ?");args+=it }
+  fromInclusive?.let {append(" AND n.createdAt>=?");args+=it}
+  beforeExclusive?.let {append(" AND n.createdAt<?");args+=it}
+  for(key in query.labelKeys) {
+   append(" AND EXISTS (SELECT 1 FROM labels l WHERE l.noteId=n.id AND (l.key=? OR instr(l.key,?||'/')=1))")
+   args+=key;args+=key
+  }
+  // The original stable sort used the table's rowid order to break complete ties.
+  if(query.expression==null) append(" ORDER BY n.updatedAt DESC,n.rowid") else append(" ORDER BY notes_fts.rowid")
  }
- walk(taskParser.parse(body));return count
+ return SimpleSQLiteQuery(sql,args.toTypedArray())
 }

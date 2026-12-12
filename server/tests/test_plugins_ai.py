@@ -419,3 +419,62 @@ async def test_mixed_invalid_label_output_and_disable_during_inference_fail_clos
             Ctx(host, "label-suggestions"), target["id"], target["version"]
         )
     assert await state(host) == before
+
+
+async def test_live_related_passage_requires_current_chunk_and_visibility(ai_host, monkeypatch):
+    import hashlib
+
+    from spunto.ai.vectors import chunks
+    from spunto.host.vectors import related_passage
+
+    host, provider = ai_host
+    notes = Notes(host.store, OWNER)
+    seed = await notes.create("Zephyr")
+    body = "\n\n".join(
+        [f"{i} " + ("a" * 710) for i in range(39)] + ["Zephyr evidence is here." + ("x" * 700)]
+    )
+    target = await notes.create(body)
+    digest = hashlib.sha256(chunks(body)[39].encode()).hexdigest()
+
+    async def lookup(**kwargs):
+        assert kwargs["include_chunks"]
+        return [{"id": target["id"], "chunks": [{"ordinal": 39, "text_hash": digest}]}]
+
+    monkeypatch.setattr(host.vectors, "nearest", lookup)
+    context = Ctx(host, "related", principal=OWNER, operation="panel:passage")
+    result = await related_passage(context, seed["id"], target["id"])
+    assert result["paragraph"] == 40 and "Zephyr" in result["excerpt"]
+    await notes.edit(target["id"], "Different evidence", target["version"])
+    assert await related_passage(context, seed["id"], target["id"]) is None
+    assert not provider.chat_bodies
+
+
+async def test_label_sample_preview_does_not_write_notes_or_suggestions(ai_host):
+    host, _ = ai_host
+    await seed(host)
+    before = await state(host)
+    result = await label_suggestions.preview_labels(
+        Ctx(host, "label-suggestions", principal=OWNER), limit=2
+    )
+    assert result["items"]
+    assert await state(host) == before
+    async with host.store.read() as conn:
+        assert not await conn.execute_fetchall(
+            "SELECT id FROM plugin_record WHERE plugin_id='label-suggestions' "
+            "AND collection='processed'"
+        )
+
+
+async def test_ai_action_estimate_preserves_unlimited_and_excludes_private(ai_host):
+    from types import SimpleNamespace
+
+    from spunto.api.ai import estimate
+
+    host, _ = ai_host
+    notes = Notes(host.store, OWNER)
+    await notes.create("Eligible notes")
+    await notes.create("Private notes", private=True)
+    result = await estimate(SimpleNamespace(store=host.store, ai=host.gateway), OWNER, "embed")
+    assert result["eligible_notes"] == 1
+    assert result["unlimited"] is True and result["remaining"] is None
+    assert result["estimated"] is True and result["estimated_calls"] is None

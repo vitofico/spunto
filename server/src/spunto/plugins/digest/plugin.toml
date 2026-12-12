@@ -60,3 +60,10 @@ description = "Notes with these labels are never read for the digest."
 type = "array"
 items = { type = "string", format = "label" }
 default = []
+
+[settings.properties.selection]
+title = "Choose evidence"
+type = "string"
+enum = ["newest", "balanced_days"]
+default = "newest"
+description = "Newest first, or a bounded sample balanced across seven UTC days."

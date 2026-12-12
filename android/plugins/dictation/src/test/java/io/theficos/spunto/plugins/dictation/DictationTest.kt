@@ -5,6 +5,17 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
 class DictationTest {
  @get:org.junit.Rule val perTestTimeout=org.junit.rules.Timeout(10,java.util.concurrent.TimeUnit.MINUTES)
+ @Test fun dictationReplacesASelectionAndLeavesTheCaretBeforeTheSuffix() {
+  for((a,b) in listOf(6 to 9,9 to 6)) {
+   val buffer=TranscriptBuffer("Alpha old omega",a,b)
+   assertNull(buffer.caret)
+   buffer.partial("ne")
+   assertEquals(8,buffer.caret)
+   buffer.final("new")
+   val caret=requireNotNull(buffer.caret)
+   assertEquals("Alpha new! omega",buffer.text.replaceRange(caret,caret,"!"))
+  }
+ }
  @Test fun nothingCapturedKeepsSelectedWordsAndReverseSelectionMatches() {
   val untouched=TranscriptBuffer("Keep these words",5,10)
   assertEquals("Keep these words",untouched.text);assertEquals("Keep these words",untouched.commitPartial())

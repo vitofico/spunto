@@ -1,3 +1,4 @@
+import { fixtureStatus } from "./fixtures/status";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   cleanup,
@@ -180,8 +181,46 @@ it("routes only declared capabilities and restores defaults with an empty map", 
 const body = (text: string) => (_content: string, element: Element | null) =>
   !!element?.classList.contains("note-body") &&
   element.textContent?.trim() === text;
+it("requests only keyword results when the manifest has no search source", async () => {
+  window.history.replaceState(null, "", "/search?q=coffee");
+  wrap(<Search />);
+  await waitFor(() => expect(api.manifest).toHaveBeenCalled());
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(
+    vi.mocked(api.search).mock.calls.map(([, filters]) => filters?.mode),
+  ).toEqual(["keyword"]);
+});
+it("keeps temporary search terms out of the address and page title", async () => {
+  wrap(<Search />);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Temporary search" }));
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "woodland hygrometer" },
+  });
+  await waitFor(() =>
+    expect(api.search).toHaveBeenCalledWith(
+      "woodland hygrometer",
+      expect.anything(),
+      expect.anything(),
+    ),
+  );
+  expect(location.search).not.toContain("woodland");
+  expect(document.title).not.toContain("woodland");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Temporary search" }));
+  expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("");
+});
 it("shows keyword hits while hybrid is pending and then swaps one list", async () => {
   window.history.replaceState(null, "", "/search?q=coffee");
+  vi.mocked(api.manifest).mockResolvedValue({
+    ui: 1,
+    plugins_rev: 2,
+    plugins: [
+      {
+        ...ask,
+        id: "other-search",
+        contributes: { search_source: { route: "search" } },
+      },
+    ],
+  });
   const blended = pending<SearchPage>();
   vi.mocked(api.search).mockImplementation((_q, filters) =>
     filters?.mode === "hybrid"
@@ -217,6 +256,17 @@ it("shows keyword hits while hybrid is pending and then swaps one list", async (
   expect(screen.getByText("≈ similar meaning")).toBeTruthy();
 });
 it("keeps keyword search when semantic service is unavailable", async () => {
+  vi.mocked(api.manifest).mockResolvedValue({
+    ui: 1,
+    plugins_rev: 2,
+    plugins: [
+      {
+        ...ask,
+        id: "other-search",
+        contributes: { search_source: { route: "search" } },
+      },
+    ],
+  });
   window.history.replaceState(null, "", "/search?q=coffee");
   vi.mocked(api.search).mockImplementation((_q, filters) =>
     Promise.resolve({
@@ -366,8 +416,9 @@ it("runs Ask forms and saves via the plugin action, preserving server provenance
 
 it("reports enabled AI on server status rather than the M3 off placeholder", async () => {
   vi.spyOn(api, "status").mockResolvedValue({
-    version: "fixture",
-    schema: 4,
+    ...fixtureStatus,
+    backend: "postgres",
+    backup: { ...fixtureStatus.backup, incomplete: 2 },
     ai: {
       enabled: true,
       capabilities: ["ai.chat", "ai.embed"],
@@ -380,6 +431,8 @@ it("reports enabled AI on server status rather than the M3 off placeholder", asy
   });
   wrap(<StatusPage />);
   expect(await screen.findByText("Chat · Embeddings")).toBeTruthy();
+  expect(screen.getByText(/PostgreSQL/)).toBeTruthy();
+  expect(screen.getByText("Incomplete backups: 2")).toBeTruthy();
   expect(screen.getByText("4 embedding chunks · Indexing on")).toBeTruthy();
   expect(screen.queryByText("Off.")).toBeNull();
 });
@@ -590,7 +643,9 @@ it("retains saved checklist state and original-offset toggle actions alongside s
     version: 2,
   });
   wrap(<Search />);
-  const checkbox = await screen.findByRole("checkbox", { name: "Toggle task" });
+  const checkbox = await screen.findByRole("checkbox", {
+    name: "🎈 Read this",
+  });
   expect((checkbox as HTMLInputElement).checked).toBe(true);
   expect((checkbox as HTMLInputElement).disabled).toBe(false);
   fireEvent.click(checkbox);

@@ -1,3 +1,4 @@
+import { RecoveryChecklist } from "./RecoveryChecklist";
 import { t, useLanguage } from "../lib/i18n";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -75,6 +76,7 @@ export function AccountPanel() {
     options.error?.message;
   return (
     <>
+      {saved && <RecoveryChecklist />}
       <h1>{t("accountpanel.account")}</h1>
       <AccountIdentityDetails />
       <p className="muted">

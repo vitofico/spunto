@@ -1,9 +1,12 @@
+import { labelKey } from "../lib/text";
 import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { useToast } from "../components/core/Toast";
-import { api, fold, queryClient, useLabels, useRenameLabel } from "../lib";
+import { api, queryClient, useLabels, useRenameLabel } from "../lib";
 import { t, useLanguage } from "../lib/i18n";
+import { NoteDiff } from "../components/core/NoteDiff";
+import type { LabelImpact } from "../lib/labelImpact";
 import { Dialog } from "./Dialog";
 
 const notesCount = (count: number) => t("count.note", { count });
@@ -12,7 +15,7 @@ const notesCount = (count: number) => t("count.note", { count });
 function labelProblem(path: string, current: string) {
   const segments = path.split("/");
   if (!path) return t("timeline.type_a_label_name");
-  if (fold(path) === fold(current))
+  if (labelKey(path) === labelKey(current))
     return t("timeline.that_is_already_this_label_s_name");
   if (
     path.length > 128 ||
@@ -42,20 +45,20 @@ export default function LabelDialog({
   const rename = useRenameLabel();
   const [target, setTarget] = useState(merge ? "" : label);
   const [submitted, setSubmitted] = useState(false);
-  const path = target.trim().replace(/^#/, "");
+  const path = target.trim().replace(/^#/, "").normalize("NFC");
   const problem = labelProblem(path, label);
   const exists = (labels.data?.labels ?? []).some(
     (item) =>
-      fold(item.path) === fold(path) ||
-      fold(item.path).startsWith(fold(path) + "/"),
+      labelKey(item.path) === labelKey(path) ||
+      labelKey(item.path).startsWith(labelKey(path) + "/"),
   );
   const children = (labels.data?.labels ?? []).some((item) =>
-    fold(item.path).startsWith(fold(label) + "/"),
+    labelKey(item.path).startsWith(labelKey(label) + "/"),
   );
   const impact = useQuery({
     queryKey: ["label-impact", label, path],
     queryFn: () =>
-      api.request<{ notes: number }>("/api/v1/labels/impact", {
+      api.request<LabelImpact>("/api/v1/labels/impact", {
         method: "POST",
         body: { old: label, new: path },
       }),
@@ -67,7 +70,17 @@ export default function LabelDialog({
   async function submit() {
     setSubmitted(true);
     if (problem || count === undefined || !count) return;
-    const result = await rename.mutateAsync({ from: label, to: path });
+    let result;
+    try {
+      result = await rename.mutateAsync({
+        from: label,
+        to: path,
+        revision: impact.data?.revision,
+      });
+    } catch (error) {
+      void impact.refetch();
+      throw error;
+    }
     onRename();
     onClose();
     navigate("/l/" + path, { replace: true, state: history.state });
@@ -143,13 +156,27 @@ export default function LabelDialog({
           {merge && (
             <datalist id={formId + "-labels"}>
               {labels.data?.labels
-                .filter((item) => fold(item.path) !== fold(label))
+                .filter((item) => labelKey(item.path) !== labelKey(label))
                 .map((item) => (
                   <option key={item.path} value={item.path} />
                 ))}
             </datalist>
           )}
         </label>
+        {impact.data?.descendants?.length ? (
+          <p>
+            {t("labels.descendants", {
+              labels: impact.data.descendants
+                .map((item) => "#" + item)
+                .join(", "),
+            })}
+          </p>
+        ) : null}
+        {impact.data?.samples?.map((sample) => (
+          <section key={sample.id} aria-label={t("labels.sample")}>
+            <NoteDiff before={sample.before} after={sample.after} />
+          </section>
+        ))}
         <p
           id={formId + "-help"}
           className={error ? "error" : "muted"}

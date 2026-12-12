@@ -120,3 +120,36 @@ async def reindex(
     except AIError as exc:
         raise Problem(503, exc.code, "The configured AI service is unavailable.") from None
     return {"indexing": await services.vectors.status()}
+
+
+@router.get("/estimate")
+async def estimate(
+    services: ServicesDep,
+    principal: PrincipalDep,
+    action: Literal["embed", "ask", "labels"] = "embed",
+):
+    """Informational estimate only; never reserves or changes an allowance."""
+    require_manage(principal)
+    async with services.store.read() as conn:
+        (counts,) = await conn.execute_fetchall(
+            "SELECT count(*) FROM note WHERE private=0 AND machine=0 AND trashed_at IS NULL"
+        )
+        eligible = counts[0]
+    if services.ai is None:
+        raise Problem(503, "ai_unavailable", "The configured AI service is unavailable.")
+    ledger = services.ai.quota
+    quota = await ledger.status() if ledger is not None else None
+    allowance = (
+        next((row for row in quota["actions"] if row["action"] == action), None) if quota else None
+    )
+    return {
+        "action": action,
+        "estimated": True,
+        "eligible_notes": eligible,
+        "estimated_calls": None if action == "embed" else 1,
+        "remaining": max(0, allowance["limit"] - allowance["used"])
+        if allowance and allowance["limit"] is not None
+        else None,
+        "unlimited": allowance is None or allowance["limit"] is None,
+        "resets_at": quota["resets_at"] if quota else None,
+    }

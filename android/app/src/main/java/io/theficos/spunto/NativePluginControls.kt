@@ -214,7 +214,8 @@ internal fun pluginDetailCommands(plugin:NativePluginFacts,versionedAgentReview:
   (plugin.contribution["mcp_tools"] as? JsonArray).orEmpty().mapNotNull {it as? JsonObject}.take(3).forEach {tool -> Text("${tool.pluginText("name").orEmpty()} · ${localizedPluginToolDescription(resources,plugin.raw,tool.pluginText("name").orEmpty(),tool)}",style=MaterialTheme.typography.bodySmall)}
  }
  PluginHeading(resources.getString(R.string.settings_stored_data))
- Text(listOfNotNull(plugin.raw.pluginLong("data_count")?.takeIf {it>0}?.let {"${resources.getQuantityString(R.plurals.settings_records_kept,it.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),it)}"},plugin.raw.pluginLong("data_size_bytes")?.takeIf {it>0}?.let {byteSize(resources,it)}).joinToString(" · ").ifEmpty {resources.getString(R.string.settings_nothing_stored)})
+ if(plugin.raw.pluginLong("data_count")==null) Text(resources.getString(R.string.plugin_totals_unavailable))
+ else Text(listOfNotNull(plugin.raw.pluginLong("data_count")?.takeIf {it>0}?.let {"${resources.getQuantityString(R.plurals.settings_records_kept,it.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),it)}"},plugin.raw.pluginLong("data_size_bytes")?.takeIf {it>0}?.let {byteSize(resources,it)}).joinToString(" · ").ifEmpty {resources.getString(R.string.settings_nothing_stored)})
  Text(resources.getString(R.string.settings_its_notes_stay_they_are_notes),color=MaterialTheme.colorScheme.onSurfaceVariant)
  if(plugin.canDeleteData) TextButton(onClick={onWeb("/settings/plugins/${plugin.id}")},enabled=online) {Text(resources.getString(R.string.settings_delete_plugin_data_in_the_web_app))}
 }

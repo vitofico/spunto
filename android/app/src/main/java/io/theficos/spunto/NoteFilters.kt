@@ -23,12 +23,12 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import io.theficos.spunto.core.design.SpuntoSpacing
 
-// Material date pickers use UTC midnight; filtering uses each chosen local calendar day.
+// Date pickers and server parameters both describe UTC calendar days.
 internal fun pickerDateMillis(date:String):Long?=date.takeIf {it.isNotBlank()}?.let {LocalDate.parse(it).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()}
 internal fun pickerDate(millis:Long):String=Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate().toString()
 private fun filterDateLabel(context:Context,raw:String)=raw.takeIf {it.isNotBlank()}?.let {LocalDate.parse(it).format(DateTimeFormatter.ofPattern("d MMM yyyy",context.resources.configuration.locales[0]))} ?: context.getString(R.string.core_any_date)
 
-@Composable internal fun NoteFiltersSheet(from:String,to:String,onDismiss:()->Unit,onApply:(String,String)->Unit,today:LocalDate=LocalDate.now()) {
+@Composable internal fun NoteFiltersSheet(from:String,to:String,onDismiss:()->Unit,onApply:(String,String)->Unit,today:LocalDate=LocalDate.now(ZoneOffset.UTC)) {
  val context=LocalContext.current
  var draftFrom by rememberSaveable(from,to) {mutableStateOf(from)}
  var draftTo by rememberSaveable(from,to) {mutableStateOf(to)}
@@ -51,7 +51,7 @@ private fun filterDateLabel(context:Context,raw:String)=raw.takeIf {it.isNotBlan
  Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal=SpuntoSpacing.s24).padding(bottom=SpuntoSpacing.s20),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s16)) {
   Text(context.getString(R.string.core_filter_notes),style=MaterialTheme.typography.headlineSmall)
   Text(context.getString(R.string.core_date_created),style=MaterialTheme.typography.titleSmall)
-  Text(context.getString(R.string.core_filter_hint),style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+  Text(context.getString(R.string.filter_utc_hint),style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
   FlowRow(horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
    listOf(context.getString(R.string.core_today) to 1L,context.getString(R.string.core_last_week) to 7L,context.getString(R.string.core_last_month) to 30L).forEach {(label,days) ->
     val start=today.minusDays(days-1).toString();val end=today.toString()
@@ -72,7 +72,7 @@ private fun filterDateLabel(context:Context,raw:String)=raw.takeIf {it.isNotBlan
 }
 
 /** What an active date filter reads as on its pill: a preset's name, or the dates. */
-internal fun dateFilterLabel(context:Context,from:String,to:String,today:LocalDate=LocalDate.now()):String {
+internal fun dateFilterLabel(context:Context,from:String,to:String,today:LocalDate=LocalDate.now(ZoneOffset.UTC)):String {
  val presets=listOf(1L to context.getString(R.string.core_today),7L to context.getString(R.string.core_last_week),30L to context.getString(R.string.core_last_month))
  presets.firstOrNull {(days,_) ->from==today.minusDays(days-1).toString() && to==today.toString()}?.let {return it.second}
  return when {from.isNotBlank() && to.isNotBlank() -> context.getString(R.string.core_date_range,filterDateLabel(context,from),filterDateLabel(context,to));from.isNotBlank() -> context.getString(R.string.core_date_from,filterDateLabel(context,from));else -> context.getString(R.string.core_date_through,filterDateLabel(context,to))}

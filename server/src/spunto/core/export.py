@@ -1,5 +1,6 @@
 """Portable Markdown, shared by ZIP export and note:// resources."""
 
+import hashlib
 import json
 import os
 import re
@@ -106,7 +107,9 @@ def notes_markdown(note: dict) -> str:
     )
 
 
-def build_zip(settings: Settings, principal: Principal) -> Path:
+def build_zip(
+    settings: Settings, principal: Principal, *, strict=False, exclude_private=False, summary=None
+) -> Path:
     handle = tempfile.NamedTemporaryFile(prefix="spunto-export-", suffix=".zip", delete=False)
     output = Path(handle.name)
     handle.close()
@@ -115,20 +118,36 @@ def build_zip(settings: Settings, principal: Principal) -> Path:
     try:
         conn.execute("BEGIN")
         conditions = []
-        if not principal.private_ok:
-            conditions.append("private=0")
         if not principal.external_ok:
             conditions.append("origin!='external'")
+        excluded = 0
+        if principal.private_ok and exclude_private:
+            excluded = conn.execute(
+                "SELECT COUNT(*) FROM note WHERE private=1 AND (? OR origin!='external')",
+                (principal.external_ok,),
+            ).fetchone()[0]
+        if not principal.private_ok or exclude_private:
+            conditions.append("private=0")
         where = " WHERE " + " AND ".join(conditions) if conditions else ""
+        filenames = {}
+        for row in conn.execute("SELECT id,title,created_at FROM note" + where):  # noqa: S608
+            created = iso(row["created_at"])
+            slug = re.sub(r"[^a-z0-9]+", "-", fold(row["title"])).strip("-")[:72] or "note"
+            filenames[row["id"]] = f"notes/{created[:4]}/{created[:10]}-{slug}-{row['id']}.md"
         with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
             copied = set()
+            omissions = []
+            verified = {}
             # Visibility fragments are fixed above, never supplied by a caller.
             for row in conn.execute("SELECT * FROM note" + where + " ORDER BY created_at,id"):  # noqa: S608
                 created = iso(row["created_at"])
-                slug = re.sub(r"[^a-z0-9]+", "-", fold(row["title"])).strip("-")[:72] or "note"
-                filename = f"notes/{created[:4]}/{created[:10]}-{slug}-{row['id']}.md"
+                filename = filenames[row["id"]]
                 body = row["body"]
-                replacements = {}
+                replacements = {
+                    f"/n/{note_id}": os.path.relpath(filenames[note_id], Path(filename).parent)
+                    for note_id in set(re.findall(r"/n/([0-9a-fA-F-]{36})", body))
+                    if note_id in filenames
+                }
                 for attachment in conn.execute(
                     (
                         "SELECT a.* FROM attachment a JOIN note_attachment na ON "
@@ -137,10 +156,36 @@ def build_zip(settings: Settings, principal: Principal) -> Path:
                     (row["id"],),
                 ):
                     digest = attachment["sha256"]
-                    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+                    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                        omissions.append(
+                            {
+                                "note_id": row["id"],
+                                "attachment_id": attachment["id"],
+                                "reason": "invalid_digest",
+                            }
+                        )
                         continue
                     original = settings.attachments_dir / digest[:2] / digest[2:4] / digest
-                    if not original.is_file():
+                    if digest not in verified:
+                        try:
+                            with original.open("rb") as asset:
+                                verified[digest] = (
+                                    None
+                                    if hashlib.file_digest(asset, "sha256").hexdigest() == digest
+                                    else "corrupt"
+                                )
+                        except FileNotFoundError:
+                            verified[digest] = "missing"
+                        except OSError:
+                            verified[digest] = "unreadable"
+                    if verified[digest] is not None:
+                        omissions.append(
+                            {
+                                "note_id": row["id"],
+                                "attachment_id": attachment["id"],
+                                "reason": verified[digest],
+                            }
+                        )
                         continue
                     suffix = Path(attachment["filename"] or "").suffix.lower()
                     suffix = suffix if re.fullmatch(r"\.[a-z0-9]{1,10}", suffix) else ""
@@ -177,12 +222,43 @@ def build_zip(settings: Settings, principal: Principal) -> Path:
                     "source": source,
                     "origin": row["origin"],
                     "machine": bool(row["machine"]),
-                    "conflict_of": row["conflict_of"],
+                    "conflict_of": row["conflict_of"] if row["conflict_of"] in filenames else None,
                 }
                 archive.writestr(filename, notes_markdown(note))
+            if omissions:
+                if strict:
+                    raise ValueError("Export contains missing or corrupt attachments")
+                archive.writestr(
+                    "export-manifest.json",
+                    json.dumps(
+                        {"version": 1, "complete": False, "omissions": omissions},
+                        ensure_ascii=False,
+                    ),
+                )
+            missing = [
+                {"note_id": item["note_id"], "attachment_id": item["attachment_id"]}
+                for item in omissions
+            ]
+            manifest = {
+                "format": "spunto-markdown/1",
+                "notes": len(filenames),
+                "attachments": len(copied),
+                "includes_private": principal.private_ok and not exclude_private,
+                "excluded_private": excluded,
+                "missing_attachments": missing,
+            }
+            archive.writestr("manifest.json", json.dumps(manifest, sort_keys=True))
+            if summary is not None:
+                summary.update(excluded_private=excluded, missing_attachments=len(missing))
         return output
     except BaseException:
         output.unlink(missing_ok=True)
         raise
     finally:
         conn.close()
+
+
+def export_is_partial(path: Path) -> bool:
+    """An inexpensive completion signal for the download response header."""
+    with zipfile.ZipFile(path) as archive:
+        return "export-manifest.json" in archive.namelist()

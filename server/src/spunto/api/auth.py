@@ -260,7 +260,8 @@ async def create_pairing(session_id: SessionDep, services: ServicesDep):
             "DELETE FROM pairing WHERE expires_at<=? OR credential_id=?", (now, session_id)
         )
         await conn.execute(
-            "INSERT INTO pairing VALUES (?,?,?,?)", (devices.digest(code), session_id, now, expires)
+            "INSERT INTO pairing(code_hash,credential_id,created_at,expires_at) VALUES (?,?,?,?)",
+            (devices.digest(code), session_id, now, expires),
         )
     return {"code": code, "public_url": services.settings.public_url, "expires_at": _iso(expires)}
 

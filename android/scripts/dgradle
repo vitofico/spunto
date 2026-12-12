@@ -33,6 +33,8 @@ echo "[dgradle] cache $CACHE_NAMESPACE; builds in this checkout run one at a tim
 exec docker run --rm "${TTY_FLAGS[@]}" \
   --platform linux/amd64 \
   -v "$ROOT":/workspace \
+  -v "$ROOT/../LICENSE":/LICENSE:ro \
+  -v "$ROOT/../PRIVACY.md":/PRIVACY.md:ro \
   -v "$ROOT/../spec":/spec:ro \
   -v "spunto-gradle-cache-$CACHE_NAMESPACE":/root/.gradle \
   -v spunto-android-cache:/root/.android \

@@ -168,7 +168,9 @@ async def test_label_impact_counts_distinct_notes_in_archive_trash_and_search_ht
         f"/api/v1/notes/{third['id']}/flags", json={"trashed": True}, headers=ORIGIN
     )
     impact = await server.client.post("/api/v1/labels/impact", json={"old": "work"}, headers=ORIGIN)
-    assert impact.json() == {"notes": 3}
+    assert impact.json()["notes"] == 3
+    assert set(impact.json()["descendants"]) == {"work/deep", "work/sub", "work/sub/last"}
+    assert len(impact.json()["samples"]) == 3
     too_deep = await server.client.post(
         "/api/v1/labels/impact", json={"old": "work", "new": "a/b/c/d"}, headers=ORIGIN
     )
@@ -188,7 +190,8 @@ async def test_slip_old_note_visibility_dismissal_and_catalog_counts(server):
     payload = {"type": "notes", "items": [{"id": visible["id"]}, {"id": private["id"]}]}
     async with server.services.store.write() as conn:
         await conn.execute(
-            "INSERT INTO annotation VALUES (?,?,?,?,?,?)",
+            "INSERT INTO annotation(plugin_id,note_id,kind,payload,change_seq,updated_at) "
+            "VALUES (?,?,?,?,?,?)",
             ("resurface", visible["id"], "slip", json.dumps(payload), 1, now_ms()),
         )
     owner = (await server.client.get("/api/v1/slip")).json()["slip"]
@@ -227,7 +230,8 @@ async def test_slip_leaves_with_an_archived_or_trashed_note(server):
     payload = {"type": "notes", "items": [{"id": old["id"]}]}
     async with server.services.store.write() as conn:
         await conn.execute(
-            "INSERT INTO annotation VALUES (?,?,?,?,?,?)",
+            "INSERT INTO annotation(plugin_id,note_id,kind,payload,change_seq,updated_at) "
+            "VALUES (?,?,?,?,?,?)",
             ("resurface", old["id"], "slip", json.dumps(payload), 1, now_ms()),
         )
 

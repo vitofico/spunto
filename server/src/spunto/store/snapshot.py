@@ -1,9 +1,11 @@
 """Consistent copies of the database file, with a checksum beside each (02 §10.6)."""
 
+import fcntl
 import hashlib
 import os
 import re
 import sqlite3
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -24,20 +26,49 @@ def write_snapshot(conn: sqlite3.Connection, directory: Path, now: datetime) -> 
     schema = conn.execute("PRAGMA user_version").fetchone()[0]
     directory.mkdir(parents=True, exist_ok=True)
     target = directory / f"spunto-{now.astimezone(UTC).strftime(_TIME)}-s{schema}.db"
-    if target.exists():
-        raise OperatorError(f"{target} already exists; take the next snapshot in a minute.")
-    partial = directory / f".{target.name}.partial"
-    partial.unlink(missing_ok=True)
-    conn.execute("VACUUM INTO ?", (str(partial),))
-    digest = _sync_and_hash(partial)
-    partial.rename(target)
-    checksum = checksum_path(target)
-    partial_checksum = directory / f".{checksum.name}.partial"
-    partial_checksum.write_text(f"{digest}  {target.name}\n")
-    _sync_and_hash(partial_checksum)
-    partial_checksum.rename(checksum)
-    _sync_dir(directory)
+    # Serialize CLI and worker snapshots: two attempts must never share staging
+    # files or overwrite each other's checksum for the same minute.
+    with (directory / ".snapshot.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if target.exists():
+            raise OperatorError(f"{target} already exists; take the next snapshot in a minute.")
+        # Keep a lightweight marker if staging fails before a sidecar is published.
+        attempt = directory / f".{target.name}.partial"
+        attempt.touch()
+        with tempfile.TemporaryDirectory(prefix=".snapshot-", dir=directory) as staging:
+            partial = Path(staging) / target.name
+            conn.execute("VACUUM INTO ?", (str(partial),))
+            digest = _sync_and_hash(partial)
+            staged_checksum = checksum_path(partial)
+            staged_checksum.write_text(f"{digest}  {target.name}\n")
+            _sync_and_hash(staged_checksum)
+            # The final database pathname is the completion signal. Make its
+            # checksum durable first; an interrupted attempt is never counted.
+            staged_checksum.rename(checksum_path(target))
+            _sync_dir(directory)
+            partial.rename(target)
+            attempt.unlink(missing_ok=True)
+            _sync_dir(directory)
     return target
+
+
+def completed_snapshot(path: Path) -> bool:
+    """Cheap publication check, not a byte-integrity check (drills verify hashes).
+
+    Also accepts existing releases' database/checksum pairs. A bare database or
+    a malformed/incomplete sidecar must not advance monitoring or retention.
+    """
+    try:
+        if not path.is_file() or not path.stat().st_size:
+            return False
+        with checksum_path(path).open("rb") as handle:
+            value = handle.read(1024)
+    except OSError:
+        return False
+    return (
+        re.fullmatch(rb"[0-9a-f]{64}  " + re.escape(path.name.encode()) + rb"\n?", value)
+        is not None
+    )
 
 
 def taken_at(path: Path) -> datetime | None:
@@ -48,6 +79,32 @@ def taken_at(path: Path) -> datetime | None:
 
 def checksum_path(snapshot: Path) -> Path:
     return snapshot.with_name(f"{snapshot.name}.sha256")
+
+
+def inventory(directory: Path) -> tuple[list[tuple[datetime, Path]], int]:
+    """Recognize complete candidate pairs cheaply. Verification still hashes the database."""
+    pairs, incomplete = [], 0
+    if not directory.is_dir():
+        return pairs, incomplete
+    candidates = set()
+    for path in directory.iterdir():
+        name = path.name
+        if name.startswith(".") and name.endswith(".partial"):
+            name = name[1:].removesuffix(".partial")
+        target = directory / name.removesuffix(".sha256")
+        if NAME.fullmatch(target.name):
+            candidates.add(target)
+    for target in candidates:
+        try:
+            when = taken_at(target)
+            if when is None or not completed_snapshot(target):
+                incomplete += 1
+                continue
+        except OSError, ValueError:
+            incomplete += 1
+            continue
+        pairs.append((when, target))
+    return pairs, incomplete
 
 
 def verify_checksum(snapshot: Path) -> None:

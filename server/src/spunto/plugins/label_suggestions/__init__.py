@@ -11,12 +11,13 @@ from spunto.ai.errors import AIError
 from spunto.ai.output import Output, field
 from spunto.ai.vectors import VectorUnavailable
 from spunto.core.text import label_key
+from spunto.core.tool_inputs import MIN_LABEL_WORDS as MIN_LABEL_WORDS
 from spunto.host import ContextError, Ctx, Plugin
 from spunto.host.language import tr
 from spunto.host.vocabulary import success_feedback
 
 plugin = Plugin("label-suggestions")
-MIN_LABEL_WORDS = 3
+
 PROMPT = """Suggest up to three useful labels. Prefer the owner's existing vocabulary and
 its exact display spelling, most-specific suitable path first. Do not repeat existing
 or dismissed labels. At most one new label, at most three path segments, confidence
@@ -145,7 +146,9 @@ async def past_usage(ctx, target, vocabulary, neighbors):
 
 
 @plugin.on("note.saved")
-async def saved(ctx: Ctx, note_id: str, note_version: int | None = None, *, force=False):
+async def saved(
+    ctx: Ctx, note_id: str, note_version: int | None = None, *, force=False, preview=False
+):
     note = await ctx.notes.get(note_id)
     if (
         not note
@@ -217,6 +220,17 @@ async def saved(ctx: Ctx, note_id: str, note_version: int | None = None, *, forc
         current = await ctx.notes.get(example["id"])
         if not human_example(current) or current["version"] != example["version"]:
             return
+    if preview:
+        known = {label_key(item["path"]) for item in vocabulary}
+        return [
+            {
+                "path": item.path,
+                "confidence": item.confidence,
+                "would_apply": label_key(item.path) in known
+                and item.confidence >= ctx.settings.get("confidence_threshold", 0.9),
+            }
+            for item in answer.labels
+        ]
     results = await ctx.notes.suggest_many(
         note_id,
         [
@@ -260,3 +274,59 @@ async def decided(ctx: Ctx, note_id: str, note_version: int | None = None) -> No
         return
     dismissed = await ctx.notes.suggestion_decisions(note_id)
     await ctx.storage.records.put("dismissed", note_id, {"paths": dismissed}, note_id=note_id)
+
+
+@plugin.command("preview-labels")
+async def preview_labels(ctx: Ctx, limit: int | None = None):
+    if ctx.principal is None or not ctx.principal.owner or ctx.unattended:
+        raise ContextError("owner_required")
+    if limit is None:
+        return {
+            "type": "form",
+            "schema": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 5,
+                        "default": 3,
+                        "title": tr("Notes to preview (one estimated call each)"),
+                    }
+                },
+                "required": ["limit"],
+            },
+        }
+    if type(limit) is not int or not 1 <= limit <= 5:
+        raise ValueError("preview limit must be 1 to 5")
+    notes = (await ctx.notes.query(limit=limit))["notes"]
+    items = [
+        {"type": "text", "text": tr("Preview only. No labels or review suggestions are saved.")}
+    ]
+    for note in notes:
+        try:
+            proposals = await saved(ctx, note["id"], force=True, preview=True)
+        except AIError as error:
+            items.append(
+                {
+                    "type": "text",
+                    "text": tr("A note could not be previewed. No labels were changed."),
+                }
+            )
+            if error.category not in {"validation", "provider", "unavailable"}:
+                raise
+            continue
+        if proposals is None:
+            continue
+        lines = [f"[{tr('Note')}](/n/{note['id']})", ""]
+        for item in proposals:
+            outcome = (
+                tr("Would apply automatically") if item["would_apply"] else tr("Review suggestion")
+            )
+            lines.append(f"- #{item['path']} · {item['confidence']:.0%} · {outcome}")
+        if not proposals:
+            lines.append(tr("No label changes suggested."))
+        items.append({"type": "markdown", "text": "\n".join(lines)})
+
+    return {"ui": 1, "items": items}

@@ -61,6 +61,8 @@ async def live_detail(ctx, key, row):
                 "id": item["id"],
                 "title": item.get("display_title", ""),
                 "version": item.get("current_version"),
+                "baseline_version": item["version"] if item.get("current_version") else None,
+                "change_reasons": item.get("change_reasons", []),
                 "status": item["status"],
                 "private": item.get("current_private", item["private"]),
                 "external": item.get("current_external", item["external"]),
@@ -179,7 +181,7 @@ async def collection_request(ctx, data):
     proof = previous_proof if data.intro_citations is None else data.intro_citations
     if not intro:
         proof = {}
-    elif previous_proof and not proof:
+    elif previous_proof and not proof and intro == old.get("intro", ""):
         raise Problem(
             422,
             "validation_failed",

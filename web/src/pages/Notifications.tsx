@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { useNotifications } from "../features/Notifications";
+import { useNotificationPages } from "../features/Notifications";
 import {
   api,
   currentSession,
@@ -17,7 +17,8 @@ export default function NotificationsPage() {
   useDocumentTitle(t("notifications.title"));
   const hosted = useHosted();
   const owner = useOwner();
-  const feed = useNotifications();
+  const feed = useNotificationPages();
+  const events = feed.data?.pages.flatMap((page) => page.notifications) ?? [];
   const client = useQueryClient();
   const [, navigate] = useLocation();
   const open = useMutation({
@@ -26,6 +27,9 @@ export default function NotificationsPage() {
       if (!event.read) {
         await api.readNotification(event.id);
         void client.invalidateQueries({ queryKey: ["notifications", owner] });
+        void client.invalidateQueries({
+          queryKey: ["notification-pages", owner],
+        });
       }
       if (event.kind === "note_shared" && note) {
         navigate(
@@ -49,11 +53,11 @@ export default function NotificationsPage() {
         </p>
       ) : feed.isPending ? (
         <p role="status">{t("notifications.loading")}</p>
-      ) : !feed.data.notifications.length ? (
+      ) : !events.length ? (
         <p className="muted">{t("notifications.empty")}</p>
       ) : (
         <ul className="stack">
-          {feed.data.notifications.map((event) => (
+          {events.map((event) => (
             <li key={event.id} className="entry">
               <button
                 className="button"
@@ -77,6 +81,15 @@ export default function NotificationsPage() {
             </li>
           ))}
         </ul>
+      )}
+      {feed.hasNextPage && (
+        <button
+          className="button"
+          disabled={feed.isFetchingNextPage}
+          onClick={() => void feed.fetchNextPage()}
+        >
+          {t("search.load_more_results")}
+        </button>
       )}
       {open.error && (
         <p className="error" role="alert">

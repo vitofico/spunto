@@ -1,5 +1,5 @@
 import { t, useLanguage } from "../lib/i18n";
-import { useId, useRef, useState } from "react";
+import { lazy, useId, useRef, useState } from "react";
 import { Link } from "wouter";
 import { Icon } from "../components/core/Icon";
 import { AppearancePanel } from "./AppearancePanel";
@@ -15,6 +15,7 @@ import { Devices, Tokens, Agents } from "./SettingsAccess";
 import { Data } from "./SettingsData";
 import { useUnreadWhatsNew, WhatsNew } from "./WhatsNew";
 export { StatusPage } from "./SettingsStatus";
+const About = lazy(() => import("./About"));
 const sections = () => [
   ["account", t("accountpanel.account")],
   ["spaces", t("collaboration.spaces")],
@@ -27,6 +28,7 @@ const sections = () => [
   ["agents", t("settings.agents")],
   ["ai", t("settings.ai")],
   ["data", t("settings.data")],
+  ["about", t("about.title")],
 ];
 export function SettingsPage({
   section = "appearance",
@@ -146,6 +148,8 @@ export function SettingsPage({
           <AISettings />
         ) : selected === "data" ? (
           <Data />
+        ) : selected === "about" ? (
+          <About />
         ) : (
           <>
             <h1>{t("app.settings")}</h1>

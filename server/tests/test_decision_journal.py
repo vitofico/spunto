@@ -909,3 +909,37 @@ async def test_composer_role_validation_and_disabled_journal_roll_back(server, j
     assert (await notes.list())["notes"] == []
     plain = await server.client.post("/api/v1/notes", json={"body": "plain"}, headers=ORIGIN)
     assert plain.status_code == 201 and plain.json()["annotations"] == []
+
+
+async def test_source_watch_coalesces_three_changes_and_acknowledges_only_current(journal):
+    host, notes = journal
+    note = await notes.create("Synthetic decision source")
+    root, _, _ = await record(host, note_id=note["id"])
+    original = await notes.get(root)
+    page = {"manager": True, "note_id": root, "operation": "watch"}
+    settings = await command(host, "journal", page)
+    await command(host, "journal", settings["items"][-1]["args"])
+    for i in range(3):
+        note = await notes.edit(note["id"], f"Evidence {i}", note["version"])
+    listing = await command(host, "journal", {"manager": True})
+    assert str(listing).count("Review source") == 1
+    settings = await command(host, "journal", page)
+    ack = settings["items"][-2]["args"]
+    with pytest.raises(Problem):
+        await command(host, "journal", {**ack, "source_version": 1})
+    await command(host, "journal", ack)
+    assert "Review source" not in str(await command(host, "journal", {"manager": True}))
+    assert (await notes.get(root))["version"] == original["version"]
+    await notes.flags(note["id"], {"trashed": True})
+    assert (await command(host, "journal", page))["type"] == "text"
+
+
+async def test_due_count_includes_all_pages_and_excludes_closed(journal):
+    host, _ = journal
+    for i in range(12):
+        await record(host, decision=f"Choice {i}", review_on="2000-01-01")
+    await record(host, decision="Later", review_on="2099-01-01")
+    page = await host.invoke_command(
+        PLUGIN, "journal", {"manager": True, "due": True}, principal=OWNER, details=True
+    )
+    assert page["due_count"] == 12 and len(page["items"][0]["items"]) == 10

@@ -50,7 +50,7 @@ private val quickCaptureEasing = CubicBezierEasing(.38f, .08f, .43f, 1f)
 internal fun rememberQuickCaptureProgress(minimized: Boolean): State<Float> =
     animateFloatAsState(
         targetValue = if (minimized) 1f else 0f,
-        animationSpec = tween(if (minimized) 540 else 480, easing = quickCaptureEasing),
+        animationSpec = tween(if (minimized) 540 else 160, easing = quickCaptureEasing),
         label = "Quick Capture shape",
     )
 

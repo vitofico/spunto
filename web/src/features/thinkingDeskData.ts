@@ -40,6 +40,29 @@ export function deskListing(value: unknown) {
 export function deskWorkspace(value: unknown) {
   const items = askItems(value);
   const first = items[0];
+  const summary =
+    record(value) && record(value.desk_summary)
+      ? value.desk_summary
+      : undefined;
+  if (
+    summary &&
+    typeof summary.id === "string" &&
+    typeof summary.title === "string" &&
+    summary.id.trim() &&
+    summary.title.length <= 1000
+  ) {
+    const titleIndex = items.findIndex(
+      (item) =>
+        item.type === "markdown" &&
+        typeof item.text === "string" &&
+        item.text.startsWith("# "),
+    );
+    return {
+      id: summary.id,
+      title: summary.title,
+      items: items.filter((_, index) => index !== titleIndex),
+    };
+  }
   if (
     first?.type !== "markdown" ||
     typeof first.text !== "string" ||

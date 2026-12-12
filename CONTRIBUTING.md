@@ -95,3 +95,9 @@ past contributor. See [`CLA.md`](CLA.md) section 4.
 Spunto is licensed under [AGPL-3.0-only](LICENSE). By submitting a contribution
 you agree it is provided under AGPL-3.0-only and under the terms of the
 [Spunto CLA](CLA.md).
+
+### Local verification helpers
+
+Use `python3 scripts/cla-checklist.py NUMBER` with the GitHub CLI to list authors and exact CLA comments against the current pull request head. Re-run after new commits. Verify unlinked identities, co-authors and automation exceptions manually before making a decision. This read-only checklist sends no comments or approvals.
+
+After `uv sync --project server --locked`, run `uv run --project server python scripts/check-unicode.py` to verify the Android tables with CPython 3.14 Unicode 16.0.0. The comparison covers full casefold, NFKD differences from the stable Unicode 3.2 repertoire, and isalpha/isdigit ranges for every code point. When upgrading, review the delta with the server and shared fixtures before changing the pinned version or tables. Run model conformance tests on the updated tables. With web dependencies installed, `python3 scripts/check-generated.py` builds API and design outputs in a temporary directory.

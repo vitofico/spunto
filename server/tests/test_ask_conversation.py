@@ -492,3 +492,21 @@ async def test_local_choice_rejects_router_drift_on_follow_up(ai_host, monkeypat
     assert [body["model"] for body in provider.chat_bodies] == ["flex"]
     chat = next(row for row in provider.requests if row["path"] == "/v1/chat/completions")
     assert chat["headers"]["x-svincolo-require-locality"] == "local"
+
+
+async def test_ask_transport_exposes_actual_receipt_expiry(ai_host):
+    from spunto.core.notes import iso
+
+    host, provider = ai_host
+    note = await Notes(host.store, OWNER).create("Spunto uses SQLite for notes.")
+    provider.ask_answer = {
+        "found": True,
+        "answer": "Spunto uses SQLite.",
+        "citations": [note["id"]],
+    }
+    result = await host.invoke_command(
+        "ask", "ask", {"question": "What database does Spunto use?"}, principal=OWNER
+    )
+    receipt_id = save_args(result)["answer_id"]
+    receipt = ask.receipts(Ctx(host, "ask", principal=OWNER))[receipt_id]
+    assert result["answer_save_expires_at"] == iso(receipt["expires"])

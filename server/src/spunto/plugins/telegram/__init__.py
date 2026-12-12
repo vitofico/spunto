@@ -7,6 +7,7 @@ import re
 from spunto.host import Ctx, Plugin
 from spunto.host.plugin import ContextError
 from spunto.net import FetchError
+from spunto.plugins import capture_operations as operations
 
 plugin = Plugin("telegram")
 
@@ -85,10 +86,14 @@ async def poll(ctx: Ctx):
                 body = message.get("text", message.get("caption"))
                 if not isinstance(body, str) or not body.strip() or len(body) > 100_000:
                     error, delay = "telegram_message_unsupported", 3_600_000
-                    break
-                await ctx.notes.create(
-                    body.replace("\x00", "\ufffd"), request_id=f"telegram:{source}:{uid}"
-                )
+                    if not await operations.blocked(ctx, source, uid, error):
+                        break
+                    error, delay = None, 60_000
+                else:
+                    await ctx.notes.create(
+                        body.replace("\x00", "\ufffd"), request_id=f"telegram:{source}:{uid}"
+                    )
+                    await operations.captured(ctx)
             offset = uid + 1
             await ctx.storage.kv.set("checkpoint", {"source": source, "offset": offset})
     except FetchError:
@@ -97,5 +102,6 @@ async def poll(ctx: Ctx):
         if str(failure) != "creation_daily_limit":
             raise
         error, delay = "creation_daily_limit", 3_600_000
+    await operations.paused(ctx, error, delay)
     await ctx.report_status(error)
     await ctx.enqueue("poll", delay_ms=delay, priority=5)

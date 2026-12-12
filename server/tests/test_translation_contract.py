@@ -1,18 +1,27 @@
-"""Columnless application INSERTs must mean the same row on both backends."""
+"""Caller-named insert columns and shared post-commit behavior on a migrated real store."""
 
-from contextlib import closing
+import pytest
+from store_contract import assert_event_behavior, assert_insert_behavior
 
-from spunto.store.db import connect
-from spunto.store.migrations import migrate
-from spunto.store.postgres import _COLUMNS, _PRIMARY_KEYS
+from spunto.auth.tokens import Principal
+from spunto.store.postgres import _translate
 
 
-def test_translator_column_order_matches_sqlite_schema(tmp_path):
-    db = tmp_path / "spunto.db"
-    migrate(db, tmp_path / "snapshots")
-    with closing(connect(db)) as conn:
-        for table, columns in _COLUMNS.items():
-            info = conn.execute(f"PRAGMA table_info({table})").fetchall()  # noqa: S608
-            assert [row[1] for row in info] == columns, table
-            keys = [row[1] for row in sorted(info, key=lambda r: r[5]) if row[5]]
-            assert keys == _PRIMARY_KEYS[table], table
+@pytest.mark.anyio
+async def test_sqlite_named_insert_and_event_contract(server):
+    await assert_insert_behavior(
+        server.services.store,
+        Principal("synthetic-contract", "session", "Synthetic", "full", private_ok=True),
+    )
+    await assert_event_behavior(server.services.store)
+
+
+def test_adapter_requires_caller_named_columns():
+    with pytest.raises(ValueError, match="must name its columns"):
+        _translate("INSERT INTO setting VALUES('key','value')")
+    statement, values, _ = _translate(
+        "INSERT OR REPLACE INTO setting(value,key) VALUES(?,?)", ("value", "key")
+    )
+    assert "setting(value,key)" in statement
+    assert "value=excluded.value" in statement
+    assert values == ["value", "key"]

@@ -9,7 +9,7 @@ import wave
 from html.parser import HTMLParser
 from urllib.parse import quote
 
-from spunto.net.fetch import FetchError, parse_fetch_url
+from spunto.core.tool_inputs import source_url as source_url
 
 
 def text(value):
@@ -200,21 +200,6 @@ def link(label, url):
     if len(target.encode()) > 2000:
         return markdown(label) + " (source URL is too long to display)"
     return "[" + markdown(label) + "](" + target + ")"
-
-
-def source_url(note):
-    value = note.get("source", {}).get("url")
-    if not value:
-        found = re.search(r"https?://[^\s<>\]\)]+", note["body"])
-        value = found[0] if found else None
-    if value and len(value) <= 2048:
-        try:
-            parse_fetch_url(value)
-        except FetchError:
-            return None
-        else:
-            return value
-    return None
 
 
 class Page(HTMLParser):

@@ -450,3 +450,404 @@ async def test_retry_after_first_receipt_write_failure_preserves_owner_edit(targ
     assert (await importer.run_import(target, later))["planned"]["skipped_owner_edits"] == 1
     assert (await importer.run_import(target, later, dry_run=False))["skipped_owner_edits"] == 1
     assert (await target.notes.lookup_import("file:note.md"))["body"] == "Owner's preserved text"
+
+
+async def test_spunto_export_media_and_cross_year_links(server, target, tmp_path):
+    import hashlib
+
+    settings, store = server.services.settings, server.services.store
+    data = b"\x89PNG\r\n\x1a\n" + b"p" * 6_000_000
+    item = await write_attachment(store, settings, data, filename="large.png", mime="image/png")
+    notes = Notes(store, OWNER)
+    one, two, outside = (str(uuid.uuid7()) for _ in range(3))
+    first = f"First [other](/n/{two})\n\n`[sample](/n/{two})` [outside](/n/{outside})"
+    await notes.create(first, id=one, created_at=1_640_995_200_000)
+    await notes.create(
+        f"Second [first](/n/{one}) ![large]({item['url']})", id=two, created_at=1_672_531_200_000
+    )
+    path = build_zip(settings, OWNER)
+    try:
+        regular = importer.read_zip(path.read_bytes())
+        assert (await importer.run_import(target, regular))["attachment_bytes"] == len(data)
+        bodies = [raw.decode() for name, raw in regular.files.items() if name.endswith(".md")]
+        assert any("[other](../2023/" in text for text in bodies)
+        assert any("[first](../2022/" in text for text in bodies)
+        source = importer.read_spunto(path, tmp_path, settings.max_upload_bytes)
+        assert len(source.media) == 1
+        assert (await importer.run_import(target, source, dry_run=False))["created"] == 2
+        imported = Notes(target._host.store, OWNER)
+        assert (await imported.get(one))["body"] == first
+        assert f"[first](/n/{one})" in (await imported.get(two))["body"]
+        digest = hashlib.sha256(data).hexdigest()
+        assert (
+            target._host.settings.attachments_dir / digest[:2] / digest[2:4] / digest
+        ).read_bytes() == data
+        with pytest.raises(ValueError):
+            importer.read_zip(archive({"media.png": data, "other.md": "Test"}))
+    finally:
+        path.unlink()
+
+
+async def test_bulk_operator_import_exceeds_ordinary_note_count(target, tmp_path, monkeypatch):
+    import json
+    import os
+
+    count = int(os.environ.get("IMPORT_TEST_NOTE_COUNT", "11"))
+    if count <= 10000:
+        monkeypatch.setattr(importer, "MAX_NOTES", 10)
+    print("Bulk import fixture size", count)
+    path = tmp_path / "bulk.zip"
+    ids = set()
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as output:
+        for i in range(count):
+            note_id = str(uuid.uuid7())
+            ids.add(note_id)
+            stamp = "2025-01-01T00:00:00.000Z"
+            note = dict(
+                id=note_id,
+                body=f"Entry {i}",
+                created_at=stamp,
+                updated_at=stamp,
+                labels=[],
+                pinned=False,
+                archived=False,
+                source={"kind": "web", "ref": None},
+                origin="owner",
+            )
+            output.writestr(f"notes/2025/2025-01-01-entry-{note_id}.md", notes_markdown(note))
+        output.writestr(
+            "manifest.json",
+            json.dumps({"format": "spunto-markdown/1", "notes": count, "attachments": 0}),
+        )
+    with pytest.raises(ValueError):
+        importer.read_zip(path.read_bytes())
+    source = importer.read_spunto(path, tmp_path, 20_000_000)
+    assert (await importer.run_import(target, source))["planned"]["created"] == count
+    assert (await importer.run_import(target, source, dry_run=False))["created"] == count
+    async with target._host.store.read() as conn:
+        actual = [row[0] for row in await conn.execute_fetchall("SELECT id FROM note")]
+        assert set(actual) == ids and len(actual) == count
+
+
+async def test_configured_attachment_limit_round_trip(server, target):
+    import hashlib
+
+    settings = server.services.settings
+    data = b"\x89PNG\r\n\x1a\n" + b"0" * 6_000_000
+    attached = await write_attachment(
+        server.services.store, settings, data, filename="large.png", mime="image/png"
+    )
+    await Notes(server.services.store, OWNER).create(f"![large]({attached['url']})")
+    path = build_zip(settings, OWNER)
+    try:
+        exported = path.read_bytes()
+    finally:
+        path.unlink()
+    with pytest.raises(ValueError, match="import limit"):
+        importer.read_upload(exported, "markdown", max_attachment_bytes=5_000_000)
+    source = importer.read_upload(exported, "markdown", max_attachment_bytes=20_000_000)
+    assets = [body for name, body in source.files.items() if not name.endswith(".md")]
+    assert hashlib.sha256(assets[0]).digest() == hashlib.sha256(data).digest()
+    assert (await importer.run_import(target, source, dry_run=False))["created"] == 1
+
+
+async def test_export_reports_missing_and_corrupt_assets_and_strict_refuses(server, target):
+    import json
+    import zipfile
+
+    from spunto.core.export import export_is_partial
+
+    settings = server.services.settings
+    attached = await write_attachment(
+        server.services.store, settings, b"synthetic file", filename="file.txt", mime="text/plain"
+    )
+    note = await Notes(server.services.store, OWNER).create(f"[file]({attached['url']})")
+    digest = attached["sha256"]
+    original = settings.attachments_dir / digest[:2] / digest[2:4] / digest
+    original.write_bytes(b"corrupt")
+    for remove in (False, True):
+        if remove:
+            original.unlink()
+        path = build_zip(settings, OWNER)
+        try:
+            assert export_is_partial(path)
+            report = await importer.run_import(target, importer.read_zip(path.read_bytes()))
+            assert report["missing_links"] == 1
+            assert report["files"][0]["problems"] == [
+                {"reason": "missing_link", "target": attached["url"]}
+            ]
+            with zipfile.ZipFile(path) as archive:
+                manifest = json.loads(archive.read("export-manifest.json"))
+                assert manifest["complete"] is False
+                assert manifest["omissions"][0]["note_id"] == note["id"]
+        finally:
+            path.unlink()
+        with pytest.raises(ValueError, match="missing or corrupt"):
+            build_zip(settings, OWNER, strict=True)
+
+
+async def test_import_preview_identifies_missing_link_and_owner_edit(target):
+    source = importer.read_zip(archive({"first.md": "Example [missing](gone.png)"}))
+    report = await importer.run_import(target, source)
+    assert report["files"] == [
+        {
+            "file": "first.md",
+            "note_id": report["files"][0]["note_id"],
+            "outcome": "created",
+            "problems": [{"reason": "missing_link", "target": "gone.png"}],
+        }
+    ]
+    assert report["missing_links"] == 1
+    assert report["files_truncated"] is False
+
+
+async def test_multipart_transfer_preflight_interrupt_resume_and_cross_part_links(
+    server, target, tmp_path, monkeypatch
+):
+    import spunto.core.transfer as transfer
+
+    settings = server.services.settings
+    core = Notes(server.services.store, OWNER)
+    first = await core.create("First transfer source")
+    second = await core.create(f"Second [source](/n/{first['id']})")
+    exported = build_zip(settings, OWNER)
+    directory = tmp_path / "parts"
+    try:
+        inventory = transfer.split_export(exported, directory, part_notes=1)
+    finally:
+        exported.unlink()
+    assert inventory["notes"] == 2 and len(inventory["parts"]) == 2
+    preview = await transfer.import_parts(target, directory)
+    assert preview["completed_parts"] == 0
+    original = transfer.run_import
+    calls = 0
+
+    async def interrupted(*args, **kwargs):
+        nonlocal calls
+        if not kwargs.get("dry_run", True):
+            calls += 1
+            if calls == 2:
+                raise RuntimeError("synthetic interruption")
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(transfer, "run_import", interrupted)
+    with pytest.raises(RuntimeError, match="synthetic interruption"):
+        await transfer.import_parts(target, directory, dry_run=False)
+    monkeypatch.setattr(transfer, "run_import", original)
+    resumed = await transfer.import_parts(target, directory, dry_run=False)
+    assert resumed["completed_parts"] == 2
+    imported = Notes(target._host.store, OWNER)
+    assert (await imported.get(second["id"]))["body"] == f"Second [source](/n/{first['id']})"
+    assert len((await imported.list())["notes"]) == 2
+    # Changed bytes are rejected even when a part already has a completion receipt.
+    (directory / inventory["parts"][0]["file"]).write_bytes(b"corrupt")
+    with pytest.raises(ValueError, match="missing or changed"):
+        await transfer.import_parts(target, directory, dry_run=False)
+
+
+def test_transfer_splits_twelve_thousand_notes_with_cross_part_links(tmp_path):
+    import json
+
+    from spunto.core.transfer import split_export
+
+    source = tmp_path / "large-export.zip"
+    identifiers = [
+        str(uuid.UUID(int=(1_600_000_000_000 << 80) + i, version=7)) for i in range(12_000)
+    ]
+    with zipfile.ZipFile(source, "w", zipfile.ZIP_DEFLATED) as output:
+        for i, identifier in enumerate(identifiers):
+            record = {
+                "id": identifier,
+                "created_at": "2020-09-13T12:26:40Z",
+                "updated_at": "2020-09-13T12:26:40Z",
+                "labels": [],
+                "pinned": False,
+                "archived": False,
+                "source": {"kind": "api", "ref": None},
+                "origin": "owner",
+                "body": f"Note {i} [next](/n/{identifiers[(i + 1) % len(identifiers)]})",
+            }
+            output.writestr(f"notes/{identifier}.md", notes_markdown(record))
+    directory = tmp_path / "large-parts"
+    inventory = split_export(source, directory, part_notes=1000)
+    assert inventory["notes"] == 12_000 and len(inventory["parts"]) == 12
+    assert json.loads((directory / "transfer.json").read_text()) == inventory
+    found = set()
+    for part in inventory["parts"]:
+        bundle = importer.read_zip((directory / part["file"]).read_bytes())
+        assert len(bundle.files) == 1000
+        for name, body in bundle.files.items():
+            prepared = importer.prepare(name, body, 1_800_000_000_000)
+            found.add(prepared["id"])
+            assert "[next](/n/" in prepared["body"]
+    assert found == set(identifiers)
+
+
+async def test_keyset_staging_export_matches_sqlite_export(server, monkeypatch):
+    from contextlib import asynccontextmanager
+
+    from spunto.core.postgres_export import build_postgres_zip
+
+    core = Notes(server.services.store, OWNER)
+    for i in range(105):
+        await core.create(f"Staged portable note {i} #stage")
+    original_read = server.services.store.read
+    statements = []
+
+    class Observed:
+        def __init__(self, conn):
+            self.conn = conn
+
+        async def execute_fetchall(self, statement, args=()):
+            statements.append(statement)
+            return await self.conn.execute_fetchall(statement, args)
+
+    @asynccontextmanager
+    async def observed():
+        async with original_read() as conn:
+            yield Observed(conn)
+
+    monkeypatch.setattr(server.services.store, "read", observed)
+    staged = await build_postgres_zip(server.services, OWNER)
+    direct = build_zip(server.services.settings, OWNER)
+    try:
+        with zipfile.ZipFile(staged) as first, zipfile.ZipFile(direct) as second:
+            assert first.namelist() == second.namelist()
+            assert {name: first.read(name) for name in first.namelist()} == {
+                name: second.read(name) for name in second.namelist()
+            }
+        assert not any("OFFSET" in statement for statement in statements)
+        assert any("WHERE (id) > (?)" in statement for statement in statements)
+    finally:
+        staged.unlink()
+        direct.unlink()
+
+
+async def test_maximum_non_bmp_note_round_trips_zip_folder_and_transfer(server, target, tmp_path):
+    from spunto.core.transfer import import_parts, split_export
+
+    body = "😀" * 100_000
+    original = await Notes(server.services.store, OWNER).create(body)
+    exported = build_zip(server.services.settings, OWNER)
+    try:
+        data = exported.read_bytes()
+        source = importer.read_zip(data)
+        markdown = next(value for name, value in source.files.items() if name.endswith(".md"))
+        assert len(markdown) > 400_000
+        assert (await importer.run_import(target, source, dry_run=False))["created"] == 1
+        assert (await Notes(target._host.store, OWNER).get(original["id"]))["body"] == body
+        folder = tmp_path / "folder"
+        folder.mkdir()
+        (folder / "note.md").write_bytes(markdown)
+        assert (
+            importer.prepare(
+                "note.md", importer.read_path(folder).files["note.md"], 1_800_000_000_000
+            )["body"]
+            == body
+        )
+        directory = tmp_path / "unicode-parts"
+        split_export(exported, directory, part_notes=1)
+        assert (await import_parts(target, directory, dry_run=False))["completed_parts"] == 1
+    finally:
+        exported.unlink()
+    too_long = importer.read_zip(archive({"long.md": "😀" * 100_001}))
+    with pytest.raises(ValueError, match="100,000"):
+        importer.prepare("long.md", too_long.files["long.md"], 1_800_000_000_000)
+
+
+async def test_import_preflights_destination_file_policy_before_any_note_write(target):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    target._host.store._root = SimpleNamespace(
+        account_policy=SimpleNamespace(workspace=AsyncMock(return_value={"file_bytes": 3}))
+    )
+    target._host.store._context = ("synthetic-space", "owner", "owner")
+    source = importer.read_zip(
+        archive(
+            {
+                "first.md": "First valid note",
+                "second.md": "Asset [data](data.bin)",
+                "data.bin": b"1234",
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="configured upload limit"):
+        await importer.run_import(target, source, dry_run=False)
+    async with target._host.store.read() as conn:
+        assert (await conn.execute_fetchall("SELECT count(*) FROM note"))[0][0] == 0
+
+
+async def test_portable_markdown_attachment_stays_opaque_across_export_split_import(
+    server, target, tmp_path
+):
+    import hashlib
+    import re
+
+    from spunto.core.transfer import import_parts, split_export
+
+    data = b"A Markdown attachment, not a note.\n" + b"x" * 600_000
+    attached = await write_attachment(
+        server.services.store,
+        server.services.settings,
+        data,
+        filename="research.md",
+        mime="text/markdown",
+    )
+    note = await Notes(server.services.store, OWNER).create(f"Read [research]({attached['url']})")
+    exported = build_zip(server.services.settings, OWNER)
+    directory = tmp_path / "markdown-asset-parts"
+    try:
+        direct = importer.read_zip(exported.read_bytes())
+        assert direct.portable is True
+        assert (await importer.run_import(target, direct))["notes"] == 1
+        inventory = split_export(exported, directory, part_notes=1)
+    finally:
+        exported.unlink()
+    assert inventory["notes"] == 1 and len(inventory["parts"]) == 1
+    part = directory / inventory["parts"][0]["file"]
+    with zipfile.ZipFile(part) as archive_file:
+        asset_names = [name for name in archive_file.namelist() if name.startswith("attachments/")]
+        assert len(asset_names) == 1 and asset_names[0].endswith(".md")
+        assert archive_file.read(asset_names[0]) == data
+    result = await import_parts(target, directory, dry_run=False)
+    assert result["notes"] == 1
+    core = Notes(target._host.store, OWNER)
+    imported = await core.get(note["id"])
+    assert re.fullmatch(r"Read \[research\]\(/a/[0-9a-f-]{36}\)", imported["body"])
+    assert len((await core.list())["notes"]) == 1
+    digest = hashlib.sha256(data).hexdigest()
+    settings = target._host.settings
+    assert (settings.attachments_dir / digest[:2] / digest[2:4] / digest).read_bytes() == data
+    with pytest.raises(ValueError, match="import limit"):
+        importer.read_zip(part.read_bytes(), max_attachment_bytes=100)
+
+
+@pytest.mark.parametrize("source_format", ["markdown", "obsidian"])
+async def test_generic_attachment_directory_markdown_remains_an_ordinary_note(
+    target, source_format
+):
+    source = importer.read_zip(
+        archive(
+            {"notes/first.md": "First generic note", "attachments/second.md": "Second generic note"}
+        ),
+        source_format,
+    )
+    assert source.portable is False
+    assert (await importer.run_import(target, source, dry_run=False))["created"] == 2
+
+
+async def test_mixed_generic_and_exported_note_layout_does_not_drop_root_note(
+    server, target, tmp_path
+):
+    from spunto.core.transfer import split_export
+
+    note = await Notes(server.services.store, OWNER).create("Exported note in mixed archive")
+    content = archive({"notes/exported.md": notes_markdown(note), "root.md": "Generic root note"})
+    source = importer.read_zip(content)
+    assert source.portable is False
+    assert (await importer.run_import(target, source, dry_run=False))["created"] == 2
+    path = tmp_path / "mixed.zip"
+    path.write_bytes(content)
+    with pytest.raises(ValueError, match="only notes/ and attachments/"):
+        split_export(path, tmp_path / "mixed-parts")

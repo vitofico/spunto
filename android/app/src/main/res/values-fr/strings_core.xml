@@ -109,11 +109,11 @@
     <string name="core_copy">Copier</string>
     <string name="core_copied">Copié</string>
     <string name="core_share">Partager</string>
-    <string name="core_private_hint">Exclue de l’IA et des extensions réseau</string>
+    <string name="core_private_hint">Exclut IA et extensions réseau. Les droits de l’espace et les accès privés accordés aux agents restent valables.</string>
     <string name="core_history">Historique</string>
     <string name="core_save_markdown">Enregistrer en Markdown</string>
     <string name="core_restore_trash">Restaurer depuis la corbeille</string>
-    <string name="core_two_devices">Modifiée sur deux appareils. Les deux versions sont conservées</string>
+    <string name="core_two_devices">Cette note a deux versions. Comparez-les pour choisir quoi garder.</string>
     <string name="core_hide">Masquer</string>
     <string name="core_compare">Comparer</string>
     <string name="core_original_missing">L’original n’est pas encore sur ce téléphone.</string>

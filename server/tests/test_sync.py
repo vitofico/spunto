@@ -225,7 +225,8 @@ async def test_pull_pages_disabled_plugin_rows_private_notes_gzip_and_tombstones
     await domain.flags(second["id"], {"trashed": True})
     async with server.services.store.write() as conn:
         await conn.execute(
-            "INSERT INTO annotation VALUES ('tasks',?,'member:tasks',?,?,?)",
+            "INSERT INTO annotation(plugin_id,note_id,kind,payload,change_seq,updated_at) "
+            "VALUES ('tasks',?,'member:tasks',?,?,?)",
             (first["id"], '{"value":true}', await sequence(conn), now_ms()),
         )
         await conn.execute(
@@ -430,7 +431,8 @@ async def test_sync_wire_golden(server, monkeypatch):
     )
     async with server.services.store.write() as conn:
         await conn.execute(
-            "INSERT INTO annotation VALUES ('tasks',?,'member:tasks',?,?,?)",
+            "INSERT INTO annotation(plugin_id,note_id,kind,payload,change_seq,updated_at) "
+            "VALUES ('tasks',?,'member:tasks',?,?,?)",
             (note_id, '{"value":true}', await sequence(conn), moment),
         )
         await conn.execute(
@@ -1116,3 +1118,200 @@ async def test_phone_pushed_label_rename_is_applied_by_the_server(server, propos
     assert (await push(server, headers, [decision]))[0]["status"] == "applied"
     assert (await domain.get(note["id"]))["labels"] == ["passages/brevi"]
     assert (await domain.get(other["id"]))["labels"] == ["passages"]
+
+
+@pytest.mark.parametrize("base_version", [5, 2])
+async def test_reconcile_divergent_branch_despite_newer_server_timestamp(server, base_version):
+    headers = await signed(server)
+    note_id = str(uuid.uuid7())
+    await push(server, headers, [op("note.create", note_id, body="Snapshot")])
+    await push(server, headers, [op("note.update", note_id, body="Web branch", base_version=1)])
+    manifest = {
+        "epoch": await epoch(server),
+        "notes": [
+            {
+                "id": note_id,
+                "body_hash": hashlib.sha256(b"Phone edit").hexdigest(),
+                "updated_at": "2024-01-01T00:00:00Z",
+                "base_version": base_version,
+                "base_hash": hashlib.sha256(b"Phone branch").hexdigest(),
+            }
+        ],
+    }
+    result = await server.client.post("/api/v1/sync/reconcile", headers=headers, json=manifest)
+    assert result.json()["restore_ids"] == result.json()["unverified_ids"] == [note_id]
+    operation = op("note.restore", note_id, body="Phone edit")
+    first = (await push(server, headers, [operation]))[0]
+    second = (await push(server, headers, [operation]))[0]
+    assert first["status"] == "conflict"
+    assert second["original"]["conflict_id"] == first["conflict_id"]
+    assert (await Notes(server.services.store, OWNER).get(note_id))["body"] == "Web branch"
+    assert first["note"]["body"] == "Phone edit"
+
+    # A retained, matching ancestor is sufficient for ordinary three-way merge.
+    manifest["notes"][0].update(base_version=1, base_hash=hashlib.sha256(b"Snapshot").hexdigest())
+    result = await server.client.post("/api/v1/sync/reconcile", headers=headers, json=manifest)
+    assert result.json()["restore_ids"] == []
+
+
+async def assert_batched_note_pull(store, principal, monkeypatch):
+    from types import SimpleNamespace
+
+    from spunto.api.sync import Reconcile, pull, reconcile
+
+    domain = Notes(store, principal)
+    ids = []
+    async with store.write() as conn:
+        for index in range(500):
+            note_id = str(uuid.uuid7())
+            ids.append(note_id)
+            await domain._insert(
+                conn, f"Note {index} #sample", note_id, now_ms(), {"kind": "android"}, False
+            )
+    async with store.read() as conn:
+        connection = type(conn)
+    reads = []
+    original = connection.execute_fetchall
+
+    async def counted(self, query, *args, **kwargs):
+        if any(
+            name in query
+            for name in ("FROM note WHERE", "FROM label l", "FROM credential", "FROM note_revision")
+        ):
+            reads.append(query)
+        return await original(self, query, *args, **kwargs)
+
+    monkeypatch.setattr(connection, "execute_fetchall", counted)
+    result = await pull(
+        SimpleNamespace(headers={}), principal, SimpleNamespace(store=store, hosted=None), limit=500
+    )
+    page = json.loads(result.body)
+    assert [item["data"]["id"] for item in page["items"]] == ids
+    assert all(item["data"]["labels"] == ["sample"] for item in page["items"])
+    assert not page["has_more"]
+    assert 0 < len(reads) <= 18
+
+    # A branch with a reused version must not disguise itself among valid ancestors.
+    async with store.write() as conn:
+        for note_id in ids[:3]:
+            await domain.edit_in_transaction(conn, note_id, "Later server words", 1)
+    manifest = Reconcile.model_validate(
+        {
+            "epoch": page["epoch"],
+            "notes": [
+                {
+                    "id": note_id,
+                    "updated_at": "2024-01-01T00:00:00Z",
+                    "body_hash": hashlib.sha256(b"Phone words").hexdigest(),
+                    "base_version": 1,
+                    "base_hash": hashlib.sha256(
+                        b"Different" if index == 1 else f"Note {index} #sample".encode()
+                    ).hexdigest(),
+                }
+                for index, note_id in enumerate(ids[:3])
+            ],
+        }
+    )
+    reads.clear()
+    response = await reconcile(manifest, principal, SimpleNamespace(store=store))
+    assert response.restore_ids == response.unverified_ids == ids[1:2]
+    assert sum("FROM note_revision" in query for query in reads) == 1
+
+
+async def test_sqlite_pull_batches_note_rows_labels_and_actors(server, monkeypatch):
+    await signed(server)
+    await assert_batched_note_pull(server.services.store, OWNER, monkeypatch)
+
+
+async def test_long_offline_cursor_still_receives_note_and_output_deletions(server):
+    from spunto.jobs.maintenance import DAY_MS, prune
+
+    headers = await signed(server)
+    domain = Notes(server.services.store, OWNER)
+    note = await domain.create("Synthetic long offline note")
+    async with domain.store.write() as conn:
+        await conn.execute(
+            "INSERT INTO annotation(plugin_id,note_id,kind,payload,change_seq,updated_at) "
+            "VALUES('synthetic-retention',?,'member:review','{}',?,?)",
+            (note["id"], await sequence(conn), now_ms()),
+        )
+    before = (await server.client.get("/api/v1/sync/pull", headers=headers)).json()["cursor"]
+    await domain.flags(note["id"], {"trashed": True})
+    await domain.delete(note["id"])
+    await prune(domain.store, server.services.settings, now=now_ms() + 181 * DAY_MS)
+    pulled = await server.client.get(
+        "/api/v1/sync/pull", headers=headers, params={"cursor": before}
+    )
+    assert pulled.status_code == 200
+    deleted = {(item["data"]["kind"], item["data"]["id"]) for item in pulled.json()["items"]}
+    assert ("note", note["id"]) in deleted
+    assert ("annotation", f"synthetic-retention/{note['id']}/member:review") in deleted
+
+
+async def test_device_create_and_conflict_receipts_survive_long_lost_acknowledgement(server):
+    from spunto.jobs.maintenance import DAY_MS, prune
+
+    headers = await signed(server)
+    identity = str(uuid.uuid7())
+    create = op("note.create", identity, body="Synthetic initial words")
+    created = (await push(server, headers, [create]))[0]
+    domain = Notes(server.services.store, OWNER)
+    await domain.edit(identity, "Synthetic changed elsewhere", 1)
+    conflict = op("note.update", identity, body="Synthetic phone words", base_version=1)
+    conflicted = (await push(server, headers, [conflict]))[0]
+    assert conflicted["status"] == "conflict"
+    await prune(domain.store, server.services.settings, now=now_ms() + 181 * DAY_MS)
+    repeated = await push(server, headers, [create, conflict])
+    assert [row["status"] for row in repeated] == ["duplicate", "duplicate"]
+    assert repeated[0]["original"] == {k: v for k, v in created.items() if k != "op_id"}
+    assert repeated[1]["original"] == {k: v for k, v in conflicted.items() if k != "op_id"}
+    async with domain.store.read() as conn:
+        copies = await conn.execute_fetchall("SELECT id FROM note WHERE conflict_of=?", (identity,))
+    assert [row["id"] for row in copies] == [conflicted["conflict_id"]]
+
+
+async def test_reconcile_batches_full_manifest_and_preserves_input_order(server):
+    import hashlib
+    from datetime import UTC, datetime
+
+    headers = await signed(server)
+    domain = Notes(server.services.store, OWNER)
+    kept = await domain.create("Synthetic retained manifest note")
+    purged = await domain.create("Synthetic purged manifest note")
+    await domain.flags(purged["id"], {"trashed": True})
+    await domain.delete(purged["id"])
+    missing = [str(uuid.uuid7()) for _ in range(998)]
+    note_ids = missing[:500] + [kept["id"], purged["id"]] + missing[500:]
+    notes = [
+        {
+            "id": identity,
+            "body_hash": hashlib.sha256(b"Synthetic device words").hexdigest(),
+            "updated_at": datetime.now(UTC).isoformat(),
+        }
+        for identity in note_ids
+    ]
+    response = await server.client.post(
+        "/api/v1/sync/reconcile",
+        headers=headers,
+        json={"epoch": await epoch(server), "notes": notes},
+    )
+    assert response.status_code == 200
+    assert response.json()["restore_ids"] == [
+        identity for identity in note_ids if identity != purged["id"]
+    ]
+
+
+async def test_revoked_device_receipts_no_longer_retain_note_bodies(server):
+    from spunto.jobs.maintenance import DAY_MS, prune
+
+    headers = await signed(server)
+    action = op("note.create", str(uuid.uuid7()), body="Synthetic revocation test")
+    await push(server, headers, [action])
+    store = server.services.store
+    async with store.write() as conn:
+        await conn.execute("UPDATE credential SET revoked_at=? WHERE kind='device'", (now_ms(),))
+    await prune(store, server.services.settings, now=now_ms() + 31 * DAY_MS)
+    async with store.read() as conn:
+        assert not await conn.execute_fetchall(
+            "SELECT result FROM applied_op WHERE op_id=?", (action["op_id"],)
+        )

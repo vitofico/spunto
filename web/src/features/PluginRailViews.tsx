@@ -1,3 +1,5 @@
+import { usePinnedSearches } from "../lib/useSavedSearches";
+import { useDueDecisionPin } from "../lib/dueDecisionPin";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
@@ -9,6 +11,13 @@ import styles from "./Feature.module.css";
 export default function PluginRailViews({ close }: { close?: () => void }) {
   useLanguage();
   const manifest = usePlugins();
+  const [duePinned] = useDueDecisionPin();
+  const searches = usePinnedSearches();
+  const due =
+    duePinned &&
+    activePlugins(manifest.data?.plugins).some(
+      (plugin) => plugin.id === "decision-journal",
+    );
   const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings });
   const [location] = useLocation();
   const client = useQueryClient();
@@ -30,12 +39,22 @@ export default function PluginRailViews({ close }: { close?: () => void }) {
   const review = activePlugins(manifest.data?.plugins).some((plugin) =>
     ["duplicates", "label-gardener"].includes(plugin.id),
   );
-  if (!views.length && !review) return null;
+  if (!views.length && !review && !due && !searches.length) return null;
   const href = (v: (typeof views)[number]) =>
     `/v/${encodeURIComponent(v.plugin)}/${encodeURIComponent(v.id)}`;
   return (
     <nav className={styles.railGroup} aria-label={t("slots.views")}>
       <h3>{t("slots.views")}</h3>
+      {searches.map((search) => (
+        <Link key={search.id} href={search.query} onClick={close}>
+          {search.name}
+        </Link>
+      ))}
+      {due && (
+        <Link href="/decisions?due=1" onClick={close}>
+          {t("decisions.only_due")}
+        </Link>
+      )}
       {review && (
         <Link
           href="/review"

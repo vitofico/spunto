@@ -25,7 +25,11 @@ async def test_empty_trash_purges_only_trashed_notes_and_leaves_tombstones(serve
     )
     assert trashed.status_code == 200
 
-    response = await server.client.post("/api/v1/trash/empty", headers=ORIGIN)
+    preview = (await server.client.get("/api/v1/trash/preview", headers=ORIGIN)).json()
+    assert preview["count"] == 1
+    response = await server.client.post(
+        "/api/v1/trash/empty", headers=ORIGIN, json={"revision": preview["revision"]}
+    )
     assert response.status_code == 200
     assert response.json() == {"deleted": 1}
     kept = await server.client.get(f"/api/v1/notes/{kept_id}")
@@ -62,3 +66,27 @@ async def test_trash_purge_keeps_a_note_until_its_window_ends(server):
         stones = await conn.execute_fetchall("SELECT id FROM tombstone WHERE kind='note'")
     assert not notes
     assert [row[0] for row in stones] == [note["id"]]
+
+
+@pytest.mark.anyio
+async def test_empty_trash_requires_review_of_exact_membership(server):
+    await server.client.post(
+        "/api/v1/setup",
+        json={"code": server.services.setup_code, "password": "synthetic owner password"},
+    )
+    notes = Notes(server.services.store, OWNER)
+    first, second = await notes.create("One"), await notes.create("Two")
+    await notes.flags(first["id"], {"trashed": True})
+    preview = (await server.client.get("/api/v1/trash/preview")).json()
+    assert preview["count"] == 1
+    assert (await server.client.post("/api/v1/trash/empty", headers=ORIGIN)).status_code == 428
+    await notes.flags(second["id"], {"trashed": True})
+    for swap in (False, True):
+        if swap:
+            await notes.flags(first["id"], {"trashed": False})
+        attempt = await server.client.post(
+            "/api/v1/trash/empty", json={"revision": preview["revision"]}, headers=ORIGIN
+        )
+        assert attempt.status_code == 409 and attempt.json()["code"] == "trash_changed"
+        assert (await notes.get(second["id"], include_trashed=True))["trashed"]
+    assert (await notes.get(first["id"]))["body"] == "One"

@@ -128,3 +128,45 @@ Name the desk and choose notes from recent results or search. The saved list put
 Enable **Library stats** in **Settings → Plugins**, then choose **Library stats** in the main navigation on web or in the **All notes** navigation picker on Android. The summary opens over your current view and needs a connection. The plugin stays off by default and requires only read access to notes. Under the existing hosted plugin-command policy, the space owner runs commands; an individual-note grant never opens another library's statistics.
 
 The summary shows saved, active and archived notes; captures in the last 30 days; active notes without labels; active pinned notes; and open tasks in active notes. Counts cover accessible private, imported and machine-written notes in the selected space. Trash is excluded, and future timestamps do not inflate recent captures. Viewing the summary does not change notes or store a stats history. It uses existing note metadata, with no tracking, background jobs, model calls or external requests. Android does not estimate a whole-server count from a potentially incomplete replica. Copying or saving a result remains an explicit action in the shared result sheet.
+
+## Capture operations and webhook replay
+
+Owner sessions can read `GET /api/v1/plugins/{id}/operations` for `email-in`,
+`telegram` and `webhooks`. Inbound operations expose the blocked item's opaque
+source ID and stable reason, last successful capture, pause reason and next retry
+(epoch milliseconds). A `creation_daily_limit` pause retains the checkpoint;
+restarting does not reset the daily creation allowance. The ordinary poll is one
+minute; budget retries are hourly. Status also includes `capture_progress`.
+
+To resolve an unsupported/oversized inbound item, review its ID/reason, then send
+`POST /api/v1/plugins/{id}/capture-review` with `{"id":"<reviewed-id>","action":"skip"}`
+or `"retry"`. Skip is explicit and durable; the next poll advances only that
+reviewed source item, allowing later text to arrive. Retry retains its checkpoint.
+A stale ID returns 409 and must be reread. No raw message, sender address or media
+is retained in this review metadata. Source inbox contents are never edited.
+
+Webhook operations expose up to 100 recent delivery outcomes with stable event
+ID, destination host, status family, next retry and terminal status. They contain
+no note text, downstream response or authorization token. To retry a failed event,
+send `POST /api/v1/plugins/webhooks/replay` with `{"event_id":"<reviewed-event-id>"}`.
+The server reevaluates current note version/privacy and configured destination;
+an ineligible source/destination returns 409. A previously successful event is
+never resent by replay. Receivers must still deduplicate the stable event ID:
+a downstream success followed by a lost network response remains at-least-once.
+
+## Reviewed operator package identity
+
+Operator catalog entries include installed version, `package_digest` and optional
+`pinned_digest`. The SHA-256 covers regular non-hidden package files (including
+Python and manifest), excluding bytecode/caches; symlinks are rejected. An in-place
+content update changes the review token and pauses activation until the owner
+reviews it through the existing permission review flow. The namespaced loader
+separates changed folder packages in the process import cache.
+
+For an explicit operator pin, write the approved digest plus newline to
+`.spunto-pin.sha256` inside that package folder before rollout. It is excluded
+from its own digest. Discovery fails closed when content differs. Restore the
+reviewed package bytes and pin together for rollback. Installed packages should
+carry their pin as operator-managed deployment content. This records trusted-code
+provenance and does not sandbox a plugin; it does not permit runtime API upload or
+installation of untrusted Python.

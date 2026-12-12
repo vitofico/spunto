@@ -13,4 +13,8 @@
     <string name="whats_new_plain_body">Choose Plain in Appearance to hide the artwork behind your notes.</string>
     <string name="whats_new_note_tools_title">Review agent edits and find the right note tools</string>
     <string name="whats_new_note_tools_body">Compare what an agent added or removed before accepting an edit. The most relevant tools appear on the note. Open note actions for the full list.</string>
+    <string name="whats_new_writing_title">Keep writing your checklist</string>
+    <string name="whats_new_writing_body">Press Enter after a task to start an unchecked one. Press Enter on an empty item to finish the list.</string>
+    <string name="whats_new_search_title">Save a search for later</string>
+    <string name="whats_new_search_body">Choose Save search to keep a query and its date filters on this phone. Reopen it from Saved searches.</string>
 </resources>

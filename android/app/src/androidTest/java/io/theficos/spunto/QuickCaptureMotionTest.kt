@@ -88,13 +88,13 @@ class QuickCaptureMotionTest {
 
             pencil.assertIsDisplayed().performClick()
             repeat(2) { compose.mainClock.advanceTimeByFrame() }
-            compose.mainClock.advanceTimeBy(208)
+            compose.mainClock.advanceTimeBy(64)
             val opening = shellBounds()
             assertBetween(open, opening, compact)
             dock.assertDoesNotExist()
             pencil.assertDoesNotExist()
 
-            compose.mainClock.advanceTimeBy(320)
+            compose.mainClock.advanceTimeBy(128)
             val restored = shellBounds()
             assertEquals(open.width, restored.width, 1f)
             assertEquals(open.height, restored.height, 1f)

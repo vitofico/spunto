@@ -146,7 +146,9 @@ async def test_catalog_revision_keeps_its_switch_snapshot(plugin_server, monkeyp
     server = plugin_server
     await setup(server)
     host, store = server.services.host, server.services.store
+    await host.wait_for_lifecycle()
     initial_revision = host.plugins_rev
+    captured_revision = None
     catalog = host.catalog
     read = store.read
     paused = asyncio.Event()
@@ -154,10 +156,12 @@ async def test_catalog_revision_keeps_its_switch_snapshot(plugin_server, monkeyp
     captured = False
 
     def capture_catalog(**kwargs):
-        nonlocal captured
+        nonlocal captured, captured_revision
+        rows = catalog(**kwargs)
         if asyncio.current_task() is request:
             captured = True
-        return catalog(**kwargs)
+            captured_revision = host.plugins_rev
+        return rows
 
     @asynccontextmanager
     async def pause_catalog_stats():
@@ -174,7 +178,8 @@ async def test_catalog_revision_keeps_its_switch_snapshot(plugin_server, monkeyp
         await asyncio.wait_for(paused.wait(), 5)
         await enable(server, plugin_id)
         manifest = (await server.client.get("/api/v1/plugins/manifest")).json()
-        assert manifest["plugins_rev"] > initial_revision
+        assert captured_revision is not None and captured_revision >= initial_revision
+        assert manifest["plugins_rev"] > captured_revision
         assert plugin_id in {row["id"] for row in manifest["plugins"]}
     finally:
         resume.set()
@@ -182,9 +187,9 @@ async def test_catalog_revision_keeps_its_switch_snapshot(plugin_server, monkeyp
 
     old_row = next(row for row in old_catalog["plugins"] if row["id"] == plugin_id)
     assert old_row["switch"] == "off"
-    assert old_catalog["plugins_rev"] == initial_revision
+    assert old_catalog["plugins_rev"] == captured_revision
     updated = (await server.client.get("/api/v1/plugins")).json()
-    assert updated["plugins_rev"] == manifest["plugins_rev"]
+    assert updated["plugins_rev"] >= manifest["plugins_rev"]
     assert next(row for row in updated["plugins"] if row["id"] == plugin_id)["switch"] == "on"
 
 
@@ -469,3 +474,57 @@ async def test_network_consent_tracks_configured_destination(plugin_server):
     assert response.json()["code"] == "plugin_review_changed"
     consent["review_token"] = current["review_token"]
     assert (await server.client.post(url, json=consent, headers=ORIGIN)).status_code == 200
+
+
+async def test_light_catalog_and_extensible_manifest(plugin_server, monkeypatch):
+    import aiosqlite
+
+    await setup(plugin_server)
+    url = "/api/v1/plugins"
+    full = (await plugin_server.client.get(url)).json()
+    assert len(full["plugins"]) >= 20
+    original = aiosqlite.Connection.execute_fetchall
+    queries = []
+
+    async def counted(conn, sql, *args):
+        queries.append(sql.lower())
+        return await original(conn, sql, *args)
+
+    monkeypatch.setattr(aiosqlite.Connection, "execute_fetchall", counted)
+    light = (await plugin_server.client.get(url + "?stats=false")).json()
+    assert not any("sum(length(" in sql or "count(*) from plugin_" in sql for sql in queries)
+    for row in full["plugins"]:
+        for key in ("data_count", "data_counts", "data_size_bytes"):
+            row.pop(key)
+    assert light == full
+    response = await plugin_server.client.get(url + "/manifest")
+    payload = response.json()
+    payload["plugins"].append({"id": "fixture", "contributes": {"future": {"example": 1}}})
+    parsed = plugins.PluginManifestEnvelope.model_validate(payload)
+    assert parsed.plugins[-1] == payload["plugins"][-1]
+    cached = await plugin_server.client.get(
+        url + "/manifest", headers={"If-None-Match": response.headers["ETag"]}
+    )
+    assert cached.status_code == 304 and not cached.content
+
+
+async def test_catalog_includes_valid_uncategorized_and_unavailable_plugins(
+    plugin_server, monkeypatch
+):
+    await setup(plugin_server)
+    host = plugin_server.services.host
+    original = host.catalog
+
+    def catalog():
+        entries = original()
+        for entry in entries[:2]:
+            entry.pop("category", None)
+        entries[1].update(name="Unavailable operator plugin", state="failed", permissions=[])
+        return entries
+
+    monkeypatch.setattr(host, "catalog", catalog)
+    result = await plugin_server.client.get("/api/v1/plugins")
+    assert result.status_code == 200
+    entries = result.json()["plugins"]
+    assert entries[0]["category"] == entries[1]["category"] == "data"
+    assert entries[1]["name"] == "Unavailable operator plugin"

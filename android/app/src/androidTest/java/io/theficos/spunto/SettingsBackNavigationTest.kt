@@ -65,7 +65,8 @@ class SettingsBackNavigationTest {
   val originalDraft=runBlocking {appContainer.repository.draft("capture").first()?.body}
   val preferences=whatsNewPreferences(appContainer.context)
   val originalSeen=preferences.getString(WhatsNewSeenKey,null)
-  check(preferences.edit().putString(WhatsNewSeenKey,"2026-10-plain-background").commit())
+  val previousUpdate="2026-12-six-palettes"
+  check(preferences.edit().putString(WhatsNewSeenKey,previousUpdate).commit())
   val row=hasText("What’s new") and hasClickAction()
   val unread=SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,"Unread updates")
   try {
@@ -73,8 +74,10 @@ class SettingsBackNavigationTest {
    compose.onNodeWithContentDescription("Settings").performClick()
    compose.onNode(hasScrollAction()).performScrollToNode(row)
    compose.onNode(row and unread).assertIsDisplayed().performClick()
-   compose.onNodeWithText("Review agent edits and find the right note tools").assertIsDisplayed()
-   compose.onNodeWithText("Carta and Elettrica return").assertIsDisplayed()
+   compose.onNodeWithText("Keep writing your checklist").assertIsDisplayed()
+   compose.onNodeWithText("Save a search for later").performScrollTo().assertIsDisplayed()
+   compose.onNodeWithText("Review agent edits and find the right note tools").performScrollTo().assertIsDisplayed()
+   compose.onNodeWithText("Carta and Elettrica return").performScrollTo().assertIsDisplayed()
    compose.onNodeWithText("Open Appearance").performScrollTo().performClick()
    compose.onNodeWithText("Plain").assertExists()
    pressBack()

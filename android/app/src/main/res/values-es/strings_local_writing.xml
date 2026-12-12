@@ -1,0 +1,20 @@
+<resources>
+    <string name="local_save_query">Guardar búsqueda</string>
+    <string name="local_saved_queries">Búsquedas guardadas</string>
+    <string name="local_query_name">Nombre de la búsqueda</string>
+    <string name="local_open_note">Estos ajustes se aplican a las notas abiertas. Las vistas previas siguen siendo compactas.</string>
+    <string name="local_words">Sugerir la palabra siguiente en este teléfono</string>
+    <string name="local_words_detail">Experimental. Aprende frases repetidas de notas personales recientes en el idioma elegido. Excluye notas privadas. No envía nada.</string>
+    <string name="local_reset">Desactivar y olvidar los ejemplos anteriores</string>
+    <string name="local_plugin_find">Buscar complemento por nombre o función</string>
+    <string name="local_no_plugin">Ningún complemento coincide</string>
+    <string name="local_viewer">Solo lectura en este espacio</string>
+    <string name="local_desk">Edita el escritorio en línea. Guarda y sincroniza una copia privada para leerla sin conexión.</string>
+    <string name="local_commands">Estos comandos necesitan conexión. Las notas sincronizadas están disponibles sin conexión.</string>
+    <string name="local_shared">Compartidas conmigo</string>
+    <string name="local_shared_hint">Abre en línea en el navegador e inicia sesión para ver notas individuales.</string>
+    <string name="local_temporary">Búsqueda temporal</string>
+    <string name="local_temporary_hint">No guardar en búsquedas recientes. En línea se sigue consultando al servidor.</string>
+    <string name="local_source">Código fuente</string>
+    <string name="local_license">Licencia y avisos</string>
+</resources>

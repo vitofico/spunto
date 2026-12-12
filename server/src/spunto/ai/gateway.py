@@ -7,6 +7,7 @@ import html
 import json
 import logging
 import math
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -34,6 +35,50 @@ def _active_quirk(raw):
 
 class Probe(Output):
     ok: bool
+
+
+_startup_pool: ContextVar[StartupProbes | None] = ContextVar("startup_probe_pool", default=None)
+
+
+class StartupProbes:
+    """Coalesce synthetic probes only. Normal health refreshes always run afresh."""
+
+    def __init__(self):
+        self._tasks = {}
+
+    async def check(self, gateway):
+        token = _startup_pool.set(self)
+        try:
+            return await gateway.health_check()
+        finally:
+            _startup_pool.reset(token)
+
+    async def run(self, gateway, capability, profile):
+        # A frozen Profile includes its SecretStr and every effective model setting.
+        key = (getattr(getattr(gateway, "quota", None), "user_id", None), capability, profile)
+        if key not in self._tasks:
+            task = asyncio.create_task(gateway._probe(capability, profile))
+            self._tasks[key] = task
+
+            def discard():
+                if self._tasks.get(key) is task:
+                    del self._tasks[key]
+
+            def completed(result):
+                if result.cancelled() or result.exception() is not None:
+                    discard()
+                else:
+                    asyncio.get_running_loop().call_later(30, discard)
+
+            task.add_done_callback(completed)
+        return await asyncio.shield(self._tasks[key])
+
+    async def close(self):
+        tasks = list(self._tasks.values())
+        self._tasks.clear()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 class Gateway:
@@ -266,6 +311,7 @@ class Gateway:
         mime=None,
         max_note_chars=20000,
         note_char_limits=None,
+        redistribute_note_budget=False,
         context_query=None,
         source_fingerprints=None,
         source_chunks=None,
@@ -382,6 +428,12 @@ class Gateway:
                         include_evidence=context_query is not None,
                         source_fingerprints=source_fingerprints,
                     )
+                    if redistribute_note_budget:
+                        from spunto.ai.passages import evidence_budgets
+
+                        limits = evidence_budgets(actual, max_note_chars)
+                    else:
+                        limits = note_char_limits
                     remaining = max_note_chars
                     bounded = []
                     for note in actual:
@@ -389,9 +441,7 @@ class Gateway:
                             break
                         # Only fresh database evidence supplies note text.
                         limit = (
-                            note_char_limits.get(note["id"], remaining)
-                            if note_char_limits is not None
-                            else remaining
+                            limits.get(note["id"], remaining) if limits is not None else remaining
                         )
                         limit = min(remaining, limit)
                         note["body"] = (
@@ -671,6 +721,34 @@ class Gateway:
             "model_selection": self.selection.status(),
         }
 
+    async def _probe(self, cap, p):
+        if cap == "chat":
+            await self.chat(Probe, 'Return {"ok":true}.', purpose="health", profile=p)
+        elif cap == "embed":
+            return await self.dimension(profile=p)
+        elif cap == "vision":
+            # A valid 64×64 RGB PNG exercises the same path as a note image.
+            image = base64.b64decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAb0lEQVR4nO3PAQkAAAyEwO9feoshgnABdL"
+                "ep8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I"
+                "8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3IPanc8OLDQitxAAAAAElFTkSuQmCC"
+            )
+            await self.vision(
+                Probe,
+                image,
+                "image/png",
+                prompt='Return {"ok":true}.',
+                purpose="health",
+                profile=p,
+            )
+        else:
+            await self.transcribe(
+                Path(__file__).with_name("health.wav").read_bytes(),
+                "audio/wav",
+                duration_s=1,
+                profile=p,
+            )
+
     async def health_check(self):
         generation = self.generation
         settings = self.settings
@@ -691,32 +769,10 @@ class Gateway:
                 .replace("+00:00", "Z"),
             }
             try:
-                if cap == "chat":
-                    await self.chat(Probe, 'Return {"ok":true}.', purpose="health", profile=p)
-                elif cap == "embed":
-                    row["dimension"] = await self.dimension(profile=p)
-                elif cap == "vision":
-                    # A valid 64×64 RGB PNG exercises the same path as a note image.
-                    image = base64.b64decode(
-                        "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAb0lEQVR4nO3PAQkAAAyEwO9feoshgnABdL"
-                        "ep8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I"
-                        "8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3IPanc8OLDQitxAAAAAElFTkSuQmCC"
-                    )
-                    await self.vision(
-                        Probe,
-                        image,
-                        "image/png",
-                        prompt='Return {"ok":true}.',
-                        purpose="health",
-                        profile=p,
-                    )
-                else:
-                    await self.transcribe(
-                        Path(__file__).with_name("health.wav").read_bytes(),
-                        "audio/wav",
-                        duration_s=1,
-                        profile=p,
-                    )
+                pool = _startup_pool.get()
+                dimension = await pool.run(self, cap, p) if pool else await self._probe(cap, p)
+                if cap == "embed":
+                    row["dimension"] = dimension
                 row.update(ok=True, code=None, fix_hint=None)
                 quirk = await self._quirk(p, row["model"])
                 if quirk:

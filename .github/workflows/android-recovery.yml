@@ -131,3 +131,4 @@ jobs:
           python3 .release-tools/scripts/publish-release.py --repo "$GITHUB_REPOSITORY" --tag "$TAG" \
             --title "$VERSION" --latest false \
             --asset "spunto-$VERSION.apk" --asset "spunto-$VERSION.apk.sha256" --asset android-version.json
+          python3 .release-tools/scripts/check-latest.py "$GITHUB_REPOSITORY" "$TAG"

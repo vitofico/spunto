@@ -19,6 +19,75 @@ class NotesRepositoryTest {
  private lateinit var repo:NotesRepository
  @Before fun setup() { db=Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(),SpuntoDatabase::class.java).allowMainThreadQueries().build(); repo=NotesRepository(db) }
  @After fun close() { db.close() }
+ @Test fun checkboxUsesCurrentTaskAndPreservesConcurrentProseAndLineEndings()=runBlocking {
+  val shown=Note(uuidV7(),"- [ ] First\r\n- [ ] Second",serverRev=1)
+  repo.putNote(shown)
+  assertTrue(repo.toggleTask(shown,0))
+  assertTrue(repo.toggleTask(shown,1))
+  assertEquals("- [x] First\r\n- [x] Second",repo.dao.get(shown.id)!!.body)
+  repo.dao.outbox().forEach {repo.dao.removeOutbox(it.opId)}
+  val current=shown.copy(body="New words\r\n\r\n- [ ] Second\r\n- [ ] First",serverRev=2)
+  repo.putNote(current)
+  assertTrue(repo.toggleTask(shown,0))
+  val update=Json.decodeFromString<OutboxOperation>(repo.dao.outbox().single().payload)
+  assertEquals(2,update.baseVersion)
+  assertEquals("New words\r\n\r\n- [ ] Second\r\n- [x] First",update.body)
+  assertFalse(repo.toggleTask(shown,0))
+  repo.putNote(current.copy(body="- [ ] First\n- [ ] First"))
+  assertFalse(repo.toggleTask(shown,0))
+  repo.putNote(current.copy(trashed=true))
+  assertFalse(repo.toggleTask(shown,0))
+  assertEquals(1,repo.dao.outbox().size)
+  val repeat=Note(uuidV7(),"- [x] Copy [ ] into template\r\nOther text")
+  repo.putNote(repeat)
+  assertTrue(repo.toggleTask(repeat,0))
+  assertEquals("- [ ] Copy [ ] into template\r\nOther text",repo.dao.get(repeat.id)!!.body)
+ }
+ @Test fun searchAppliesDateAndNestedLabelsAndKeepsArchivedHits()=runBlocking {
+  val archive=Note(uuidV7(),"Café #Work/Fall",createdAt=21,archived=true)
+  val later=Note(uuidV7(),"Café #Work/Fall",createdAt=22)
+  val wrong=Note(uuidV7(),"Café #Workload",createdAt=21)
+  for(note in listOf(archive,later,wrong)) repo.putNote(note)
+  assertEquals(listOf(archive),repo.search("#work",21,22))
+  assertEquals(listOf(archive),repo.search("cafe #work",21,22))
+  assertEquals(listOf(later),repo.search("#work",22))
+  assertTrue(repo.dao.searchChanges().first())
+  repo.update(archive.id,"Pending title #work")
+  repo.update(wrong.id,"Unrelated pending title")
+  assertEquals(listOf(archive.id),repo.dao.pendingSearchHits(listOf(archive.id,later.id)).map {it.id})
+ }
+ @Test fun earlierSharesAreExactVisibleAndOffline()=runBlocking {
+  val url="https://example.org/article?version=1"
+  val first=Note(uuidV7(),"First thought",sourceUrl=url,createdAt=10)
+  val second=Note(uuidV7(),"Second thought",sourceUrl=url,createdAt=20)
+  val removed=first.copy(id=uuidV7())
+  for(note in listOf(first,second,first.copy(id=uuidV7(),sourceUrl=url+"2"),first.copy(id=uuidV7(),privateNote=true),second.copy(id=uuidV7(),trashed=true),removed)) repo.putNote(note)
+  repo.dao.putTombstone(TombstoneEntity(removed.id,100))
+  assertEquals(listOf(second.id,first.id),repo.dao.earlierShares(url).first().map {it.id})
+ }
+ @Test fun mixedOfflineQueueMatchesReferenceAndNeverMutatesSentRows()=runBlocking {
+  val one=uuidV7();val two=uuidV7()
+  val sent=OutboxOperation(type="note.update",noteId=two,body="Frozen",baseVersion=1)
+  repo.enqueue(sent)
+  repo.dao.markSent(listOf(sent.opId))
+  val before=repo.dao.outbox().single()
+  val operations=listOf(
+   OutboxOperation(type="note.create",noteId=one,body="first"),
+   OutboxOperation(type="note.update",noteId=two,body="A",baseVersion=2),
+   OutboxOperation(type="note.flags",noteId=one,pinned=true,at=10),
+   OutboxOperation(type="note.update",noteId=two,body="B",baseVersion=2),
+   OutboxOperation(type="note.restore",noteId=one,body="restore"),
+   OutboxOperation(type="note.update",noteId=two,body="C",baseVersion=2),
+   OutboxOperation(type="note.flags",noteId=two,pinned=true,at=11),
+   OutboxOperation(type="note.flags",noteId=one,archived=true,at=12),
+   OutboxOperation(type="note.flags",noteId=two,pinned=false,at=13),
+   OutboxOperation(type="note.update",noteId=one,body="latest")
+  )
+  for(op in operations) repo.enqueue(op)
+  val actual=repo.dao.outbox()
+  assertEquals(before,actual.first())
+  assertEquals(compactOutbox(operations),actual.drop(1).map {Json.decodeFromString<OutboxOperation>(it.payload)})
+ }
  @Test fun savesAndCompactsTransactionallyAndSearchesUnicode61() = runBlocking {
   val id=repo.create("Perché dall’Augustarello #Idea")
   repo.update(id,"Perché dall’Augustarello #idea #work")
@@ -377,4 +446,19 @@ class NotesRepositoryTest {
   }
  }
 
+
+ @Test fun wordSamplesExcludePrivateAndNonOwnerWriting()=runBlocking {
+  val sample=Note(uuidV7(),"Owner words",createdAt=1234L)
+  repo.putNote(sample)
+  listOf(sample.copy(privateNote=true),sample.copy(trashed=true),sample.copy(machine=true),
+   sample.copy(archived=true),sample.copy(updatedViaAgent=true),sample.copy(origin="agent"),
+   sample.copy(conflictOf=sample.id),sample.copy(sourceUrl="https://example.test/"),sample.copy(createdAt=100L))
+   .forEach {repo.putNote(it.copy(id=uuidV7(),body="Excluded words"))}
+  for(source in listOf("share","selection","plugin","api","agent","import")) {
+   repo.putNote(sample.copy(id=uuidV7(),body="Excluded even without URL",sourceKind=source,sourceUrl=null))
+  }
+  repo.putNote(sample.copy(id=uuidV7(),body="Voice input",sourceRef="dictation"))
+  repo.putNote(sample.copy(id=uuidV7(),body="Web words",createdAt=1235L,sourceKind="web"))
+  assertEquals(listOf("Web words","Owner words"),repo.dao.wordSamples(100L).first())
+ }
 }

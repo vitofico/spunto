@@ -721,7 +721,14 @@ async def _undo(conn, domain, row, note, now):
 
 
 async def decide(
-    store, principal, suggestion_id, decision, *, connection=None, reviewed_version=None
+    store,
+    principal,
+    suggestion_id,
+    decision,
+    *,
+    connection=None,
+    reviewed_version=None,
+    accepted_body=None,
 ):
     if not principal.writable:
         raise Problem(403, "read_only_token", "This token is read-only.")
@@ -744,6 +751,13 @@ async def decide(
         row = dict(found[0])
         if row["note_id"] is None and not principal.owner:
             raise Problem(404, "not_found", "That suggestion is unavailable.")
+        if accepted_body is not None and (
+            principal.kind != "session"
+            or decision != "accept"
+            or reviewed_version is None
+            or row["action"] != "replace_body"
+        ):
+            raise Problem(422, "validation_failed", "Review this replacement in the note editor.")
         terminal = row["status"] in {"accepted", "dismissed"}
         destination = None
         if is_link_proposal(row):
@@ -846,7 +860,7 @@ async def decide(
                     )
                     body = None
                 else:
-                    body = payload["body"]
+                    body = accepted_body if accepted_body is not None else payload["body"]
             elif action == "merge_notes":
                 source = await domain._row(conn, payload["source_id"])
                 if (

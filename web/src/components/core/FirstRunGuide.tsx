@@ -62,7 +62,11 @@ const steps = () => [
 export function FirstRunGuide({
   onSkip,
   onFinish,
+  viewer = false,
+  onDevices,
 }: {
+  viewer?: boolean;
+  onDevices?: () => void;
   onSkip: () => void;
   onFinish: () => void;
 }) {
@@ -121,6 +125,9 @@ export function FirstRunGuide({
         <p className={styles.hint}>
           {typeof current.hint === "function" ? current.hint() : current.hint}
         </p>
+        {viewer && step === steps().length - 1 && (
+          <p className={styles.hint}>{t("firstrunguide.viewer")}</p>
+        )}
         <nav
           className={styles.actions}
           aria-label={t("firstrunguide.guide_steps")}
@@ -132,9 +139,16 @@ export function FirstRunGuide({
           >
             {t("slots.back")}
           </button>
+          {step === steps().length - 1 && onDevices && (
+            <button className="button" onClick={onDevices}>
+              {t("firstrunguide.open_devices")}
+            </button>
+          )}
           {step === steps().length - 1 ? (
             <button className="button primary" onClick={onFinish}>
-              {t("firstrunguide.start_writing")}
+              {viewer
+                ? t("firstrunguide.browse")
+                : t("firstrunguide.start_writing")}
             </button>
           ) : (
             <button

@@ -13,7 +13,10 @@ COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 COPY web/patches/ ./patches/
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile
 COPY web/ ./
-RUN node scripts/check-picomatch.mjs && pnpm build
+COPY LICENSE PRIVACY.md /
+ARG REVISION=dev
+ARG SOURCE_URL
+RUN node scripts/check-picomatch.mjs && VITE_SOURCE_REVISION="$REVISION" VITE_SOURCE_URL="$SOURCE_URL" pnpm build
 
 FROM ${PYTHON} AS build
 COPY --from=ghcr.io/astral-sh/uv:0.13.0@sha256:cdc6093146eb3ff6a40107b38f008b789e050e77ad87865e381d9917da55a168 /uv /bin/uv

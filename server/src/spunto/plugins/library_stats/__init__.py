@@ -9,6 +9,7 @@ plugin = Plugin("library-stats")
 @plugin.command("summary")
 async def summary(ctx: Ctx):
     counts = await ctx.notes.stats(machine=True)
+    ctx._response_details["destinations"] = {"2": "active-unlabeled", "3": "active-pinned"}
     lines = [
         tr("Saved notes: {saved} · Active: {active} · Archived: {archived}", **counts),
         tr("Created in the last 30 days: {created_30_days}", **counts),

@@ -13,6 +13,7 @@ import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.*
@@ -37,6 +38,8 @@ class EditorLease internal constructor(noteId:String?,draftId:String) {
  var noteId=noteId; internal set
  var draftId=draftId; internal set
  @Volatile var decisionJournal:DecisionJournal?=null
+ @Volatile var disabledDecision:DecisionJournal?=null
+ @Volatile var privateNote:Boolean=false
  internal val sequence=AtomicLong()
  internal var active=true
  internal var accepted=0L
@@ -47,8 +50,8 @@ class EditorLease internal constructor(noteId:String?,draftId:String) {
  /** Whether [known] holds words this editor saved, rather than text it opened on or took in from a sync. */
  internal var saved=false
 }
-data class EditorWrite internal constructor(val lease:EditorLease,val body:String,val decisionJournal:DecisionJournal?,internal val sequence:Long) {
- internal fun draft()=DraftEntity(lease.draftId,body,System.currentTimeMillis(),decisionJournal?.let {Json.encodeToString(it)})
+data class EditorWrite internal constructor(val lease:EditorLease,val body:String,val decisionJournal:DecisionJournal?,internal val sequence:Long,val privateNote:Boolean=false,val disabledDecision:DecisionJournal?=null) {
+ internal fun draft()=DraftEntity(lease.draftId,body,System.currentTimeMillis(),decisionJournal?.let {Json.encodeToString(it)},privateNote,disabledDecision?.let {Json.encodeToString(it)})
 }
 
 class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private val onChange: () -> Unit = {}) {
@@ -69,6 +72,8 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private v
   val note=noteId?.let { dao.get(it) }
   val draft=if(noteId==null) dao.draftSnapshot(draftId) else dao.unsavedDraft(draftId,noteId)
   lease.decisionJournal=draft?.decisionJournal?.let {Json.decodeFromString<DecisionJournal>(it)}
+  lease.disabledDecision=draft?.disabledDecision?.let {Json.decodeFromString<DecisionJournal>(it)}
+  lease.privateNote=draft?.privateNote ?: note?.privateNote ?: false
   val origin=if(draft!=null && noteId!=null) dao.replacedSince(noteId,draft.updatedAt) else null
   synchronized(editors) { lease.base=origin?.version ?: note?.serverRev;lease.known=origin?.body ?: note?.body }
   draft?.body?.takeIf { it.isNotEmpty() } to note?.body
@@ -99,7 +104,7 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private v
   synchronized(editors) { lease.noteId=copy.id;if(draftId==noteId) lease.draftId=copy.id;lease.base=copy.serverRev;lease.saved=false }
  }
  fun abandonEditor(lease:EditorLease) { synchronized(editors) {lease.active=false;editors.remove(lease)} }
- fun editorWrite(lease:EditorLease,body:String)=EditorWrite(lease,body,lease.decisionJournal,lease.sequence.incrementAndGet())
+ fun editorWrite(lease:EditorLease,body:String)=EditorWrite(lease,body,lease.decisionJournal,lease.sequence.incrementAndGet(),lease.privateNote,lease.disabledDecision)
  /** Allocation occurs before dispatch; delayed callbacks cannot replace a newer accepted write. */
  suspend fun persistEditor(write:EditorWrite,commit:Boolean=false):Boolean=editorMutex.withLock { persistEditorLocked(write,commit) }
  private suspend fun persistEditorLocked(write:EditorWrite,commit:Boolean):Boolean {
@@ -161,7 +166,7 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private v
  /** The way out of a refused change that never loses words: the text becomes a new note, and the original follows the server again. */
  suspend fun keepRefusedAsNewNote(id:String,rationaleLabel:String,reviewDateLabel:String):String = db.withTransaction {
   val note=dao.get(id)?.note(); requireLocal(note!=null,LocalOperationProblem.NoteUnavailable) { "This note is no longer available." }
-  val queued=dao.outbox().filter {it.noteId==id}
+  val queued=dao.outboxForNote(id)
   val journal=queued.firstNotNullOfOrNull {row ->Json.decodeFromString<OutboxOperation>(row.payload).decisionJournal}
   val body=buildString {
    append(note.body)
@@ -169,15 +174,7 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private v
    journal?.reviewOn?.takeIf {it.isNotBlank()}?.let {append("\n\n## ",reviewDateLabel,"\n",it)}
   }
   val copy=save(body)
-  if(journal!=null) {
-   for(item in dao.attachmentsForNote(id)) {
-    // A previous audio upload was bound to the refused note. Reuse the bytes under the new note ID.
-    val attachment=if(item.kind=="recording" && item.remoteId!=null && java.io.File(item.localPath).isFile)
-     item.copy(remoteId=null,status="queued",error=null,serverEpoch="") else item
-    dao.putAttachment(attachment.copy(noteId=copy))
-    if(item.kind=="recording") dao.recording(item.id)?.let {dao.putRecording(it.copy(noteId=copy))}
-   }
-  }
+  copyAttachmentReferences(id,copy,body,move=true,reuploadRecordings=journal!=null)
   if(note.pinned || note.privateNote) setFlags(copy,pinned=note.pinned.takeIf { it },privateNote=note.privateNote.takeIf { it })
   queued.forEach { dao.removeOutbox(it.opId) }
   if(note.serverRev==0 || dao.tombstone(id)!=null) {
@@ -192,6 +189,13 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private v
  fun timeline() = notes
  fun observe(id: String) = dao.observe(id).map { it?.note() }
  fun observeAll(ids: List<String>) = dao.observeAll(ids).map { rows -> rows.map { it.note() } }
+ /** Slip previews never copy full bodies or exceed SQLite's variable budget. */
+ fun slipNotes(ids:List<String>):kotlinx.coroutines.flow.Flow<List<Note>> {
+  val pages=ids.distinct().chunked(400).map {dao.observeSlipNotes(it)}
+  if(pages.isEmpty()) return flowOf(emptyList())
+  return combine(pages) {chunks ->chunks.flatMap {rows ->rows.map {Note(it.id,it.body,createdAt=it.createdAt,privateNote=it.privateNote,archived=it.archived,trashed=it.trashed)}}}
+ }
+
  fun paging(spec:TimelineSpec=TimelineSpec()) = Pager(PagingConfig(pageSize=40,enablePlaceholders=false)) { dao.filteredPaging(timelineQuery(spec)) }.flow
  fun labels() = dao.labels()
  /** Conflicted copies the owner has not settled; settling one is an ordinary edit plus a trash flag, so it syncs like any change. */
@@ -231,9 +235,9 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private v
  suspend fun capture(write:EditorWrite,sourceRef:String?=null):String = editorMutex.withLock {
   val id=inCaptureTransaction(write.lease) {draftId ->
    requireLocal(write.body.isNotBlank() || dao.draftImageSnapshots(draftId).isNotEmpty(),LocalOperationProblem.EditorChanged)
-   val saved=save(write.body,sourceRef=sourceRef,decisionJournal=write.decisionJournal)
+   val saved=save(write.body,sourceRef=sourceRef,decisionJournal=write.decisionJournal,privateNote=write.privateNote)
    transferDraftImages(draftId,saved)
-   dao.acknowledgeCapture(draftId,write.body,write.decisionJournal?.let {Json.encodeToString(it)})
+   dao.acknowledgeCapture(draftId,write.body,write.decisionJournal?.let {Json.encodeToString(it)},write.privateNote,write.disabledDecision?.let {Json.encodeToString(it)})
    saved
   }
   write.lease.accepted=maxOf(write.lease.accepted,write.sequence)
@@ -245,6 +249,22 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private v
  }
  suspend fun create(body: String, sourceUrl: String? = null, sourceKind: String = "android", sourceRef: String? = null): String = save(body,sourceUrl=sourceUrl,sourceKind=sourceKind,sourceRef=sourceRef)
  suspend fun update(id: String,body: String) { save(body,id) }
+ /** Apply a tap only to an identifiable task in the current snapshot. Never replay a stale body. */
+ suspend fun toggleTask(displayed:Note,line:Int):Boolean=db.withTransaction {
+  val current=dao.get(displayed.id) ?: return@withTransaction false
+  if(current.trashed || displayed.trashed || dao.tombstone(displayed.id)!=null) return@withTransaction false
+  val seen=taskMarkers(displayed.body)
+  val target=seen.singleOrNull { it.line==line } ?: return@withTransaction false
+  val marker=if(displayed.body==current.body) target else {
+   val oldLines=displayed.body.lines()
+   val rows=current.body.lines()
+   val text=oldLines[line]
+   if(seen.count {oldLines[it.line]==text}!=1) return@withTransaction false
+   taskMarkers(current.body).singleOrNull {rows[it.line]==text} ?: return@withTransaction false
+  }
+  save(current.body.replaceRange(marker.offset,marker.offset+1,if(marker.checked) " " else "x"),current.id)
+  true
+ }
  suspend fun restoreHistory(id:String,revision:RevisionEntity) {
   require(revision.noteId==id)
   editorMutex.withLock {
@@ -258,19 +278,21 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private v
    synchronized(editors) { editors.filter { it.noteId==id }.forEach { it.active=false };editors.removeAll { it.noteId==id } }
   }
  }
- suspend fun save(body: String,id: String? = null,sourceUrl: String? = null,sourceKind: String = "android",sourceRef: String? = null,historyKind:String="edit",baseVersion:Int?=null,decisionJournal:DecisionJournal?=null): String {
+ suspend fun save(body: String,id: String? = null,sourceUrl: String? = null,sourceKind: String = "android",sourceRef: String? = null,historyKind:String="edit",baseVersion:Int?=null,decisionJournal:DecisionJournal?=null,privateNote:Boolean=false): String {
   requireLocal(body.toByteArray().size <= 1_000_000,LocalOperationProblem.NoteTooLarge) { "Note is too large." }
   val noteId = id ?: uuidV7()
   db.withTransaction {
    val old = dao.get(noteId); val now = System.currentTimeMillis()
    // A note whose creation the server refused (too long, say) is created again by its next save.
-   val refusedCreate=dao.outbox().firstNotNullOfOrNull { row ->
+   val refusedCreate=if(old==null) null else dao.refusedForNote(noteId).firstNotNullOfOrNull { row ->
     if(row.noteId==noteId && row.error!=null) Json.decodeFromString<OutboxOperation>(row.payload).takeIf {it.type=="note.create"} else null
    }
    refusedCreate?.let {dao.removeOutbox(it.opId)}
    val journal=decisionJournal ?: refusedCreate?.decisionJournal
-   val note = old?.note()?.copy(body=body,title=titleOf(body),updatedAt=now,pending=true,syncError=null,machine=old.machine && old.body==body,updatedViaAgent=false) ?: Note(noteId,body,sourceUrl=sourceUrl,sourceKind=sourceKind,sourceRef=sourceRef,pending=true)
+   val note = old?.note()?.copy(body=body,title=titleOf(body),updatedAt=now,pending=true,syncError=null,machine=old.machine && old.body==body,updatedViaAgent=false) ?: Note(noteId,body,sourceUrl=sourceUrl,sourceKind=sourceKind,sourceRef=sourceRef,pending=true,privateNote=privateNote,privateAt=if(privateNote) now else 0L)
    putNote(note,localEdit=true,historyKind=historyKind)
+   // An open editor may still be based on an earlier revision than the latest downloaded row.
+   if(baseVersion!=null && baseVersion!=old?.serverRev) dao.forgetPendingBase(noteId)
    if(journal!=null) putDecisionAnnotations(noteId,journal)
    val operation=if(refusedCreate!=null) {
     // The retry is a fresh create with the same note identity and the latest local privacy and flag state.
@@ -279,11 +301,22 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private v
      archivedAt=note.archivedAt,trashedAt=note.trashedAt)
    } else OutboxOperation(type=if(old==null) "note.create" else "note.update",noteId=noteId,body=body,
     baseVersion=baseVersion?:old?.serverRev,createdAt=note.createdAt,sourceUrl=note.sourceUrl,
-    sourceKind=note.sourceKind,sourceRef=note.sourceRef,decisionJournal=journal)
+    sourceKind=note.sourceKind,sourceRef=note.sourceRef,decisionJournal=journal,
+    privateNote=true.takeIf {old==null && note.privateNote},privateAt=note.privateAt.takeIf {old==null && note.privateNote})
    enqueue(operation)
   }; onChange(); return noteId
  }
  /** Match the annotations pulled after sync so offline decisions open in the same views. */
+ /** Downloaded rows belong to one epoch. Pending local journals are recoverable from their immutable create. */
+ suspend fun resetServerOutputs()=db.withTransaction {
+  dao.clearDownloadedOutputs()
+  dao.clearMemberships()
+  for(payload in dao.decisionPayloads()) {
+   val op=Json.decodeFromString<OutboxOperation>(payload)
+   val journal=op.decisionJournal ?: continue
+   if(op.type=="note.create") op.noteId?.let {putDecisionAnnotations(it,journal)}
+  }
+ }
  private suspend fun putDecisionAnnotations(noteId:String,journal:DecisionJournal) {
   val items=buildJsonArray {
    add(buildJsonObject {
@@ -308,36 +341,24 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private v
  suspend fun setFlags(id: String,pinned: Boolean?=null,archived: Boolean?=null,trashed: Boolean?=null,privateNote: Boolean?=null) {
   db.withTransaction { val note = dao.get(id)?.note() ?: return@withTransaction; val now=System.currentTimeMillis(); putNote(note.copy(pinned=pinned?:note.pinned,archived=archived?:note.archived,trashed=trashed?:note.trashed,privateNote=privateNote?:note.privateNote,updatedAt=now,pending=true,updatedViaAgent=false,pinnedAt=if(pinned!=null) now else note.pinnedAt,archivedAt=if(archived!=null) now else note.archivedAt,trashedAt=if(trashed!=null) now else note.trashedAt,privateAt=if(privateNote!=null) now else note.privateAt)); enqueue(OutboxOperation(type="note.flags",noteId=id,at=now,pinned=pinned,archived=archived,trashed=trashed,privateNote=privateNote)) }; onChange()
  }
- suspend fun setState(id: String,pinned: Boolean?=null,archived: Boolean?=null,trashed: Boolean?=null,privateNote: Boolean?=null) = setFlags(id,pinned,archived,trashed,privateNote)
- suspend fun search(query: String): List<Note> = withContext(Dispatchers.Default) {
+ suspend fun search(query:String,fromInclusive:Long?=null,beforeExclusive:Long?=null):List<Note> = withContext(Dispatchers.Default) {
   val context=currentCoroutineContext()
   val checkActive={context.ensureActive()}
   checkActive()
   val parsed=searchQuery(query)
-  checkActive()
-  val notes=parsed.expression?.let { expression ->
-   rankSearchRows(dao.search(expression),checkActive).map { row ->checkActive();row.note()}
-  } ?: if(parsed.labelKeys.isNotEmpty()) {
-   val rows=dao.all().filter {row ->checkActive();!row.trashed}
-   val order=compareByDescending<NoteEntity> {it.updatedAt}
-   rows.sortedWith(Comparator {left,right ->checkActive();order.compare(left,right)})
-    .map {row ->checkActive();row.note()}
-  } else emptyList()
-  if(parsed.labelKeys.isEmpty()) {
+  if(parsed.expression==null && parsed.labelKeys.isEmpty()) return@withContext emptyList()
+  // Stay below legacy SQLite parameter and expression limits for pasted lists of labels.
+  val sql=searchCandidates(parsed.copy(labelKeys=parsed.labelKeys.take(300)),fromInclusive,beforeExclusive)
+  val remaining=parsed.labelKeys.drop(300)
+  val rows=if(parsed.expression!=null) rankSearchRows(dao.rankedSearch(sql),checkActive) else dao.filteredNotes(sql)
+  rows.mapNotNull {row ->
    checkActive()
-   return@withContext notes
-  }
-  val result=notes.filter { note ->
-   checkActive()
-   val keys=labels(note.body).map {token ->checkActive();token.key}
-   checkActive()
-   parsed.labelKeys.all {label ->
-    checkActive()
-    keys.any {key ->checkActive();key==label || key.startsWith("$label/")}
+   if(remaining.isNotEmpty()) {
+    val keys=labels(row.body).map {it.key}
+    if(!remaining.all {key -> keys.any {it==key || it.startsWith("$key/")}}) return@mapNotNull null
    }
+   row.note()
   }
-  checkActive()
-  result
  }
  suspend fun putNote(note:Note,localEdit:Boolean=false,historyKind:String="edit") {
   val old=dao.get(note.id)
@@ -353,11 +374,26 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private v
    dao.clearLabels(note.id);dao.putLabels(labels(note.body).distinctBy { it.key }.map { LabelEntity(note.id,it.key,it.path) })
   }
  }
- suspend fun enqueue(op: OutboxOperation) {
-  val queued=dao.outbox().filter { !it.sent && it.error==null }
-  val compacted=compactOutbox(queued.map { Json.decodeFromString<OutboxOperation>(it.payload) }+op)
-  queued.forEach { dao.removeOutbox(it.opId) }
-  compacted.forEachIndexed { index,item -> dao.putOutbox(OutboxEntity(item.opId,item.noteId,Json.encodeToString(item),queued.firstOrNull()?.createdAt?.plus(index)?:System.currentTimeMillis()+index)) }
+ /** Existing rows are already compacted. Only a matching create, global tail edit or matching flag group may absorb a new operation. */
+ suspend fun enqueue(op:OutboxOperation)=db.withTransaction {
+  val target=op.noteId
+  if(target!=null && (op.type=="note.update" || op.type=="note.flags")) {
+   val rows=dao.mutableForNote(target).map {it to Json.decodeFromString<OutboxOperation>(it.payload)}
+   val create=rows.firstOrNull {it.second.type=="note.create"}
+   val candidates=when {
+    create!=null -> listOf(create)
+    op.type=="note.update" -> rows.take(1).filter {it.first.opId==dao.mutableTail()}
+    else -> rows.filter {it.second.type=="note.flags"}
+   }
+   for((row,previous) in candidates) {
+    val merged=compactOutbox(listOf(previous,op)).singleOrNull() ?: continue
+    check(dao.compactPayload(row.opId,Json.encodeToString(merged))==1)
+    return@withTransaction
+   }
+  }
+  // Equal timestamps preserve arrival order through rowid, even after a clock adjustment.
+  val now=System.currentTimeMillis()
+  dao.putOutbox(OutboxEntity(op.opId,target,Json.encodeToString(op),maxOf(now,dao.lastQueuedAt() ?: now)))
  }
  suspend fun decideSuggestion(id: String, decision: String): Boolean {
   require(decision in listOf("accept","dismiss","undo"))
@@ -468,6 +504,49 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private v
    val state=dao.state();dao.putAttachment(AttachmentEntity(id,noteId,file.absolutePath,mime,kind="recording",durationMs=metadata.durationMs,byteSize=metadata.byteSize,sha256=metadata.sha256,serverUrl=state?.serverUrl.orEmpty(),marker=marker,status=if(recordingPluginFacts(state).captureAllowed) "queued" else "paused"))
    onChange();id
   }
+ }
+ /** Persist the chosen local day with the entry. Neither timezone changes nor later retries recompute it. */
+ suspend fun appendToday(text:String,boundaryMinutes:Int,whenCaptured:java.time.OffsetDateTime=java.time.OffsetDateTime.now(),entryId:String=uuidV7(),write:EditorWrite?=null) {
+  require(text.isNotBlank() && text.codePointCount(0,text.length)<=20_000)
+  require(boundaryMinutes in 0 until 24*60)
+  val day=whenCaptured.toLocalDate().minusDays(if(whenCaptured.hour*60+whenCaptured.minute<boundaryMinutes) 1L else 0L)
+  val entry=DailyEntryEntity(entryId,day.toString(),whenCaptured.toString(),text)
+  if(write==null) dao.addDailyEntry(entry) else editorMutex.withLock {
+   requireLocal(write.body==text && write.lease.draftId=="daily-entry" && write.sequence>=write.lease.accepted,LocalOperationProblem.EditorChanged)
+   inCaptureTransaction(write.lease) {draftId ->
+    dao.addDailyEntry(entry)
+    dao.clearDraft(draftId,text)
+   }
+   write.lease.accepted=write.sequence
+  }
+  onChange()
+ }
+ suspend fun retryDailyEntry(id:String) {
+  dao.dailyFailure(id,null)
+  onChange()
+ }
+ suspend fun retryAttachment(id:String)=db.withTransaction {
+  val item=dao.attachment(id) ?: return@withTransaction
+  if(item.status=="refused" && item.remoteId==null) {
+   dao.putAttachment(item.copy(status="queued",error=null))
+   onChange()
+  }
+ }
+ /** Copies share immutable physical bytes; pending markers move to their new writable owner. */
+ suspend fun copyAttachmentReferences(from:String,to:String,body:String,move:Boolean=false,reuploadRecordings:Boolean=false) {
+  for(item in dao.attachmentsForNote(from)) {
+   val linked=item.marker.isNotEmpty() && item.marker in body || item.remoteId?.let {"/a/$it" in body}==true
+   if(!linked) continue
+   val transfer=move || item.remoteId==null
+   val copied=item.copy(id=if(transfer) item.id else uuidV7(),noteId=to)
+   val reset=reuploadRecordings && item.kind=="recording" && item.remoteId!=null && java.io.File(item.localPath).isFile
+   dao.putAttachment(if(reset) copied.copy(remoteId=null,status="queued",error=null,serverEpoch="") else copied)
+   if(item.kind=="recording") dao.recording(item.id)?.let {dao.putRecording(it.copy(noteId=to))}
+  }
+ }
+ /** Drop only unused uploaded references; files remain protected by every other note/draft reference. */
+ suspend fun pruneUnlinkedAttachmentReferences(id:String,body:String) {
+  dao.attachmentsForNote(id).filter {it.remoteId!=null && (it.marker.isEmpty() || it.marker !in body) && "/a/${it.remoteId}" !in body}.forEach {dao.removeAttachment(it.id)}
  }
  suspend fun discardAttachment(id:String)=db.withTransaction {
   val item=dao.attachment(id)?:return@withTransaction

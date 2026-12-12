@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+ <string name="image_open">Bild ansehen</string>
+ <string name="image_zoom_in">Vergrößern</string>
+ <string name="image_zoom_out">Verkleinern</string>
+ <string name="image_reset">Bild einpassen</string>
+ <string name="image_unavailable">Bild nicht verfügbar. Verbindung herstellen oder erneut versuchen.</string>
+ <string name="image_retry">Erneut versuchen</string>
+ <string name="image_number">Bild %1$d</string>
+ <string name="image_remove">Bild %1$d entfernen</string>
+ <string name="link_insert">Notizlink einfügen</string>
+ <string name="link_none">Keine passenden Notizen auf diesem Telefon.</string>
+ <string name="search_include_archived">Archivierte einschließen</string>
+ <string name="search_remember">Suchverlauf speichern</string>
+ <string name="filter_utc_hint">Datumsfilter verwenden online und offline UTC-Kalendertage.</string>
+ <string name="repairs_title">Synchronisationsprobleme</string>
+ <string name="repairs_scope">Alle Notizen und Anhänge prüfen, die Aufmerksamkeit benötigen.</string>
+ <string name="repairs_last_attempt">Letzter Synchronisationsversuch: %1$s</string>
+ <string name="repairs_empty">Keine Synchronisationsprobleme.</string>
+ <string name="repairs_file">%1$s · %2$d lokale Bytes · %3$s</string>
+ <string name="local_library_title">Telefonbibliothek übertragen</string>
+ <string name="local_library_scope">Ein Offlinearchiv mit Notizen, Entwürfen, Verlauf und lokalen Medien. Keine Zugangsdaten. Nur in eine leere, ungekoppelte Bibliothek wiederherstellen; Notizidentitäten werden vor der Synchronisation erneuert.</string>
+ <string name="local_library_export">Lokales Archiv exportieren</string>
+ <string name="local_library_import">Lokales Archiv wiederherstellen</string>
+ <string name="local_library_consent">Das Archiv enthält private Notizen und unfertige Entwürfe. Jeder mit der Datei kann sie lesen. Ein vertrauenswürdiges Ziel wählen.</string>
+ <string name="local_library_preview">Geprüftes Archiv: %1$d Notizen, %2$d Entwürfe, %3$d Mediendateien. In diese leere Telefonbibliothek wiederherstellen?</string>
+ <string name="local_library_busy">Lokale Dateien werden vorbereitet und geprüft…</string>
+ <string name="local_library_done">Lokale Übertragung abgeschlossen.</string>
+ <string name="local_library_failed">Übertragung fehlgeschlagen. Ungekoppelte Bibliothek, verfügbare Medien und gültiges Archiv prüfen. Vorhandene Notizen bleiben erhalten.</string>
+ <string name="local_library_empty_required">Die Wiederherstellung erfordert eine leere Bibliothek ohne Konto oder Serverbindung.</string>
+ <string name="shared_note_browser">Geteilte Notizen im Browser</string>
+ <string name="local_writing_metrics">%1$d von %2$d Vorschlägen angenommen · letzter Modellaufbau %3$d ms. Zähler bleiben auf diesem Telefon.</string>
+</resources>

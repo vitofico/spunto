@@ -2,12 +2,14 @@
 
 from spunto.core.attachments import linked_attachments
 from spunto.core.plugin_capture import capture_source_eligible
-from spunto.plugins._capture import source_url
-from spunto.plugins._wave2 import MAX_SINGLE
-from spunto.plugins.image_text import MIMES as IMAGE_MIMES
-from spunto.plugins.label_suggestions import MIN_LABEL_WORDS
-from spunto.plugins.title_summary import MIN_TITLE_WORDS
-from spunto.plugins.voice_memos import MIMES as AUDIO_MIMES
+from spunto.core.tool_inputs import (
+    AUDIO_MIMES,
+    IMAGE_MIMES,
+    MAX_SINGLE,
+    MIN_LABEL_WORDS,
+    MIN_TITLE_WORDS,
+    source_url,
+)
 
 
 async def inputs(conn, row, note):

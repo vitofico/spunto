@@ -19,7 +19,8 @@ class SpuntoViewModel internal constructor(application:Application,val container
  constructor(application:Application):this(application,(application as SpuntoApplication).container.current)
  val repository=container.repository
  private val historyRepository by lazy { HistoryRepository(repository,container.auth) }
- val notes=repository.notes.stateIn(viewModelScope,SharingStarted.WhileSubscribed(5000),emptyList())
+ val hasNotes=repository.dao.noteExists().stateIn(viewModelScope,SharingStarted.WhileSubscribed(5000),false)
+ val noteChanges=repository.dao.noteChanges().scan(0L) {version,_ ->version+1}.stateIn(viewModelScope,SharingStarted.WhileSubscribed(5000),0L)
  val labels=repository.labels().stateIn(viewModelScope,SharingStarted.WhileSubscribed(5000),emptyList())
  val noteCount=repository.dao.noteCount().stateIn(viewModelScope,SharingStarted.WhileSubscribed(5000),null)
  val outputs=repository.outputs().stateIn(viewModelScope,SharingStarted.WhileSubscribed(5000),emptyList())
@@ -138,8 +139,7 @@ class SpuntoViewModel internal constructor(application:Application,val container
   if(auth.value!=config) return false
   val accepted=container.manifest.adopt(publication.owner) {current ->
    catalog.value=current.catalog;manifest.value=current.manifest
-   io.theficos.spunto.plugins.quickcapture.CaptureSurfaces.apply(container.context,container.manifest.enabled("quick-capture"),container.manifest.enabled("dictation"))
-   if(!container.manifest.enabled("dictation")) container.context.getSystemService(android.content.pm.ShortcutManager::class.java).removeDynamicShortcuts(listOf("dictate"))
+   container.refreshCaptureShortcuts()
    container.preferences.edit().putString("plugin-catalog",current.catalog.toString()).putString("native-plugin-server",config.serverUrl.trimEnd('/')).apply()
   } ?: return false
   return true
@@ -165,13 +165,16 @@ class SpuntoViewModel internal constructor(application:Application,val container
    catch(error:Exception) {if(error is ApiException && error.status==401 && auth.value==config && !accountIdentitySigningOut) reauthenticate.value=true}
   }.also {accountIdentityRefresh=it}
  }
- fun synchronize()=task { val result=container.sync.sync(); if(result==SyncStatus.NeedsSignIn) reauthenticate.value=true; refreshPluginManager()?.join() }
+ fun synchronize()=task { val result=container.sync.sync(); if(result==SyncStatus.NeedsSignIn) reauthenticate.value=true }
  suspend fun saveLocal(body:String,id:String?=null):String { requireWorkspaceWrite();android.os.Trace.beginSection("spunto.local-save");return try { repository.save(body,id) } finally { android.os.Trace.endSection() } }
  fun save(body:String,id:String?=null,done:(String)->Unit={})=task { val noteId=saveLocal(body,id);repository.clearDraft(id?:"capture",body);done(noteId) }
  suspend fun refreshHistory(id:String):HistoryRefreshResult { val result=historyRepository.refresh(id);if(result==HistoryRefreshResult.NeedsSignIn) reauthenticate.value=true;return result }
  fun restoreHistory(id:String,revision:RevisionEntity)=task { requireWorkspaceWrite();repository.restoreHistory(id,revision) }
  fun flags(id:String,pinned:Boolean?=null,archived:Boolean?=null,trashed:Boolean?=null,privateNote:Boolean?=null)=task { requireWorkspaceWrite();repository.setFlags(id,pinned,archived,trashed,privateNote) }
- fun toggleTask(note:Note,line:Int)=task { requireWorkspaceWrite();val lines=note.body.lines().toMutableList(); lines[line]=lines[line].replaceFirst(Regex("\\[[ xX]]"),if(lines[line].contains("[ ]")) "[x]" else "[ ]"); repository.update(note.id,lines.joinToString("\n")) }
+ fun toggleTask(note:Note,line:Int)=task {
+  requireWorkspaceWrite()
+  if(!repository.toggleTask(note,line)) message.value=container.context.getString(R.string.task_changed_retry)
+ }
  fun decide(id:String,decision:String,onQueued:suspend ()->Unit={})=task {
   requireWorkspaceWrite()
   if(repository.decideSuggestion(id,decision)) onQueued()
@@ -182,7 +185,7 @@ class SpuntoViewModel internal constructor(application:Application,val container
  private suspend fun signIn(server:String,password:String,code:String,name:String,consent:Boolean) {
   val previous=container.auth.config.first()
   require(previous==null || previous.replicaId==container.replicaId) {container.context.getString(R.string.sys_account_changed)}
-  if(reauthenticate.value && notes.value.isNotEmpty()) require(previous?.serverUrl?.trimEnd('/')==server.trimEnd('/')) {container.context.getString(R.string.sys_same_server)}
+  if(reauthenticate.value && repository.dao.noteExists().first()) require(previous?.serverUrl?.trimEnd('/')==server.trimEnd('/')) {container.context.getString(R.string.sys_same_server)}
   val config=AuthConfig(server.trimEnd('/'),"","",name,consent)
   val device=if(code.isNotBlank()) ApiClient(config).pairingExchange(code.trim(),name) else ApiClient(config).signIn(password,name)
   val accepted=config.accept(device)

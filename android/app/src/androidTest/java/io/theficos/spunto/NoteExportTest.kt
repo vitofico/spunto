@@ -123,6 +123,7 @@ class NoteExportTest {
    override fun onStartActivity(intent:Intent):Instrumentation.ActivityResult? {
     if(intent.action!=Intent.ACTION_CREATE_DOCUMENT) return null
     picker.set(intent)
+    runBlocking {authority.requireCurrent();model.repository.saveDraft(note.id,"A separate unsaved synthetic edit")}
     return Instrumentation.ActivityResult(Activity.RESULT_OK,Intent().setData(Uri.parse("content://synthetic.invalid/never-written")))
    }
   }
@@ -132,14 +133,34 @@ class NoteExportTest {
    compose.onNodeWithText("Save Markdown").performClick()
    compose.waitUntil(10000) {compose.onAllNodesWithText("Continue").fetchSemanticsNodes().isNotEmpty()}
    compose.onNodeWithText("Continue").performClick()
-   compose.waitUntil(10000) {compose.onAllNodesWithText("Save selected Markdown?").fetchSemanticsNodes().isNotEmpty()}
+   compose.waitUntil(10000) {picker.get()!=null}
    assertEquals("text/markdown",picker.get()!!.type);assertTrue(picker.get()!!.hasCategory(Intent.CATEGORY_OPENABLE))
    assertEquals(markdownFileName(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext,note.title),picker.get()!!.getStringExtra(Intent.EXTRA_TITLE))
    assertNull(picker.get()!!.data)
-   runBlocking {authority.requireCurrent();model.repository.saveDraft(note.id,"A separate unsaved synthetic edit")}
-   compose.waitUntil(10000) {compose.onAllNodesWithText("Save selected Markdown?").fetchSemanticsNodes().isEmpty()}
+   val changed=instrumentation.targetContext.getString(R.string.core_export_changed)
+   compose.waitUntil(10000) {model.message.value==changed}
+   compose.onNodeWithText("Save selected Markdown?").assertDoesNotExist()
    assertFalse(model.message.value.contains("Markdown saved"))
    runBlocking {assertNull(readNoteForExport(model,note.id));assertEquals(note.body,model.repository.dao.get(note.id)!!.body);assertEquals("A separate unsaved synthetic edit",model.repository.dao.draftSnapshot(note.id)!!.body)}
+  } finally {instrumentation.removeMonitor(monitor);cleanup(model,authority,note)}
+ }
+ @Test fun cancelWarningNeverLaunchesTheCreatingDocumentPicker() {
+  val (model,authority,note)=fixture()
+  val created=AtomicReference<Intent?>()
+  val monitor=object:Instrumentation.ActivityMonitor() {
+   override fun onStartActivity(intent:Intent):Instrumentation.ActivityResult? {
+    if(intent.action!=Intent.ACTION_CREATE_DOCUMENT) return null
+    created.set(intent);return Instrumentation.ActivityResult(Activity.RESULT_CANCELED,null)
+   }
+  }
+  instrumentation.addMonitor(monitor)
+  try {
+   compose.setContent {ExportContent(model,note,true)}
+   compose.onNodeWithText("Save Markdown").performClick()
+   compose.waitUntil(10000) {compose.onAllNodesWithText("Continue").fetchSemanticsNodes().isNotEmpty()}
+   assertNull(created.get())
+   compose.onNodeWithText("Cancel").performClick()
+   compose.waitForIdle();assertNull(created.get())
   } finally {instrumentation.removeMonitor(monitor);cleanup(model,authority,note)}
  }
  @Test fun lockedExportReadRefusesAndLeavesTheSavedNoteAndDraftUntouched() {
@@ -175,8 +196,6 @@ class NoteExportTest {
    compose.onNodeWithText("Save Markdown").performClick()
    compose.waitUntil(10000) {compose.onAllNodesWithText("Continue").fetchSemanticsNodes().isNotEmpty()}
    compose.onNodeWithText("Continue").performClick()
-   compose.waitUntil(10000) {compose.onAllNodesWithText("Save selected Markdown?").fetchSemanticsNodes().isNotEmpty()}
-   compose.onNodeWithText("Save selected Markdown",substring=false).performClick()
    compose.waitUntil(10000) {model.message.value.startsWith("Markdown saved.")}
    val actual=checkNotNull(resolver.openInputStream(uri)).use {it.readBytes()}
    assertArrayEquals(note.body.toByteArray(Charsets.UTF_8),actual)

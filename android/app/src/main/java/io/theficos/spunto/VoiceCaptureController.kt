@@ -23,7 +23,7 @@ class VoiceCaptureController(
  encoderFactory:()->RecordingEncoder={if(Build.VERSION.SDK_INT>=33) AndroidOggEncoder() else throw RecordingFailure("android_13_required")},
  focusFactory:((()->Unit)->AudioFocus)={lost ->PlatformAudioFocus(context,lost)},
  recognitionFactory:PcmRecognitionFactory?=PcmRecognitionFactory {language,events ->if(Build.VERSION.SDK_INT>=33) InjectedPcmRecognition.open(context,scope,language,confirmedPcmSupport=false,events=events) else null},
- private val beginJournal:suspend (String,String?)->RecordingDraftEntity={draftId,noteId ->recordings.begin(draftId,noteId)},
+ private val beginJournal:(suspend (String,String?)->RecordingDraftEntity)?=null,
 ) {
  constructor(model:SpuntoViewModel,currentLease:()->EditorLease):this(model.container.context,model.container.scope,model.repository,model.container.recordings,model.container.recordingRecovery,currentLease)
  @Volatile private var allowed=false
@@ -52,7 +52,7 @@ class VoiceCaptureController(
  val state:StateFlow<RecordingState> = session.state
  val hasSession get()=state.value.id!=null && state.value.id!=retainedId && state.value.phase!=RecordingPhase.Discarded
  fun policy(facts:RecordingPluginFacts) {allowed=facts.captureAllowed;if(!allowed) session.onForegroundChanged(false)}
- suspend fun start(text:String,start:Int,end:Int,language:String) {
+ suspend fun start(text:String,start:Int,end:Int,language:String,recordingLanguage:String?=language) {
   require(Build.VERSION.SDK_INT>=33) {context.getString(R.string.sys_recording_android13)}
   require(allowed) {context.getString(R.string.sys_enable_voice)}
   check(starting.compareAndSet(false,true)) {context.getString(R.string.sys_recording_starting)}
@@ -64,12 +64,15 @@ class VoiceCaptureController(
    check(foreground && allowed) {context.getString(R.string.sys_recording_stopped_text_kept)}
    val lease=currentLease()
    require(notes.dao.recordingSnapshots().none {it.draftId==lease.draftId && it.state in setOf("capturing","interrupted","recoverable","ready")}) {context.getString(R.string.sys_previous_recording)}
-   val row=withContext(NonCancellable) {beginJournal(lease.draftId,lease.noteId).also {journal=it}}
+   val tag=io.theficos.spunto.plugins.dictation.recordingSpeechLanguage(language,context.resources.configuration.locales[0])
+   val row=withContext(NonCancellable) {
+    (beginJournal?.invoke(lease.draftId,lease.noteId) ?: recordings.begin(lease.draftId,lease.noteId,recordingLanguage)).also {journal=it}
+   }
    currentCoroutineContext().ensureActive()
    withContext(Dispatchers.Main.immediate) {
     check(foreground && allowed)
     val input=synchronized(inputLock) {requireNotNull(ownerInput)}
-    session.start(row.id,File(row.localPath),input.text,input.start,input.end,if(language=="it-IT") language else "en-US",row.maximumBytes)
+    session.start(row.id,File(row.localPath),input.text,input.start,input.end,tag,row.maximumBytes)
     // A caller outside Main may edit during the initial publication; its newer words still win.
     synchronized(inputLock) {ownerInput?.takeIf {it.revision>input.revision}?.let {session.updateTypedText(it.text,it.start,it.end)}}
     handedOff=true

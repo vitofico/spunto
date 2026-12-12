@@ -4,6 +4,7 @@ import { Icon } from "./Icon";
 
 export type MenuItem = {
   label: string;
+  hint?: string;
   onSelect: () => void;
   danger?: boolean;
 };
@@ -93,6 +94,10 @@ export function MoreMenu({
           {items.map((item) => (
             <button
               key={item.label}
+              aria-label={item.hint ? item.label : undefined}
+              aria-describedby={
+                item.hint ? id + "-hint-" + items.indexOf(item) : undefined
+              }
               role="menuitem"
               tabIndex={-1}
               className={item.danger ? "danger" : undefined}
@@ -101,7 +106,17 @@ export function MoreMenu({
                 item.onSelect();
               }}
             >
-              {item.label}
+              <span>
+                {item.label}
+                {item.hint && (
+                  <small
+                    id={id + "-hint-" + items.indexOf(item)}
+                    className="menu-hint"
+                  >
+                    {item.hint}
+                  </small>
+                )}
+              </span>
             </button>
           ))}
         </div>

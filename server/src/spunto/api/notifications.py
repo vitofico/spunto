@@ -3,10 +3,11 @@
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict
 
 from spunto.api.errors import Problem
+from spunto.api.share_pages import boundary, continuation
 
 
 def inbox_scope(request: Request) -> str | None:
@@ -39,30 +40,56 @@ class Notification(BaseModel):
 class Inbox(Follow):
     followable: bool
     notifications: list[Notification]
+    unread_count: int
+    next_cursor: str | None
 
 
 @router.get("", response_model=Inbox)
-async def inbox(request: Request, response: Response, space: str | None = Depends(inbox_scope)):
+async def inbox(
+    request: Request,
+    response: Response,
+    cursor: str | None = None,
+    limit: int = Query(50, ge=1, le=100),
+    space: str | None = Depends(inbox_scope),
+):
     response.headers["Cache-Control"] = "private, no-store"
     accounts = request.state.services.hosted.accounts
     user = request.state.account["id"]
     workspace = request.state.workspace
+    scope = f"inbox:{user}:{space or ''}"
+    stamp, event = boundary(cursor, scope, 1)
+    try:
+        event_id = UUID(event) if event else None
+    except ValueError:
+        raise Problem(422, "validation_failed", "Invalid event cursor.") from None
+    # The badge and every page share the same recipient and device scope.
+    visible = (
+        "FROM public.spunto_notification n JOIN public.spunto_workspace w ON w.id=n.workspace_id "
+        "LEFT JOIN public.spunto_membership m ON m.workspace_id=n.workspace_id AND m.user_id=%s "
+        "LEFT JOIN public.spunto_note_share s ON s.workspace_id=n.workspace_id "
+        "AND s.note_id=n.note_id AND s.grantee_id=n.grantee_id "
+        "WHERE n.recipient_id=%s AND (%s::text IS NULL OR "
+        "(n.workspace_id=%s AND m.user_id IS NOT NULL)) "
+        "AND (s.expires_at IS NULL OR s.expires_at>clock_timestamp()) "
+    )
+    args = (user, user, space, space)
     rows = await accounts.all(
         "SELECT n.id,n.kind,n.workspace_id,n.note_id,n.created_at,n.read,"
         "CASE WHEN m.user_id IS NOT NULL THEN w.name ELSE '' END AS workspace_name "
-        "FROM public.spunto_notification n JOIN public.spunto_workspace w ON w.id=n.workspace_id "
-        "LEFT JOIN public.spunto_membership m ON m.workspace_id=n.workspace_id AND m.user_id=%s "
-        "WHERE n.recipient_id=%s AND (%s::text IS NULL OR "
-        "(n.workspace_id=%s AND m.user_id IS NOT NULL)) "
-        "ORDER BY n.created_at DESC,n.id DESC LIMIT 50",
-        (user, user, space, space),
+        + visible
+        + "AND (%s::bigint IS NULL OR (n.created_at,n.id)<(%s,%s)) "
+        "ORDER BY n.created_at DESC,n.id DESC LIMIT %s",
+        (*args, stamp, stamp, event_id, limit + 1),
     )
+    unread = await accounts.one("SELECT count(*) AS total " + visible + "AND NOT n.read", args)
     membership = await accounts.one(
         "SELECT following FROM public.spunto_membership WHERE user_id=%s AND workspace_id=%s",
         (user, workspace["id"]),
     )
     return {
-        "notifications": rows,
+        "notifications": rows[:limit],
+        "unread_count": unread["total"],
+        "next_cursor": continuation(rows, limit, scope, "id"),
         "followable": not workspace["personal"] and membership is not None,
         "following": bool(membership and membership["following"]),
     }

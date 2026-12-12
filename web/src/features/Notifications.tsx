@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import { Icon } from "../components/core/Icon";
 import { api, useHosted, useOwner, type NotificationFeed } from "../lib";
@@ -9,18 +14,31 @@ export function useNotifications() {
   const hosted = useHosted();
   return useQuery({
     queryKey: ["notifications", owner],
-    queryFn: api.notifications,
+    queryFn: () => api.notifications(),
     enabled: !!owner && hosted,
     refetchInterval: 60_000,
     staleTime: 15_000,
   });
 }
 
+export function useNotificationPages() {
+  const owner = useOwner();
+  const hosted = useHosted();
+  return useInfiniteQuery({
+    queryKey: ["notification-pages", owner],
+    enabled: !!owner && hosted,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => api.notifications(pageParam),
+    getNextPageParam: (page) => page.next_cursor ?? undefined,
+  });
+}
 export function NotificationLink({ close }: { close: () => void }) {
   useLanguage();
   const [location] = useLocation();
   const feed = useNotifications();
-  const count = feed.data?.notifications?.filter((event) => !event.read).length;
+  const count =
+    feed.data?.unread_count ??
+    feed.data?.notifications?.filter((event) => !event.read).length;
   const label = count
     ? t("notifications.unread", { count })
     : t("notifications.title");

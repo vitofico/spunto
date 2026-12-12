@@ -1,3 +1,4 @@
+import { useExport } from "./useExport";
 import { localizeCatalog } from "../lib/localizePlugins";
 import { t, useLanguage } from "../lib/i18n";
 import { useRef, useState } from "react";
@@ -28,47 +29,22 @@ export function Data() {
   const [confirm, dialog] = useConfirm();
   const [enable, setEnable] = useState(false);
   const enabler = useRef<HTMLButtonElement>(null);
-  const [exporting, setExporting] = useState(false);
-  const [exportError, setExportError] = useState<string | null>(null);
+  const [exclude, setExclude] = useState(false);
+  const [report, setReport] = useState<string>();
+  const download = useExport(undefined, exclude, setReport);
   const action = usePluginActions();
   const importer = catalog.data?.plugins.find(
     (plugin) => plugin.id === "markdown-import",
   );
-  const count = Number(
-    (status.data?.database as { trashed_notes?: number } | undefined)
-      ?.trashed_notes ?? 0,
-  );
+  const count = status.data?.database?.trashed_notes ?? 0;
   const deletion = useMutation({
-    mutationFn: () =>
-      api.request<{ deleted: number }>("/api/v1/trash/empty", {
-        method: "POST",
-      }),
+    mutationFn: (revision: string) => api.emptyTrash(revision),
     onSuccess: () => {
       toast.show({ message: t("settingsdata.trash_emptied") });
       for (const key of ["notes", "status", "labels"])
         void client.invalidateQueries({ queryKey: [key] });
     },
   });
-  const exportData = async () => {
-    setExporting(true);
-    setExportError(null);
-    try {
-      const url = URL.createObjectURL(await api.exportNotes());
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = "spunto-export.zip";
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (error) {
-      setExportError(
-        error instanceof Error
-          ? error.message
-          : t("settingsdata.export_failed"),
-      );
-    } finally {
-      setExporting(false);
-    }
-  };
   return (
     <>
       <h1>{t("settings.data")}</h1>
@@ -76,20 +52,36 @@ export function Data() {
       <p className="muted">
         {t("settingsdata.all_your_notes_as_markdown_their_metadata_and")}
       </p>
+      <label>
+        <input
+          type="checkbox"
+          checked={exclude}
+          disabled={download.busy}
+          onChange={(e) => {
+            setExclude(e.target.checked);
+            setReport(undefined);
+          }}
+        />
+        {t("transfer.exclude")}
+      </label>
+      {exclude && <p className="muted">{t("transfer.quotes")}</p>}
+      {report && <p role="status">{report}</p>}
       <button
         className="primary"
-        disabled={exporting}
-        onClick={() => void exportData()}
+        disabled={download.busy}
+        onClick={() => void download.start()}
       >
-        {exporting
-          ? t("settingsdata.preparing_export")
-          : t("settingsdata.export_notes")}
+        {t("settingsdata.export_notes")}
       </button>
-      {exportError && (
-        <p role="alert" className="error">
-          {exportError}
-        </p>
+      {download.canStream && (
+        <button
+          disabled={download.busy}
+          onClick={() => void download.start(true)}
+        >
+          {t("transfer.direct")}
+        </button>
       )}
+      {download.progress}
       <h2 id="import-notes">{t("markdownimport.import_markdown")}</h2>
       {importer?.state === "enabled" ? (
         <MarkdownImport />
@@ -129,23 +121,34 @@ export function Data() {
             className="danger"
             disabled={deletion.isPending}
             onClick={async (e) => {
-              if (
-                await confirm({
-                  opener: e.currentTarget,
-                  title: t("settingsdata.delete_value1_for_good", {
-                    value1: plural(count, "note"),
-                  }),
-                  body: t(
-                    "settingsdata.this_permanently_deletes_value1_and_their_attachments_this",
-                    { value1: plural(count, "trashed_note") },
-                  ),
-                  confirmLabel: t("settingsdata.delete_value1", {
-                    value1: plural(count, "note"),
-                  }),
-                  danger: true,
-                })
-              )
-                deletion.mutate();
+              const opener = e.currentTarget;
+              try {
+                const preview = await api.trashPreview();
+                if (
+                  await confirm({
+                    opener,
+                    title: t("settingsdata.delete_value1_for_good", {
+                      value1: plural(preview.count, "note"),
+                    }),
+                    body: t(
+                      "settingsdata.this_permanently_deletes_value1_and_their_attachments_this",
+                      { value1: plural(preview.count, "trashed_note") },
+                    ),
+                    confirmLabel: t("settingsdata.delete_value1", {
+                      value1: plural(preview.count, "note"),
+                    }),
+                    danger: true,
+                  })
+                )
+                  deletion.mutate(preview.revision);
+              } catch (error) {
+                toast.show({
+                  message:
+                    error instanceof Error
+                      ? error.message
+                      : t("settingsdata.export_failed"),
+                });
+              }
             }}
           >
             {t("settingsdata.empty_trash")}

@@ -174,7 +174,8 @@ async def test_desk_home_resumes_full_titles_in_work_order(host, monkeypatch):
         "history",
         "collision",
     ]
-    assert len(first_use["items"]) == 5
+    assert len(first_use["items"]) == 6
+    assert first_use["items"][-1]["args"] == {"action": "pair"}
 
     records = [
         (
@@ -202,7 +203,7 @@ async def test_desk_home_resumes_full_titles_in_work_order(host, monkeypatch):
 
     new = await desk.desk(context, **home["items"][0]["args"])
     validate_output(new)
-    assert new["items"][:5] == first_use["items"]
+    assert new["items"][:-1] == first_use["items"]
     assert new["items"][-1]["args"] == {}
     title_form = await desk.edit(context, **new["items"][2]["args"])
     assert title_form["items"][-1]["args"] == {"action": "new"}
@@ -426,3 +427,64 @@ async def test_directional_connection_can_be_removed(host, kind):
         disconnect=True,
     )
     assert (await desk.load(ctx(host), desk_id))["relations"] == []
+
+
+async def test_pair_swap_preserves_other_and_does_not_save_until_confirmed(host):
+    notes = Notes(host.store, OWNER)
+    for i, tag in enumerate(["Garden", "Work/project", "Home"]):
+        await notes.create(f"Synthetic #{tag}", created_at=1577836800000 + i * 365 * 86400000)
+    context = ctx(host)
+    picked = await desk.desk(context, action="pair")
+    validate_output(picked)
+    original = picked["items"][1]["items"]
+    swapped = await desk.desk(context, **picked["items"][2]["args"])
+    changed = swapped["items"][1]["items"]
+    assert original[0] != changed[0] and original[1] == changed[1]
+    assert not await context.storage.records.list("desks")
+    confirm = next(item for item in swapped["items"] if item.get("id") == "edit")
+    await desk.edit(context, **confirm["args"])
+    rows = await context.storage.records.list("desks")
+    assert [n["id"] for n in rows[0]["data"]["sources"]] == [n["id"] for n in changed]
+
+
+async def test_desk_command_exposes_summary_outside_displayed_markdown(host):
+    # The fixture's explicit catalog is operator-supplied; production bundles
+    # alone may attach transport metadata outside the closed vocabulary.
+    host.catalog_metadata["thinking-desk"]["origin"] = "bundled"
+    desk_id = await create(host)
+    result = await host.invoke_command(
+        "thinking-desk", "desk", {"desk_id": desk_id}, principal=OWNER
+    )
+    assert result["desk_summary"] == {"id": desk_id, "title": "Synthetic topic"}
+    assert result["ui"] == 1 and result["items"]
+
+
+async def test_snapshot_decision_handoff_requires_journal_and_explicit_confirmation(server):
+    host = server.services.host
+    notes = Notes(host.store, OWNER)
+    await host.enable("thinking-desk", permissions=host.manifests["thinking-desk"]["permissions"])
+    desk_id = await create(host)
+    for i in range(5):
+        await add(host, desk_id, await notes.create(f"Synthetic source {i}"))
+    await desk.edit(ctx(host), desk_id, 6, title="My plan", thinking="A reversible choice.")
+    args = {"action": "snapshot", "desk_id": desk_id, "expected_revision": 7}
+
+    async def snapshot():
+        return await host.invoke_command(
+            "thinking-desk", "edit", args, principal=OWNER, details=True
+        )
+
+    assert "decision_seed" not in await snapshot()
+    journal = "decision-journal"
+    await host.enable(journal, permissions=host.manifests[journal]["permissions"])
+    seed = (await snapshot())["decision_seed"]
+    assert seed["rationale"] == "A reversible choice."
+    assert (await notes.get(seed["note_id"]))["private"]
+    records = Ctx(host, journal, principal=OWNER).storage.records
+    assert not await records.list("decisions")
+    confirm = {**seed, "decision": "Try the plan", "request_id": str(uuid.uuid7())}
+    for _ in range(2):
+        result = await host.invoke_command(journal, "record-decision", confirm, principal=OWNER)
+        saved = await notes.get(result["ids"][0])
+        assert saved["private"] and seed["note_id"] in saved["body"]
+    assert len(await records.list("decisions")) == 1

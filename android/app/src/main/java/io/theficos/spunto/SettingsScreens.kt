@@ -76,6 +76,14 @@ import kotlinx.serialization.json.*
    if(config==null) SettingsRow(resources.getString(R.string.settings_connect_to_your_server),resources.getString(R.string.settings_sign_in_or_scan_a_pairing_code),onClick={onRoute("login")})
    else {
     if(config.hosted) SettingsRow(resources.getString(R.string.shared_activity_title),resources.getString(R.string.shared_activity_scope),opensPage=true,onClick={onRoute(ActivityRoute)})
+    if(config.hosted) SettingsRow(
+     resources.getString(R.string.local_shared),
+     resources.getString(R.string.local_shared_hint),
+     enabled=online && !needsSignIn,
+     onClick={try {model.pluginWeb("/shared")} catch(_:ActivityNotFoundException) {
+      feedback.show(resources.getString(R.string.settings_no_browser_is_available_to_open_the))
+     }}
+    )
     AccountIdentityRow(config,accountIdentity) {accountDetails=true}
     SettingsRow(config.serverUrl.removePrefix("https://"),resources.getString(R.string.settings_this_phone_is ,config.name))
     if(needsSignIn) SettingsRow(resources.getString(R.string.settings_sign_in_again),resources.getString(R.string.settings_sync_is_paused_until_this_phone_signs),onClick={onRoute("login")})
@@ -89,6 +97,7 @@ import kotlinx.serialization.json.*
    val running=status==SyncStatus.Running
    val summary=if(auth?.hosted==true && !writable && pending>0 && status is SyncStatus.Complete) resources.getString(R.string.workspace_queued_edits) else syncSummary(resources,if(auth==null) SyncStatus.SignedOut else status,pending,connected,logs.firstOrNull {it.outcome=="complete"}?.at)
    SettingsRow(resources.getString(R.string.settings_sync_now),summary,enabled=auth!=null && connected && !needsSignIn && !running,onClick={model.synchronize()}) {if(running) CircularProgressIndicator(Modifier.size(20.dp),strokeWidth=2.dp)}
+   SettingsRow(resources.getString(R.string.repairs_title),resources.getString(R.string.repairs_scope),opensPage=true,onClick={onRoute("repairs")})
    SettingsRow(resources.getString(R.string.settings_sync_activity),resources.getString(R.string.settings_recent_sync_attempts_for_troubleshooting),onClick={activity=!activity},expanded=activity)
    if(activity) Column(Modifier.padding(horizontal=SpuntoSpacing.s20),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
     if(logs.isEmpty()) Text(resources.getString(R.string.settings_no_sync_activity_yet),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -103,11 +112,12 @@ import kotlinx.serialization.json.*
   }
   item {
    SettingsSection(resources.getString(R.string.settings_about))
+   if(auth==null) SettingsRow(resources.getString(R.string.local_library_title),resources.getString(R.string.local_library_scope),opensPage=true,onClick={onRoute("library-transfer")})
    SettingsRow(resources.getString(R.string.settings_export),resources.getString(R.string.settings_download_all_synced_notes_as_a_zip),onClick={ownerPage("data")})
    SettingsRow(resources.getString(R.string.settings_plugin_markdown_import_name),resources.getString(R.string.settings_import_notes_in_browser),onClick={ownerPage("import")})
    SettingsRow(resources.getString(R.string.settings_show_the_guide),resources.getString(R.string.settings_the_four_first_run_steps_again),opensPage=true,onClick={onRoute("guide")})
    WhatsNewSettingsRow(onClick={onRoute(WhatsNewRoute)})
-   SettingsRow("Spunto $version".trim(),resources.getString(R.string.settings_free_software_under_the_agpl_3_0))
+   AboutSpunto(version)
   }
  }
  if(accountDetails) auth?.let {config -> AccountIdentityDialog(config,accountIdentity,onDismiss={accountDetails=false},onManage={accountDetails=false;ownerPage(if(config.hosted) "account" else "profile")})}
@@ -179,12 +189,18 @@ internal fun signOutText(resources:Resources,pending:Int,online:Boolean)=
  LaunchedEffect(auth,online) {if(auth!=null && online) model.refreshPluginManager()}
  NativePluginCatalogList(projection,ai,online,busy,undo,{plugin,on -> if(!on) model.pluginToggle(plugin,false)
  else if(!plugin.quietEnable) enable.review(plugin.id)
- else model.pluginToggle(plugin,true,plugin.permissions) {result -> if(result==PluginToggleResult.ReviewPermissions) enable.review(plugin.id)}},onPlugin,enable::review,{actions.undo(enable::review)},model::pluginWeb)
+ else model.pluginToggle(plugin,true,plugin.permissions) {result -> if(result==PluginToggleResult.ReviewPermissions) enable.review(plugin.id)}},onPlugin,enable::review,{actions.undo(enable::review)},model::pluginWeb,readOnly=!writable)
  PluginEnableDialog(model,enable,projection,online,busy)
 }
-@Composable internal fun NativePluginCatalogList(projection:NativePluginCatalog,ai:JsonObject,online:Boolean,busy:Boolean,undo:PluginUndo?,onToggle:(NativePluginFacts,Boolean)->Unit,onSettings:(String)->Unit,onReview:(String)->Unit,onUndo:()->Unit,onWeb:(String)->Unit) {
+@Composable internal fun NativePluginCatalogList(projection:NativePluginCatalog,ai:JsonObject,online:Boolean,busy:Boolean,undo:PluginUndo?,onToggle:(NativePluginFacts,Boolean)->Unit,onSettings:(String)->Unit,onReview:(String)->Unit,onUndo:()->Unit,onWeb:(String)->Unit,readOnly:Boolean=false) {
  val resources=LocalContext.current.resources
  var onlyOn by rememberSaveable {mutableStateOf(false)}
+ var filter by rememberSaveable {mutableStateOf("")}
+ val matches=projection.rows.filter { plugin ->
+  (!onlyOn || plugin.wantedOn) && (filter.isBlank() ||
+   localizedPluginName(resources,plugin.raw).contains(filter.trim(),ignoreCase=true) ||
+   localizedPluginDescription(resources,plugin.raw).contains(filter.trim(),ignoreCase=true))
+ }
  val quiet=MaterialTheme.colorScheme.onSurfaceVariant
  LazyColumn(contentPadding=PaddingValues(horizontal=SpuntoSpacing.s20,vertical=SpuntoSpacing.s16)) {
   item {
@@ -195,14 +211,18 @@ internal fun signOutText(resources:Resources,pending:Int,online:Boolean)=
      Text(if(ai.isNotEmpty()) pluginAiSummary(resources,ai).joinToString(" · ") else resources.getString(R.string.settings_ai_model_summary_unavailable),Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,color=quiet)
      TextButton(onClick={onWeb("/settings/ai")},enabled=online,modifier=Modifier.heightIn(min=48.dp)) {Text(resources.getString(R.string.settings_ai_settings))}
     }
+    OutlinedTextField(filter,{filter=it},Modifier.fillMaxWidth(),singleLine=true,
+     label={ Text(resources.getString(R.string.local_plugin_find)) },
+     trailingIcon={if(filter.isNotEmpty()) TextButton(onClick={filter=""}) {Text(resources.getString(R.string.core_clear))}})
     FlowRow(horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {FilterChip(!onlyOn,{onlyOn=false},label={Text(resources.getString(R.string.settings_all ,projection.rows.size))});FilterChip(onlyOn,{onlyOn=true},label={Text(resources.getString(R.string.settings_on ,projection.onCount))})}
-    if(!online) Text(resources.getString(R.string.settings_changes_need_a_connection),style=MaterialTheme.typography.bodySmall,color=quiet)
+    if(!online) Text(resources.getString(if(readOnly) R.string.local_viewer else R.string.settings_changes_need_a_connection),style=MaterialTheme.typography.bodySmall,color=quiet)
     if(!projection.valid) Text(resources.getString(R.string.settings_plugin_catalog_unavailable_connect_to_refresh_it),style=MaterialTheme.typography.bodySmall,color=quiet)
     NativePluginUndo(undo,projection.rows.firstOrNull {it.id==undo?.pluginId}?.let {localizedPluginName(resources,it.raw)} ?: resources.getString(R.string.settings_plugin),online,busy,onUndo)
    }
   }
+  if(matches.isEmpty() && filter.isNotBlank()) item { Text(resources.getString(R.string.local_no_plugin)) }
   pluginGroups.forEach {group ->
-   val total=projection.rows.filter {it.category==group};val entries=total.filter {!onlyOn || it.wantedOn}
+   val total=projection.rows.filter {it.category==group};val entries=matches.filter {it.category==group}
    if(entries.isNotEmpty()) {
     item(key="group:$group") {Text(resources.getString(R.string.settings_of_on_5ce1c ,pluginCategoryName(resources,group),total.count {it.wantedOn},total.size).uppercase(),Modifier.padding(top=SpuntoSpacing.s24,bottom=SpuntoSpacing.s4).semantics {heading()},style=SpuntoType.overline,color=quiet)}
     items(entries,key={it.id}) {plugin -> NativePluginRow(plugin,online,busy,{onToggle(plugin,it)},{onSettings(plugin.id)},{onReview(plugin.id)},onWeb)}
@@ -223,6 +243,10 @@ internal fun signOutText(resources:Resources,pending:Int,online:Boolean)=
  val plugin=projection.rows.firstOrNull {it.id==id}
  val enable=remember(auth) {PluginEnableState()}
  val epoch by model.pluginReplicaEpochState.collectAsState()
+ val needsStats=plugin!=null && plugin.raw.pluginLong("data_count")==null
+ LaunchedEffect(auth,online,id,epoch,needsStats,busy) {
+  if(auth!=null && online && needsStats && !busy) model.refreshPluginManager()
+ }
  val commandScope=rememberCoroutineScope()
  val commandOwner=remember(model,commandScope,id) {NativePluginCommandOwner(
   identity={PluginCommandIdentity(model.auth.value,model.pluginReplicaEpoch,id)},
@@ -257,9 +281,14 @@ internal fun signOutText(resources:Resources,pending:Int,online:Boolean)=
    Text(localizedPluginDescription(resources,plugin.raw),Modifier.padding(top=SpuntoSpacing.s4),style=MaterialTheme.typography.bodyMedium)
    Text(listOf(pluginCategoryName(resources,plugin.category),plugin.origin(resources),plugin.raw.pluginText("version").orEmpty()).filter {it.isNotBlank()}.joinToString(" · "),Modifier.padding(top=SpuntoSpacing.s4),style=MaterialTheme.typography.bodySmall,color=quiet)
    if(plugin.permissionReviewRequired || plugin.reviewBeforeEnable) TextButton(onClick={enable.review(plugin.id)},enabled=online && !busy && plugin.canEnable,modifier=Modifier.heightIn(min=48.dp)) {Text(resources.getString(if(plugin.permissionReviewRequired) R.string.settings_review_updated_permissions else R.string.plugin_review_enable))}
-   if(!online) Text(resources.getString(R.string.settings_changes_need_a_connection),Modifier.padding(top=SpuntoSpacing.s4),style=MaterialTheme.typography.bodySmall,color=quiet)
+   val commands=(plugin.contribution["commands"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+   if(commands.isNotEmpty() && commands.all {it.pluginFlag("online")==true}) {
+    Text(resources.getString(if(plugin.id==ThinkingDeskRoute) R.string.local_desk else R.string.local_commands),
+     style=MaterialTheme.typography.bodySmall,color=quiet)
+   }
+   if(!online) Text(resources.getString(if(!writable) R.string.local_viewer else R.string.settings_changes_need_a_connection),Modifier.padding(top=SpuntoSpacing.s4),style=MaterialTheme.typography.bodySmall,color=quiet)
   }
-  if(!plugin.removed && plugin.id=="dictation") item {DictationSettings(model,readOnly=!online)}
+  if(!plugin.removed && plugin.id=="dictation") item {DictationSettings(model,readOnly=!writable)}
   if(!plugin.removed && page.id==plugin.id) item {Column(verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
    if(page.loading && page.page.schema.isEmpty()) Text(resources.getString(R.string.settings_loading_settings),style=MaterialTheme.typography.bodySmall,color=quiet)
    if(page.error.isNotEmpty()) Text(page.error,style=MaterialTheme.typography.bodySmall,color=quiet)
@@ -277,7 +306,7 @@ internal fun signOutText(resources:Resources,pending:Int,online:Boolean)=
 
 @Composable fun DictationSettings(model:SpuntoViewModel,readOnly:Boolean=false) {
  val resources=LocalContext.current.resources
- val context=model.container.context; val scope=rememberCoroutineScope();val feedback=LocalFeedback.current
+ val context=model.container.context; val scope=rememberCoroutineScope()
  val device=remember { DeviceSpeechPreferences(context) }; val settings by device.settings.collectAsState(SpeechPreferences())
  val quiet=MaterialTheme.colorScheme.onSurfaceVariant
  Column(verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
@@ -289,10 +318,47 @@ internal fun signOutText(resources:Resources,pending:Int,online:Boolean)=
    if(consent && !readOnly) AlertDialog(onDismissRequest={consent=false},title={Text(resources.getString(R.string.settings_use_online_recognition_2b727))},text={Text(resources.getString(R.string.settings_audio_goes_to_the_phone_s_speech))},confirmButton={TextButton(onClick={scope.launch { device.update(online=true) };consent=false}) { Text(resources.getString(R.string.settings_allow_on_this_phone)) }},dismissButton={TextButton(onClick={consent=false}) { Text(resources.getString(R.string.settings_cancel)) }})
   } else Text(resources.getString(R.string.settings_audio_stays_on_this_phone_dictation_keeps),style=MaterialTheme.typography.bodyMedium,color=quiet)
   Text(resources.getString(R.string.settings_language),style=MaterialTheme.typography.bodyMedium)
-  val languages=listOf("it-IT" to resources.getString(R.string.settings_italian),"en-US" to resources.getString(R.string.settings_english))
-  SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-   languages.forEachIndexed { index,(tag,label) -> SegmentedButton(selected=settings.language==tag,onClick={scope.launch { device.update(language=tag); val result=kotlinx.coroutines.withTimeoutOrNull(5000) { PlatformSpeechEngine.languageSupport(context,tag) }; feedback.show(when(result) { LanguageAvailability.Ready -> resources.getString(R.string.settings_is_ready_offline ,label); LanguageAvailability.Download -> resources.getString(R.string.settings_needs_a_one_time_download_to_work ,label); else -> resources.getString(R.string.settings_couldn_t_check_whether_works_offline ,label) }) }},shape=SegmentedButtonDefaults.itemShape(index,languages.size),enabled=!readOnly) { Text(label) } }
+  var automatic by remember {mutableStateOf(false)}
+  LaunchedEffect(Unit) {automatic=PlatformSpeechEngine.supportsAuto(context)}
+  val languages=if(automatic) spokenLanguageTags+"auto" else spokenLanguageTags
+  FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
+   languages.forEach {tag ->
+    val label=languageName(context,tag)
+    FilterChip(selected=settings.language==tag,enabled=!readOnly,label={Text(label)},onClick={scope.launch {
+     device.update(language=tag)
+    }})
+   }
   }
-  TextButton(onClick={scope.launch { feedback.show(resources.getString(R.string.settings_download_requested_checking_the_phone_s_language)); val result=PlatformSpeechEngine.download(context,settings.language); feedback.show(if(result==LanguageAvailability.Ready) resources.getString(R.string.settings_language_ready_offline) else resources.getString(R.string.settings_the_download_is_still_pending_try_again)) }},enabled=!readOnly,modifier=Modifier.heightIn(min=48.dp)) { Text(resources.getString(R.string.settings_download_for_offline_use)) }
+  if(settings.language!="auto" && PlatformSpeechEngine.onDeviceAvailable(context)) key(settings.language) {
+   val tag=settings.language
+   val label=languageName(context,tag)
+   var status by remember {mutableStateOf<LanguageAvailability?>(null)}
+   var downloading by remember {mutableStateOf(false)}
+   var requested by remember {mutableStateOf(false)}
+   LaunchedEffect(Unit) {
+    status=kotlinx.coroutines.withTimeoutOrNull(5000) {PlatformSpeechEngine.languageSupport(context,tag)} ?: LanguageAvailability.Unknown
+   }
+   if(downloading) {
+    Text(resources.getString(R.string.settings_download_requested_checking_the_phone_s_language))
+    LaunchedEffect(Unit) {
+     status=PlatformSpeechEngine.download(context,tag)
+     requested=true
+     downloading=false
+    }
+   } else status?.let { result ->
+    Text(when(result) {
+     LanguageAvailability.Ready -> resources.getString(R.string.settings_is_ready_offline,label)
+     LanguageAvailability.Download -> if(requested) resources.getString(R.string.settings_the_download_is_still_pending_try_again)
+                                     else resources.getString(R.string.settings_needs_a_one_time_download_to_work,label)
+     LanguageAvailability.Unavailable -> resources.getString(R.string.capture_pack_unavailable,label)
+     LanguageAvailability.Unknown -> resources.getString(R.string.settings_couldn_t_check_whether_works_offline,label)
+    })
+    if(android.os.Build.VERSION.SDK_INT>=33 && (result==LanguageAvailability.Download || result==LanguageAvailability.Unknown)) {
+     TextButton(onClick={downloading=true},enabled=!readOnly,modifier=Modifier.heightIn(min=48.dp)) {
+      Text(resources.getString(R.string.settings_download_for_offline_use))
+     }
+    }
+   }
+  }
  }
 }

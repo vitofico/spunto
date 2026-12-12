@@ -12,9 +12,11 @@ import {
 import { api, useLabels } from "../../lib";
 import { formatShortcut } from "../../lib/platform";
 import { Icon } from "./Icon";
+import { useLabelPopup } from "./useLabelPopup";
 import { SlashCommands } from "../../features/Slots";
 import type { WritingScope } from "./WritingTray";
 
+const Templates = lazy(() => import("./Templates"));
 const DraftWriting = lazy(() => import("./WritingTray"));
 export function activeLabel(body: string, caret: number) {
   return (
@@ -77,20 +79,45 @@ export function sourceOffset(
   const before = document.createRange();
   before.setStart(container, 0);
   before.setEnd(range.node, range.offset);
-  // Rendered text is the source minus its markup, so walk the source in order.
+  // The text of a link may occur in its hidden destination or be a
+  // refreshed note title. Consume an entire inline link as a single unit.
+  const rendered = before.cloneContents();
   let at = 0;
-  for (const char of before.toString()) {
-    const found = body.indexOf(char, at);
-    if (found < 0) return undefined;
-    at = found + char.length;
-  }
-  return at;
+  const walk = (node: Node): boolean => {
+    if (
+      node instanceof HTMLAnchorElement &&
+      !node.classList.contains("label")
+    ) {
+      const start = body.indexOf("[", at);
+      const end = start < 0 ? -1 : body.indexOf("](", start);
+      if (end >= 0 && !body.slice(at, start).replace(/^[\s*_~#>+\d.-]+/, "")) {
+        let depth = 1;
+        at = end + 2;
+        while (at < body.length && depth) {
+          const ch = body[at++];
+          if (ch === "\\") at++;
+          else if (ch === "(") depth++;
+          else if (ch === ")") depth--;
+        }
+        return !depth;
+      }
+    }
+    if (node.nodeType === Node.TEXT_NODE) {
+      for (const char of node.textContent ?? "") {
+        const found = body.indexOf(char, at);
+        if (found < 0) return false;
+        at = found + char.length;
+      }
+    } else for (const child of node.childNodes) if (!walk(child)) return false;
+    return true;
+  };
+  return walk(rendered) ? at : undefined;
 }
 interface Props {
   body: string;
   setBody: (body: string) => void;
   onSave: () => void;
-  upload?: (file: File) => Promise<{ snippet: string }>;
+  upload?: (file: File, signal?: AbortSignal) => Promise<{ snippet: string }>;
   placeholder?: string;
   autoFocus?: boolean;
   compact?: boolean;
@@ -99,7 +126,9 @@ interface Props {
   note?: boolean;
   busy?: boolean;
   saveDisabled?: boolean;
+  privateCapture?: boolean;
   captureOptions?: ReactNode;
+  capturePrivacy?: ReactNode;
   onRecordDecision?: () => void;
   error?: string | null;
   id?: string;
@@ -118,7 +147,9 @@ export function Editor({
   note = false,
   busy = false,
   saveDisabled = false,
+  privateCapture,
   captureOptions,
+  capturePrivacy,
   onRecordDecision,
   error,
   id = "composer",
@@ -129,6 +160,9 @@ export function Editor({
   const input = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const uploadEpoch = useRef(0);
+  const pendingUploads = useRef(new Map<number, AbortController>());
+  const uploadSerial = useRef(0);
+  const [uploads, setUploads] = useState<{ id: number; name: string }[]>([]);
   const placement = useRef<{
     text: string;
     start: number;
@@ -160,6 +194,7 @@ export function Editor({
   ];
   const open = prefix !== null && options.length > 0;
   const active = Math.min(selected, options.length - 1);
+  useLabelPopup(input, listId, open, caret, active, body);
   const slash = /^\/([^\n]*)$/.exec(
     body.slice(0, caret).split("\n").at(-1) ?? "",
   )?.[1];
@@ -196,12 +231,15 @@ export function Editor({
     if (next && input.current?.value === next.text)
       input.current.setSelectionRange(next.start, next.end, next.direction);
   }, [body]);
-  useLayoutEffect(
-    () => () => {
+  useLayoutEffect(() => {
+    setUploads((items) => (items.length ? [] : items));
+    return () => {
       uploadEpoch.current++;
-    },
-    [setBody, draftEpoch],
-  );
+      for (const controller of pendingUploads.current.values())
+        controller.abort();
+      pendingUploads.current.clear();
+    };
+  }, [setBody, draftEpoch]);
   function writeText(
     text: string,
     start: number,
@@ -243,13 +281,21 @@ export function Editor({
     const field = input.current;
     if (!field || !upload) return;
     const epoch = uploadEpoch.current;
+    const uploadId = ++uploadSerial.current;
+    const controller = new AbortController();
+    pendingUploads.current.set(uploadId, controller);
+    setUploads((items) => [...items, { id: uploadId, name: image.name }]);
     const original = field.value;
     const originalStart = field.selectionStart;
     const originalEnd = field.selectionEnd;
     setUploadError(null);
     try {
-      const { snippet } = await upload(image);
-      if (epoch !== uploadEpoch.current) return;
+      const { snippet } = await upload(image, controller.signal);
+      if (
+        epoch !== uploadEpoch.current ||
+        !pendingUploads.current.has(uploadId)
+      )
+        return;
       const { value, selectionStart, selectionEnd, selectionDirection } = field;
       // If the writer has moved on, attach at the end and leave their selection alone.
       const at =
@@ -269,22 +315,27 @@ export function Editor({
         selectionDirection,
       );
     } catch (error) {
-      if (epoch === uploadEpoch.current)
+      if (epoch === uploadEpoch.current && pendingUploads.current.has(uploadId))
         setUploadError(
           error instanceof Error
             ? error.message
             : t("editor.could_not_attach_the_image_try_again"),
         );
+    } finally {
+      pendingUploads.current.delete(uploadId);
+      setUploads((items) => items.filter((item) => item.id !== uploadId));
     }
   }
   const writingButton = writingScope && (
     <span className="writing-anchor" ref={setWritingAnchor} />
   );
+  const [patterns, setPatterns] = useState(false);
   const toolbar = (
     <div className="composer-tools">
       {/* Tools act on the text without taking focus from it, so the caret and the phone keyboard stay. */}
       <div className="row" onMouseDown={(e) => e.preventDefault()}>
         {!compact && writingButton}
+        {capturePrivacy}
         <button
           className="button"
           aria-label={t("editor.add_label")}
@@ -308,6 +359,14 @@ export function Editor({
           }
         >
           <Icon name="cbox" />
+        </button>
+        <button
+          type="button"
+          className="button"
+          aria-expanded={patterns}
+          onClick={() => setPatterns(!patterns)}
+        >
+          {t("template.title")}
         </button>
         {upload && (
           <>
@@ -337,7 +396,9 @@ export function Editor({
         <span className="composer-hint">{formatShortcut("mod+enter")}</span>
         <button
           className="button primary"
-          disabled={saving || saveDisabled || !body.trim()}
+          disabled={
+            saving || saveDisabled || uploads.length > 0 || !body.trim()
+          }
           onClick={onSave}
         >
           {saving
@@ -383,15 +444,21 @@ export function Editor({
             setSelected(0);
           }}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+            if (e.key === "Tab" && e.shiftKey) {
+              setDismissed(true);
+              return;
+            }
             const mod = e.metaKey || e.ctrlKey;
             if (mod && e.key === "Enter") {
               e.preventDefault();
-              if (!saveDisabled) onSave();
+              if (!saveDisabled && pendingUploads.current.size === 0) onSave();
             } else if (mod && e.key.toLowerCase() === "s") {
               // In a note, ⌘S is useDraftEditor's save-in-place shortcut; editing continues.
               if (!note) {
                 e.preventDefault();
-                if (!saveDisabled) onSave();
+                if (!saveDisabled && pendingUploads.current.size === 0)
+                  onSave();
               }
             } else if (open) {
               if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -413,7 +480,6 @@ export function Editor({
               e.key === "Enter" &&
               !e.shiftKey &&
               !e.altKey &&
-              !e.nativeEvent.isComposing &&
               e.currentTarget.selectionStart === e.currentTarget.selectionEnd
             ) {
               const next = continueList(
@@ -429,6 +495,40 @@ export function Editor({
         />
       </div>
       {toolbar}
+      {patterns && (
+        <Suspense fallback={null}>
+          <Templates
+            body={body}
+            editor={input}
+            write={writeText}
+            epoch={draftEpoch}
+          />
+        </Suspense>
+      )}
+      {uploads.length > 0 && (
+        <ul aria-label={t("capture.uploads")}>
+          {uploads.map((item) => (
+            <li key={item.id}>
+              <span role="status">
+                {t("capture.uploading", { name: item.name })}
+              </span>{" "}
+              <button
+                className="button"
+                onClick={() => {
+                  const controller = pendingUploads.current.get(item.id);
+                  pendingUploads.current.delete(item.id);
+                  controller?.abort();
+                  setUploads((items) =>
+                    items.filter((value) => value.id !== item.id),
+                  );
+                }}
+              >
+                {t("capture.cancel_upload", { name: item.name })}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       {writingScope && writingAnchor && (
         <Suspense fallback={null}>
           <DraftWriting
@@ -444,6 +544,11 @@ export function Editor({
             anchor={writingAnchor}
           />
         </Suspense>
+      )}
+      {privateCapture && (
+        <p className="muted" role="status">
+          {t("capture.privateHint")}
+        </p>
       )}
       {captureOptions}
       {(error || uploadError) && (
@@ -480,8 +585,9 @@ export function Editor({
           ))}
         </div>
       )}
-      {slash !== undefined && (
+      {!dismissed && !open && slash !== undefined && (
         <SlashCommands
+          owner={{ editor: input, dismiss: () => setDismissed(true) }}
           query={slash}
           onChoose={(choice) => {
             setDismissed(true);

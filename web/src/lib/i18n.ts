@@ -11,13 +11,22 @@ export interface Catalog {
 }
 const english = englishJson as Catalog;
 export const languageStorageKey = "spunto:language";
-const loaders = import.meta.glob<Catalog>(
+// Production catalogs are hashed JSON assets. A failed module import can
+// stay cached for the page lifetime, so retries use fetch even in dev.
+const urls = import.meta.glob<string>(
   ["../locales/*.json", "!../locales/en.json"],
-  {
-    import: "default",
-  },
+  { eager: true, import: "default", query: "?url&no-inline" },
 );
-const names = import.meta.glob<string>("../locales/*.json", {
+const loaders =
+  import.meta.env.DEV &&
+  import.meta.glob<Catalog>(["../locales/*.json", "!../locales/en.json"], {
+    import: "default",
+  });
+const names = import.meta.glob<{
+  nativeName: string;
+  unavailable: string;
+  retry: string;
+}>("../locales/*.json", {
   import: "default",
   query: "?locale-metadata",
   eager: true,
@@ -28,9 +37,9 @@ const codeOf = (file: string) =>
     .at(-1)!
     .replace(/\.json$/, "");
 export const catalogs: Record<string, Catalog> = { en: english };
-export const languages = Object.entries(names).map(([file, nativeName]) => ({
+export const languages = Object.entries(names).map(([file, metadata]) => ({
   code: codeOf(file),
-  nativeName,
+  ...metadata,
 }));
 export function resolveLanguage(
   preferred: readonly string[],
@@ -60,6 +69,19 @@ export function readLanguage(): string {
 }
 let locale = "en";
 let requested = 0;
+let failed = "";
+const unavailable = new Set<string>();
+export function useLanguageFailure() {
+  const language = useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => failed,
+    () => "",
+  );
+  return languages.find((entry) => entry.code === language);
+}
 const listeners = new Set<() => void>();
 function applyDocumentLanguage() {
   if (typeof document !== "undefined") {
@@ -75,18 +97,28 @@ export async function setLanguage(value: string) {
   const request = ++requested;
   const next = resolveLanguage([value]);
   if (!catalogs[next]) {
-    const load = Object.entries(loaders).find(
-      ([file]) => codeOf(file) === next,
-    )?.[1];
-    if (!load) return;
+    const file = "../locales/" + next + ".json";
     try {
-      catalogs[next] = await load();
+      if (loaders && !unavailable.has(next))
+        catalogs[next] = await loaders[file]();
+      else {
+        const response = await fetch(urls[file]);
+        if (!response.ok) throw new Error("Missing catalog");
+        const catalog: Catalog = await response.json();
+        if (!catalog.messages) throw new Error("Invalid catalog");
+        catalogs[next] = catalog;
+      }
     } catch {
-      // A failed optional language chunk leaves the current UI and saved choice usable.
+      unavailable.add(next);
+      if (request === requested) {
+        failed = next;
+        listeners.forEach((listener) => listener());
+      }
       return false;
     }
   }
   if (request !== requested) return;
+  failed = "";
   locale = next;
   try {
     localStorage.setItem(languageStorageKey, locale);

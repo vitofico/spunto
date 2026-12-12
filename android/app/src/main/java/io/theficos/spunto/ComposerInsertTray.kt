@@ -3,15 +3,18 @@ package io.theficos.spunto
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PlainTooltip
@@ -37,6 +40,9 @@ internal fun ComposerInsertTray(
     onLabel: () -> Unit,
     onTask: () -> Unit,
     onRecord: () -> Unit,
+    privateNote: Boolean = false,
+    onPrivate: (() -> Unit)? = null,
+    onTemplates: (() -> Unit)? = null,
 ) {
     BackHandler(onBack = onDismiss)
     Surface(
@@ -44,15 +50,25 @@ internal fun ComposerInsertTray(
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = MaterialTheme.shapes.medium,
     ) {
-        Row(
+        Column(
             Modifier.heightIn(max = maxHeight)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 10.dp),
         ) {
-            ComposerTrayAction(R.drawable.ic_label, R.string.core_add_label, enabled, onLabel)
-            ComposerTrayAction(R.drawable.ic_checklist, R.string.core_add_task, enabled, onTask)
-            if (recordAvailable) {
-                ComposerTrayAction(R.drawable.ic_record, R.string.core_record, recordEnabled, onRecord)
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                ComposerTrayAction(R.drawable.ic_label, R.string.core_add_label, enabled, onLabel)
+                ComposerTrayAction(R.drawable.ic_checklist, R.string.core_add_task, enabled, onTask)
+                if (onPrivate != null) {
+                    FilterChip(selected = privateNote, enabled = enabled, onClick = onPrivate,
+                        label = { Text(stringResource(R.string.core_private)) })
+                }
+                if (onTemplates != null) ComposerTrayAction(R.drawable.ic_copy, R.string.capture_templates, enabled, onTemplates)
+                if (recordAvailable) {
+                    ComposerTrayAction(R.drawable.ic_record, R.string.core_record, recordEnabled, onRecord)
+                }
+            }
+            if (onPrivate != null && !privateNote) {
+                Text(stringResource(R.string.core_private_hint), style = MaterialTheme.typography.bodySmall)
             }
         }
     }

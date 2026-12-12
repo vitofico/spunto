@@ -107,6 +107,9 @@ class DraftWritingFlowTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Writing suggestion ready"))
             .performClick()
         compose.onNodeWithText(proposal).assertIsDisplayed()
+        compose.onNodeWithText("Changes").performScrollTo().performClick()
+        compose.onNodeWithText("Plain text").performScrollTo().performClick()
+        compose.onNodeWithText(proposal).performScrollTo().assertIsDisplayed()
         field.assertIsFocused()
         compose.runOnIdle { holdApply = true }
         compose.onNodeWithText("Use suggestion").performClick()

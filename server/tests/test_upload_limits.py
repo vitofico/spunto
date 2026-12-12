@@ -250,7 +250,7 @@ async def test_markdown_smaller_instance_limit_preflights_before_any_note_write(
         async with host.store.read() as conn:
             assert not await conn.execute_fetchall("SELECT 1 FROM note")
             assert not await conn.execute_fetchall("SELECT 1 FROM attachment")
-    assert markdown_import.MAX_ATTACHMENT_BYTES == 5_000_000
+    assert markdown_import.MAX_ATTACHMENT_BYTES == Settings(public_url=PUBLIC_URL).max_upload_bytes
 
 
 @pytest.mark.anyio

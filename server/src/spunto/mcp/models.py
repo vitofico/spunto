@@ -29,11 +29,26 @@ class Search(Input):
 
 
 class Get(Input):
+    cursor: Annotated[str, Field(min_length=1, max_length=128)] | None = None
+    offset: int = Field(0, ge=0, le=100_000, strict=True)
+    version: int | None = Field(None, ge=1, strict=True)
+
     ids: Annotated[list[NoteId], Field(min_length=1, max_length=20)]
     max_chars: Annotated[int, Field(ge=1000, le=50000, strict=True)] = 20000
 
+    @model_validator(mode="after")
+    def continuation(self):
+        if (self.offset or self.version is not None) and (
+            len(self.ids) != 1 or self.version is None or self.cursor is not None
+        ):
+            raise ValueError("Continue one note using a cursor or its version and next_offset.")
+        if self.cursor is not None and len(self.ids) != 1:
+            raise ValueError("Continue one note at a time.")
+        return self
+
 
 class Labels(Input):
+    cursor: str | None = Field(None, max_length=8192)
     prefix: Annotated[str, Field(max_length=128)] | None = None
     limit: Annotated[int, Field(ge=1, le=500, strict=True)] = 200
 
@@ -46,6 +61,7 @@ class Create(Input):
 
 
 class Append(Input):
+    request_id: str | None = Field(None, min_length=8, max_length=64)
     id: NoteId
     text: Annotated[str, Field(min_length=1, max_length=10000)]
     expected_version: Annotated[int, Field(ge=1, strict=True)] | None = None

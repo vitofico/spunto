@@ -1,3 +1,4 @@
+import { SelectiveEdits, type AcceptedEdit } from "./SelectiveEdits";
 import { t, useLanguage } from "../lib/i18n";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
@@ -5,14 +6,16 @@ import { NoteDiff } from "../components/core/NoteDiff";
 import type { Note, Suggestion } from "../lib/types";
 import { NoteReference } from "./Vocabulary";
 import styles from "./Feature.module.css";
-import { labelChangeImpact } from "./labelChange";
+import { useLabelChangeImpact } from "./labelChange";
 export { suggestionTitle } from "./suggestionTitle";
 export function SuggestionPreview({
   suggestion: s,
   baseNote,
+  onEdit,
 }: {
   suggestion: Suggestion;
   baseNote?: Note;
+  onEdit?: (edit: AcceptedEdit | null) => void;
 }) {
   useLanguage();
   const note = useQuery({
@@ -25,21 +28,7 @@ export function SuggestionPreview({
     queryFn: () => api.note(String(s.payload.source_id)),
     enabled: s.action === "merge_notes",
   });
-  const impact = useQuery({
-    queryKey: [
-      "label-impact",
-      s.payload.old,
-      s.payload.new,
-      s.payload.note_ids,
-    ],
-    queryFn: () =>
-      api.request<{ notes: number }>("/api/v1/labels/impact", {
-        method: "POST",
-        body: labelChangeImpact(s.payload),
-      }),
-    enabled: s.action === "label_change",
-    retry: false,
-  });
+  const impact = useLabelChangeImpact(s);
   if (s.action === "label_change")
     return (
       <div>
@@ -112,7 +101,17 @@ export function SuggestionPreview({
           {t("suggestionpreview.version", { version: s.note_version ?? "" })}
         </p>
         {base && base.id === s.note_id && base.version === s.note_version ? (
-          <NoteDiff before={base.body} after={proposed} labels={labels} />
+          onEdit ? (
+            <SelectiveEdits
+              key={s.id + ":" + base.version}
+              before={base.body}
+              after={proposed}
+              version={base.version}
+              onChange={onEdit}
+            />
+          ) : (
+            <NoteDiff before={base.body} after={proposed} labels={labels} />
+          )
         ) : (
           <div className={styles.diff}>
             <div>

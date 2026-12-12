@@ -41,7 +41,8 @@ async def extracted(host, note_id, text):
     async with host.store.write() as conn:
         await conn.execute("UPDATE plugin SET state='enabled',switch='on' WHERE id='voice-memos'")
         await conn.execute(
-            "INSERT INTO note_text VALUES ('voice-memos',?,?,1) "
+            "INSERT INTO note_text(plugin_id,note_id,text,updated_at) "
+            "VALUES ('voice-memos',?,?,1) "
             "ON CONFLICT(plugin_id,note_id) DO UPDATE SET text=excluded.text",
             (note_id, text),
         )
@@ -351,7 +352,7 @@ async def test_semantic_reconstruction_uses_same_multiple_provider_order_as_inde
             "UPDATE plugin SET state='enabled',switch='on',position=1 WHERE id='image-text'"
         )
         await conn.execute(
-            "INSERT INTO note_text VALUES ('image-text',?,?,1)",
+            "INSERT INTO note_text(plugin_id,note_id,text,updated_at) VALUES ('image-text',?,?,1)",
             (note["id"], "Image background " * 100 + "VISIBLE-FRESH-TAIL"),
         )
     snapshot = await host.vectors._snapshot(note["id"])
@@ -427,3 +428,78 @@ async def test_gateway_rejects_arbitrary_text_in_semantic_hint(fixture_gateway, 
             },
         )
     assert not provider.requests
+
+
+def test_redistributed_budget_recovers_unused_short_source_capacity():
+    from spunto.ai.passages import evidence_budgets
+
+    notes = [{"id": "short", "body": "x" * 40}, {"id": "long", "body": "y" * 20_000}]
+    budgets = evidence_budgets(notes, 10_500)
+    assert budgets == {"short": 40, "long": 10_460}
+    assert sum(budgets.values()) == 10_500
+
+
+@pytest.mark.parametrize(
+    ("language", "query", "fact"),
+    [
+        ("en", "When is the contralto rehearsal?", "The contralto rehearsal starts at 18:45."),
+        ("it", "Quando è la prova del contralto?", "La prova del contralto inizia alle 18:45."),
+        (
+            "fr",
+            "Quand est la répétition du contralto?",
+            "La répétition du contralto commence à 18:45.",
+        ),
+        ("de", "Wann beginnt die Altprobe?", "Die Altprobe beginnt um 18:45."),
+        (
+            "es",
+            "Cuándo empieza el ensayo de contralto?",
+            "El ensayo de contralto empieza a las 18:45.",
+        ),
+    ],
+)
+def test_five_language_synthetic_passage_recall(language, query, fact):
+    # Version 1 lexical benchmark: provider answer/citation quality remains a
+    # separate model evaluation; this check measures exact source retrieval.
+    text = "routine filler " * 4000 + "\n" + fact
+    assert fact in source_passages([text], query, 1200)
+
+
+def test_history_report_discloses_changed_sources_without_reusing_answer():
+    report = {}
+    history = [{"question": "when", "answer": "old fact", "fingerprints": {"one": "old"}}]
+    context = ask.history_context(
+        history, [{"id": "one", "evidence_fingerprint": "new"}], report=report
+    )
+    assert "old fact" not in context
+    assert report == {"omitted": 0, "invalidated": 1}
+
+
+def test_versioned_five_language_benchmark_uses_current_evidence_only():
+    from pathlib import Path
+
+    corpus = json.loads(
+        (Path(__file__).parent / "fixtures/retrieval-benchmark-v1.json").read_text()
+    )
+    assert corpus["version"] == 1
+    assert {case["language"] for case in corpus["cases"]} == {"en", "it", "fr", "de", "es"}
+    for case in corpus["cases"]:
+        text = "routine filler " * 4000 + case["current"]["body"]
+        excerpt = source_passages([text], case["question"], 1200)
+        assert case["current"]["body"] in excerpt
+        assert case["stale"]["body"] not in excerpt
+        assert case["unanswerable"]
+
+
+@pytest.mark.parametrize(
+    "stem", ["where is the", "dove si trova lo", "où est le", "wo ist der", "dónde está el"]
+)
+def test_common_question_stems_cannot_displace_distant_subject(stem):
+    text = (stem + " ") * 50 + "x " * 700 + " zephyr"
+    assert "zephyr" in passages([text], stem + " zephyr", 400)
+
+
+def test_crop_keeps_evidence_after_a_name_at_window_boundary():
+    fact = "Zephyr confirmed at 12:45."
+    text = "x " * 397 + fact + " context" * 100
+    excerpt = passages([text], "Where is Zephyr?", 400)
+    assert fact in excerpt and len(excerpt) <= 400

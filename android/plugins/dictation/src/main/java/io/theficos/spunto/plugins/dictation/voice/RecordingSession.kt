@@ -69,7 +69,7 @@ class RecordingSession(
   require(maximumBytes in 100_000L..1_000_000_000L)
   require(!file.exists() || file.length()==0L) {"Use a new recording file."}
   if(file.name.endsWith(".partial")) require(!File(file.parentFile,file.name.removeSuffix(".partial")).exists()) {"Recording already exists."}
-  require(language in setOf("it-IT","en-US"))
+  require(language in spokenLanguageTags)
   target=file;sessionId=id;stopping.set(false);discarded.set(false);discardAttempts.set(0)
   val token=++generation
   synchronized(textLock) {textBuffer=RecordingTextBuffer(initialText,selectionStart,selectionEnd)}
@@ -155,7 +155,7 @@ class RecordingSession(
      } else if(frames>0 && file.isFile && file.length() in 1..maximumBytes && failure!="encoder_failed") {
       val finalized=try {
        FileOutputStream(file,true).use {it.fd.sync()}
-       (if(file.name.endsWith(".partial")) File(file.parentFile,file.name.removeSuffix(".partial")).also {require(!it.exists());Files.move(file.toPath(),it.toPath(),StandardCopyOption.ATOMIC_MOVE)} else file).also {final -> java.nio.channels.FileChannel.open(final.parentFile.toPath(),java.nio.file.StandardOpenOption.READ).use {it.force(true)}}
+       (if(file.name.endsWith(".partial")) File(file.parentFile,file.name.removeSuffix(".partial")).also {require(!it.exists());Files.move(file.toPath(),it.toPath(),StandardCopyOption.ATOMIC_MOVE)} else file).also {final -> java.nio.channels.FileChannel.open(requireNotNull(final.parentFile).toPath(),java.nio.file.StandardOpenOption.READ).use {it.force(true)}}
       } catch(_:Exception) {null}
       if(finalized==null) {
        mutable.update {it.copy(phase=RecordingPhase.Failed,notice=RecordingNotice.FinalizationRetry)}

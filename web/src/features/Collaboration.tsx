@@ -1,4 +1,4 @@
-import { t, useLanguage } from "../lib/i18n";
+import { getLanguage, t, useLanguage } from "../lib/i18n";
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
@@ -13,6 +13,8 @@ import {
   type Workspace,
 } from "../lib";
 import { choiceLabel } from "./format";
+import { OutgoingShares } from "./OutgoingShares";
+import { NoteAudience } from "./NoteAudience";
 import { FollowSpace } from "./Notifications";
 import { Dialog } from "./Dialog";
 import { ErrorLine } from "./SettingsParts";
@@ -34,24 +36,58 @@ function GrantForm({
   add,
   disabled,
   pending,
-  note = false,
+  space,
 }: {
-  note?: boolean;
-  add: (account: string, role: GrantRole) => void;
+  space?: string;
+  add: (
+    account: string,
+    role: GrantRole,
+    expires_at?: string | null,
+  ) => Promise<unknown>;
   disabled: boolean;
   pending: boolean;
 }) {
   useLanguage();
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<GrantRole>("viewer");
+  const revision = useRef(0);
+  const [success, setSuccess] = useState<{
+    account: string;
+    role: GrantRole;
+  }>();
+  const [expires, setExpires] = useState("");
+  const expiry = expires ? new Date(expires).getTime() : null;
   const account = email.trim();
-  const ready = !disabled && !pending && !!account;
+  const ready =
+    !disabled &&
+    !pending &&
+    !!account &&
+    (expiry === null || (Number.isFinite(expiry) && expiry > Date.now()));
   return (
     <form
       className={`${styles.formField} ${styles.grantForm}`}
       onSubmit={(event) => {
         event.preventDefault();
-        if (ready) add(account, role);
+        if (!ready) return;
+        const submitted = revision.current;
+        setSuccess(undefined);
+        void add(
+          account,
+          role,
+          expiry === null ? null : new Date(expiry).toISOString(),
+        ).then(
+          () => {
+            setSuccess({ account, role });
+            if (submitted === revision.current) {
+              setEmail("");
+              setExpires("");
+              setRole("viewer");
+            }
+          },
+          () => {
+            /* The owning mutation displays the error and keeps the input intact. */
+          },
+        );
       }}
     >
       <label>
@@ -61,7 +97,11 @@ function GrantForm({
           type="text"
           required
           value={email}
-          onChange={(event) => setEmail(event.target.value)}
+          onChange={(event) => {
+            revision.current++;
+            setEmail(event.target.value);
+            setSuccess(undefined);
+          }}
           autoComplete="off"
           autoCapitalize="none"
           spellCheck={false}
@@ -72,12 +112,46 @@ function GrantForm({
         <select
           className="field"
           value={role}
-          onChange={(event) => setRole(event.target.value as typeof role)}
+          onChange={(event) => {
+            revision.current++;
+            setRole(event.target.value as typeof role);
+            setSuccess(undefined);
+          }}
         >
           <RoleOptions />
         </select>
       </label>
-      {note && account && (
+      {space === undefined && (
+        <label>
+          {t("sharing.expiry")}
+          <input
+            className="field"
+            type="datetime-local"
+            value={expires}
+            onChange={(event) => {
+              revision.current++;
+              setSuccess(undefined);
+              setExpires(event.target.value);
+            }}
+          />
+          <small>
+            {t("sharing.expiry_zone", {
+              zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            })}
+          </small>
+        </label>
+      )}
+      {space !== undefined && account && (
+        <p role="status">
+          {t(
+            role === "editor"
+              ? "collaboration.space_edit"
+              : "collaboration.space_view",
+            { recipient: account, space },
+          )}
+        </p>
+      )}
+      {space === undefined && account && (
         <div role="status">
           <p>
             {t(
@@ -91,8 +165,20 @@ function GrantForm({
         </div>
       )}
       <button disabled={!ready}>
-        {pending ? t("collaboration.adding") : t("collaboration.give_access")}
+        {pending
+          ? t("collaboration.adding")
+          : space !== undefined
+            ? t("collaboration.add_to_space")
+            : t("collaboration.give_access")}
       </button>
+      {success && (
+        <p role="status">
+          {t("collaboration.granted", {
+            recipient: success.account,
+            role: choiceLabel(success.role),
+          })}
+        </p>
+      )}
     </form>
   );
 }
@@ -118,6 +204,15 @@ function Grants({
               {grant.display_name || recipient}
               {grant.display_name && (grant.username || grant.email) && (
                 <small>{recipient}</small>
+              )}
+              {grant.expires_at && (
+                <small>
+                  {t("sharing.expires", {
+                    date: new Date(grant.expires_at).toLocaleString(
+                      getLanguage(),
+                    ),
+                  })}
+                </small>
               )}
               {(!changeRole || grant.role === "owner") && (
                 <small>{choiceLabel(grant.role)}</small>
@@ -295,7 +390,9 @@ function HostedSpaces() {
           />
           {role === "owner" && (
             <GrantForm
-              add={(email, role) => add.mutate({ email, role })}
+              key={workspace.id}
+              space={workspace.name}
+              add={(email, role) => add.mutateAsync({ email, role })}
               disabled={edit.isPending || remove.isPending}
               pending={add.isPending}
             />
@@ -325,6 +422,7 @@ function HostedSpaces() {
             : t("collaboration.create_shared_space")}
         </button>
       </form>
+      {role === "owner" && <OutgoingShares />}
       <ErrorLine
         error={
           spaces.error ??
@@ -378,8 +476,18 @@ function NoteShareDialog({
   const refreshShares = () =>
     client.invalidateQueries({ queryKey: ["note-shares", id] });
   const add = useMutation({
-    mutationFn: ({ email, role }: { email: string; role: GrantRole }) =>
-      api.shareNote(id, email, role),
+    mutationFn: ({
+      email,
+      role,
+      expires_at,
+    }: {
+      email: string;
+      role: GrantRole;
+      expires_at?: string | null;
+    }) =>
+      expires_at
+        ? api.shareNote(id, email, role, expires_at)
+        : api.shareNote(id, email, role),
     onSuccess: refreshShares,
   });
   const edit = useMutation({
@@ -399,6 +507,8 @@ function NoteShareDialog({
       onClose={close}
       footer={<button onClick={close}>{t("collaboration.done")}</button>}
     >
+      <NoteAudience />
+      <p>{t("audience.private")}</p>
       <p>{t("collaboration.give_an_existing_account_access_to_this_note")}</p>
       <Grants
         grants={query.data?.shares ?? []}
@@ -407,8 +517,9 @@ function NoteShareDialog({
         pending={accessPending}
       />
       <GrantForm
-        note
-        add={(email, role) => add.mutate({ email, role })}
+        add={(email, role, expires_at) =>
+          add.mutateAsync({ email, role, expires_at })
+        }
         disabled={
           edit.isPending || remove.isPending || query.isPending || query.isError
         }

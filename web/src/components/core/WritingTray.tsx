@@ -1,3 +1,5 @@
+import { NoteDiff } from "./NoteDiff";
+import { copyText } from "../../features/copy";
 import { useQuery } from "@tanstack/react-query";
 import {
   useEffect,
@@ -15,6 +17,7 @@ import {
   acceptsWritingTarget,
   applyWritingSuggestion,
   writingReplacement,
+  writingSections,
   writingSourceTooLong,
   writingTarget,
   type EditorSnapshot,
@@ -81,7 +84,7 @@ type Stage =
   | { kind: "actions" }
   | { kind: "prompt"; job: WritingJob }
   | { kind: "pending"; job: WritingJob }
-  | { kind: "ready"; target: WritingTarget; text: string }
+  | { kind: "ready"; target: WritingTarget; text: string; protected: boolean }
   | { kind: "failed"; job: WritingJob };
 
 type WritingProps = {
@@ -134,6 +137,9 @@ export default function DraftWriting({
         manifest.data?.plugins_rev,
       ])}
       {...props}
+      previewStructure={
+        !!manifest.data?.features?.includes("writing_structure_review")
+      }
       generation={generation}
       noteId={scope.noteId}
     />
@@ -148,8 +154,15 @@ function WritingTray({
   onApply,
   anchor,
   generation,
+  previewStructure,
   noteId,
-}: WritingProps & { generation: number; noteId?: string }) {
+}: WritingProps & {
+  previewStructure: boolean;
+  generation: number;
+  noteId?: string;
+}) {
+  const [undo, setUndo] = useState<{ before: EditorSnapshot; after: string }>();
+  const [copied, setCopied] = useState(false);
   const [open, setOpen] = useState(false);
   const [stage, setStage] = useState<Stage>(initial);
   const [selection, setSelection] = useState({
@@ -274,6 +287,7 @@ function WritingTray({
         "ask",
         {
           writing: {
+            ...(previewStructure && { preview_structure: true }),
             action: job.action,
             draft: job.target.source,
             ...(noteId !== undefined && { note_id: noteId }),
@@ -286,7 +300,11 @@ function WritingTray({
       );
       if (controller.signal.aborted || generation !== requestGeneration())
         return;
-      const response = result as { type?: unknown; text?: unknown } | null;
+      const response = result as {
+        type?: unknown;
+        text?: unknown;
+        structure_changed?: boolean;
+      } | null;
       if (
         response?.type !== "markdown" ||
         typeof response.text !== "string" ||
@@ -295,8 +313,10 @@ function WritingTray({
         setStage({ kind: "failed", job });
         return;
       }
+      setCopied(false);
       setStage({
         kind: "ready",
+        protected: response.structure_changed === true,
         target: job.target,
         text: response.text.replace(/\r\n?/g, "\n"),
       });
@@ -375,6 +395,21 @@ function WritingTray({
               event.preventDefault();
           }}
         >
+          {stage.kind === "actions" && undo && undo.after === snapshot.text && (
+            <button
+              type="button"
+              className="button"
+              onClick={() => {
+                if (editor.current?.value === undo.after) {
+                  apply(undo.before);
+                  setUndo(undefined);
+                  close();
+                }
+              }}
+            >
+              {t("settingsplugins.undo")}
+            </button>
+          )}
           {stage.kind === "actions" &&
             (online ? (
               <>
@@ -423,7 +458,42 @@ function WritingTray({
                   ))}
                 </div>
                 {writingSourceTooLong(writingTarget(snapshot, "polish")) && (
-                  <p>{t("writing.select_shorter")}</p>
+                  <>
+                    <p>{t("writing.select_shorter")}</p>
+                    <details>
+                      <summary className="button">
+                        {t("writing.sections")}
+                      </summary>
+                      {writingSections(snapshot.text).map((section) => (
+                        <button
+                          type="button"
+                          key={section.start}
+                          className="button"
+                          onClick={() => {
+                            if (
+                              !editor.current ||
+                              editor.current.value !== section.original
+                            )
+                              return;
+                            restorePlacement(editor.current, {
+                              ...section,
+                              text: section.original,
+                              direction: "forward",
+                            });
+                            setSelection({
+                              start: section.start,
+                              end: section.end,
+                            });
+                          }}
+                        >
+                          {Array.from(section.source).slice(0, 42).join("")} ·{" "}
+                          {t("writing.length", {
+                            count: Array.from(section.source).length,
+                          })}
+                        </button>
+                      ))}
+                    </details>
+                  </>
                 )}
               </>
             ) : (
@@ -497,6 +567,13 @@ function WritingTray({
           {stage.kind === "ready" && (
             <>
               <div className={styles.preview}>{stage.text}</div>
+              {stage.target.source && (
+                <details>
+                  <summary className="button">{t("writing.changes")}</summary>
+                  <NoteDiff before={stage.target.source} after={stage.text} />
+                </details>
+              )}
+              {stage.protected && <p role="alert">{t("writing.structure")}</p>}
               {!replacement && stage.target.start !== stage.target.end && (
                 <p>{t("writing.source_changed")}</p>
               )}
@@ -504,25 +581,41 @@ function WritingTray({
                 <button type="button" className="button" onClick={reset}>
                   {t("writing.discard")}
                 </button>
-                <button
-                  type="button"
-                  className="button"
-                  disabled={!enabled}
-                  onClick={() => {
-                    if (!editor.current || generation !== requestGeneration())
-                      return;
-                    const current = readEditor(editor.current);
-                    const range = writingReplacement(
-                      stage.target,
-                      current.text,
-                    );
-                    if (!!range !== !!replacement) return;
-                    apply(applyWritingSuggestion(current, stage.text, range));
-                    reset();
-                  }}
-                >
-                  {t(replacement ? "writing.apply" : "writing.insert")}
-                </button>
+                {stage.protected ? (
+                  <button
+                    type="button"
+                    className="button"
+                    onClick={() => void copyText(stage.text).then(setCopied)}
+                  >
+                    {t(copied ? "settingsaccess.copied" : "draft.copy")}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="button"
+                    disabled={!enabled}
+                    onClick={() => {
+                      if (!editor.current || generation !== requestGeneration())
+                        return;
+                      const current = readEditor(editor.current);
+                      const range = writingReplacement(
+                        stage.target,
+                        current.text,
+                      );
+                      if (!!range !== !!replacement) return;
+                      const next = applyWritingSuggestion(
+                        current,
+                        stage.text,
+                        range,
+                      );
+                      setUndo({ before: current, after: next.text });
+                      apply(next);
+                      reset();
+                    }}
+                  >
+                    {t(replacement ? "writing.apply" : "writing.insert")}
+                  </button>
+                )}
               </div>
             </>
           )}

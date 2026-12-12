@@ -124,6 +124,7 @@ async def dispatch(
         if len(body) > 450000:
             return
         transient = False
+        status_family = None
         headers = {"Content-Type": "application/json", "Idempotency-Key": key}
         token = ctx.settings.get("token")
         if token:
@@ -150,7 +151,9 @@ async def dispatch(
             if 200 <= response.status_code < 300:
                 # Store only hashes/metadata; never an untagged retry copy of note text.
                 await ctx.storage.records.put("deliveries", key, {"delivered": True})
+                await outcome(ctx, key, target, args, "delivered", status_family="2xx")
                 continue
+            status_family = f"{response.status_code // 100}xx"
             transient = response.status_code in {408, 429} or response.status_code >= 500
         except ContextError as exc:
             if str(exc) not in {"capture_source_changed", "capture_destination_changed"}:
@@ -158,7 +161,17 @@ async def dispatch(
             return
         except FetchError as exc:
             transient = str(exc) in {"fetch_timeout", "fetch_connection_failed"}
-        if transient and attempt < 2:
+        retry = transient and attempt < 2
+        await outcome(
+            ctx,
+            key,
+            target,
+            args,
+            "retrying" if retry else "failed",
+            next_retry_at=ctx._host.clock() + 30000 * 2**attempt if retry else None,
+            status_family=status_family,
+        )
+        if retry:
             pending.append(target)
     if pending:
         await ctx.enqueue(
@@ -228,3 +241,35 @@ async def deliver(
         targets,
         attempt,
     )
+
+
+async def outcome(ctx, key, target, args, status, *, next_retry_at=None, status_family=None):
+    await ctx.storage.records.put(
+        "delivery-outcomes",
+        key,
+        {
+            "status": status,
+            "status_family": status_family,
+            "destination_host": urlsplit(target).hostname,
+            "next_retry_at": next_retry_at,
+            "updated_at": ctx._host.clock(),
+            "args": args,
+            "target": target,
+        },
+    )
+    # Keep diagnostic metadata bounded without ever storing a retry copy of text.
+    recent = await ctx.storage.records.list("delivery-outcomes", recent=True, limit=200)
+    for row in recent[100:]:
+        await ctx.storage.records.delete("delivery-outcomes", row["id"])
+
+
+async def replay(ctx, event_id):
+    value = await ctx.storage.records.get("delivery-outcomes", event_id)
+    if not value:
+        raise ValueError("delivery_unavailable")
+    if await ctx.storage.records.get("deliveries", event_id):
+        return False
+    if value["target"] not in destinations(ctx) or await payload(ctx, **value["args"]) is None:
+        raise ValueError("delivery_no_longer_eligible")
+    await dispatch(ctx, **value["args"], targets=[value["target"]])
+    return True

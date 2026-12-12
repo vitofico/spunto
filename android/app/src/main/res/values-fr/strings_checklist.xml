@@ -1,0 +1,15 @@
+<resources>
+    <string name="task_changed_retry">La tâche a changé. Vérifiez la note actualisée et réessayez.</string>
+    <string name="attachment_over_limit">Ce fichier dépasse la limite d’envoi. La note et le fichier restent sur ce téléphone.</string>
+    <string name="attachment_not_accepted">Le serveur a refusé le fichier. La note et le fichier restent sur ce téléphone.</string>
+    <string name="attachment_retry_upload">Réessayer l’envoi</string>
+    <string name="daily_append_today">Ajouter aujourd’hui</string>
+    <string name="daily_append_explain">Ajoutez un raccourci vers une note quotidienne de cet espace. Les entrées se synchronisent en ligne.</string>
+    <string name="daily_boundary">Début de journée à %1$02d:%2$02d</string>
+    <string name="daily_entry_hint">Ajouter une idée à la note du jour</string>
+    <string name="daily_not_synced">Toujours sur ce téléphone</string>
+    <string name="daily_retry">Réessayer</string>
+    <string name="daily_length">20 000 caractères maximum par entrée</string>
+    <string name="shared_earlier">Notes précédentes sur cette page (%1$d)</string>
+    <string name="plugin_totals_unavailable">Connectez-vous pour actualiser les données de stockage.</string>
+</resources>

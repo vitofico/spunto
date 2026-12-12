@@ -194,7 +194,7 @@ async def test_no_oidc_startup_default_closed_registration_and_operator_bootstra
         options = (await browser.request("GET", "/api/v1/auth/options")).json()
         assert options["mode"] == "hosted" and options["password_enabled"]
         assert not options["registration_enabled"] and not options["oidc_enabled"]
-        assert not options.get("login_url")
+        assert options["login_url"] is None and options["label"] is None
         denied = await browser.request(
             "POST", "/api/v1/auth/register", json={"username": "closed", "password": PASSWORD}
         )

@@ -1,5 +1,7 @@
 """Scheduled, cited weekly machine notes; quiet weeks create nothing."""
 
+from datetime import UTC, datetime
+
 from pydantic import Field, model_validator
 
 from spunto.ai.output import Output, field
@@ -33,22 +35,56 @@ async def make(ctx):
             else text(tr("This week's digest is unavailable."))
         )
     excluded = [label_key(x) for x in ctx.settings.get("leave_out", [])]
-    notes, cursor, scanned = [], None, 0
-    while len(notes) < 50 and scanned < 500:
-        page = await ctx.notes.query(created_within_days=7, limit=50, cursor=cursor)
-        scanned += len(page["notes"])
-        notes.extend(
-            n
-            for n in page["notes"]
-            if not any(
-                label_key(path) == x or label_key(path).startswith(x + "/")
-                for path in n["labels"]
-                for x in excluded
-            )
+    balanced = ctx.settings.get("selection", "newest") == "balanced_days"
+    if balanced:
+        midnight = datetime.fromtimestamp(ctx.clock() / 1000, UTC).replace(
+            hour=0, minute=0, second=0, microsecond=0
         )
-        cursor = page["next_cursor"]
-        if cursor is None:
-            break
+        today = int(midnight.timestamp() * 1000)
+        groups, scanned = [], 0
+        for day in range(7):
+            end = today + (1 - day) * 86_400_000
+            page = await ctx.notes.query(
+                created_after=end - 86_400_000, created_before=end, limit=70
+            )
+            scanned += len(page["notes"])
+            groups.append(
+                [
+                    n
+                    for n in page["notes"]
+                    if not any(
+                        label_key(path) == key or label_key(path).startswith(key + "/")
+                        for path in n["labels"]
+                        for key in excluded
+                    )
+                ]
+            )
+        notes = []
+        for index in range(70):
+            for group in groups:
+                if index < len(group):
+                    notes.append(group[index])
+                if len(notes) == 50:
+                    break
+            if len(notes) == 50:
+                break
+    else:
+        notes, cursor, scanned = [], None, 0
+        while len(notes) < 50 and scanned < 500:
+            page = await ctx.notes.query(created_within_days=7, limit=50, cursor=cursor)
+            scanned += len(page["notes"])
+            notes.extend(
+                n
+                for n in page["notes"]
+                if not any(
+                    label_key(path) == x or label_key(path).startswith(x + "/")
+                    for path in n["labels"]
+                    for x in excluded
+                )
+            )
+            cursor = page["next_cursor"]
+            if cursor is None:
+                break
     notes = notes[:50]
     if len(notes) < ctx.settings.get("min_notes", 3):
         return text(tr("A quiet week. No digest was created."))
@@ -65,9 +101,20 @@ async def make(ctx):
         purpose="digest",
         max_note_chars=50_000,
     )
-    coverage = "\n\n" + tr(
-        "Coverage: newest eligible notes among up to 500 scanned this week, "
-        "bounded to 50 notes and 50,000 characters."
+    coverage = (
+        "\n\n"
+        + (
+            tr(
+                "Selection is balanced across seven UTC calendar days "
+                "(up to 70 candidates per day). "
+            )
+            if balanced
+            else ""
+        )
+        + tr(
+            "Coverage: newest eligible notes among up to 500 scanned this week, "
+            "bounded to 50 notes and 50,000 characters."
+        )
     )
     note = await write_machine(ctx, answer.body + coverage, answer.citations, sources, key)
     await ctx.storage.kv.set(key, note["id"])

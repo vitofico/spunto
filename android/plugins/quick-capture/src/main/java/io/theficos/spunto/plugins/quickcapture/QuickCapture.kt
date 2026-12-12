@@ -19,7 +19,7 @@ private val defaultDark=mapOf("paper" to "#171412","ink" to "#EAE5DD","ink-2" to
 object CaptureSurfaces {
  fun lockedPreviews(context:Context)=context.getSharedPreferences("device-surfaces",Context.MODE_PRIVATE).getBoolean("app-lock-enabled",false)
  fun refreshWidgets(context:Context) {CoroutineScope(Dispatchers.IO).launch { CaptureWidget.updateAll(context.applicationContext) }}
- fun enabled(context:Context,id:String)=context.getSharedPreferences("device-surfaces",Context.MODE_PRIVATE).getBoolean(id,true)
+ fun enabled(context:Context,id:String)=context.getSharedPreferences("device-surfaces",Context.MODE_PRIVATE).getBoolean(id,id!="dictation")
  fun intent(context:Context,dictate:Boolean=false)=Intent().setClassName(context.packageName,"io.theficos.spunto.CaptureActivity").putExtra("dictate",dictate).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
  /** The day's slip for the taller widget, with the day its note was written for the overline. */
  fun cacheSlip(context:Context,id:String?,text:String?,writtenAt:Long?=null) {

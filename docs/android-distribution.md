@@ -108,3 +108,9 @@ python3.12 -m venv /tmp/spunto-apk-repro
 ```
 
 The script copies only the reference signature, verifies the resulting APK cryptographically and requires the resulting full file hash to equal the reference. It fails on differing bytes, invalid signatures or missing tools. A local successful rebuild demonstrates reproduction for those inputs and that toolchain; official F-Droid acceptance still requires its own source recipe, scanner and isolated build environment.
+
+### Store notes and repair checks
+
+For user-visible Android changes, prepare both `fastlane/metadata/android/en-US/changelogs/pending.txt` and the matching `it-IT` entry. Release preparation moves the pair to the allocated numeric code. A release without entries retains its original version-only changes. Repairs report a stale Latest badge for the newest stable tag and leave the badge decision to the maintainer.
+
+For an F-Droid handoff, check out a clean published Android tag with its local tag ref available. Download its signed APK and `android-version.json` into a separate directory. With Android build-tools on PATH, run `python3 scripts/fdroid-handoff.py /path/to/assets /tmp/io.theficos.spunto.yml`. It verifies version, source, certificate and APK against the receipt before writing a new pinned copy. Run F-Droid lint and reproduction separately before submission.

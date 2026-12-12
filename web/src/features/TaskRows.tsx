@@ -1,0 +1,89 @@
+import { useMemo } from "react";
+import { useMutation } from "@tanstack/react-query";
+import { Link } from "wouter";
+import { api } from "../lib/api";
+import { invalidateContent, useWorkspaceRole } from "../lib/query";
+import type { Note } from "../lib/types";
+import { t } from "../lib/i18n";
+import { toggleRenderedCheckbox } from "../components/core/NoteCard";
+export function renderedTasks(note: Note) {
+  const container = document.createElement("template");
+  container.innerHTML = note.html ?? "";
+  return [
+    ...container.content.querySelectorAll<HTMLInputElement>(
+      "input[data-checkbox-offset]",
+    ),
+  ].flatMap((box) => {
+    const offset = Number(box.dataset.checkboxOffset);
+    if (
+      !Number.isInteger(offset) ||
+      note.body[offset - 1] !== "[" ||
+      note.body[offset + 1] !== "]" ||
+      note.body[offset] !== " "
+    )
+      return [];
+    const item = box.closest("li")?.cloneNode(true) as HTMLElement | undefined;
+    item?.querySelectorAll("ul,ol,input").forEach((child) => child.remove());
+    return [{ offset, text: item?.textContent?.trim() || t("tasks.untitled") }];
+  });
+}
+export default function TaskRows({ notes }: { notes: Note[] }) {
+  const role = useWorkspaceRole();
+  const groups = useMemo(
+    () => notes.map((note) => ({ note, tasks: renderedTasks(note) })),
+    [notes],
+  );
+  const update = useMutation({
+    mutationFn: async ({ note, offset }: { note: Note; offset: number }) => {
+      const latest = await api.note(note.id);
+      if (latest.version !== note.version) throw new Error(t("tasks.changed"));
+      const body = toggleRenderedCheckbox(latest.body, offset);
+      if (body === latest.body) throw new Error(t("tasks.changed"));
+      return api.updateNote(note.id, body, latest.version);
+    },
+    onSettled: () => void invalidateContent(),
+  });
+  return (
+    <>
+      {groups.map(
+        ({ note, tasks }) =>
+          tasks.length > 0 && (
+            <article
+              className="entry"
+              data-note-id={note.id}
+              aria-busy={update.isPending || undefined}
+              key={note.id}
+            >
+              <h2>
+                <Link className="time" href={"/n/" + note.id}>
+                  {note.title || t("vocabulary.untitled_note")}
+                </Link>
+              </h2>
+              <ul>
+                {tasks.map((task) => (
+                  <li key={task.offset}>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={false}
+                        disabled={role === "viewer" || update.isPending}
+                        onChange={() =>
+                          update.mutate({ note, offset: task.offset })
+                        }
+                      />
+                      {task.text}
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </article>
+          ),
+      )}
+      {update.error && (
+        <p className="error" role="alert">
+          {update.error.message}
+        </p>
+      )}
+    </>
+  );
+}

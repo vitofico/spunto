@@ -20,7 +20,7 @@ from spunto.errors import OperatorError
 from spunto.store import sqlite_import
 from spunto.store.db import connect, now_ms
 from spunto.store.migrations import LATEST, migrate
-from spunto.store.postgres import _COLUMNS, PostgresStore
+from spunto.store.postgres import DOMAIN_TABLES, PostgresStore
 from spunto.store.sqlite_import import (
     import_sqlite_snapshot,
     reconcile_import_sequences,
@@ -387,7 +387,7 @@ async def test_full_snapshot_preserves_rows_epoch_tokens_vectors_and_files(snaps
     snapshot["path"].chmod(0o400)
     report = await run_import(snapshot, target)
     assert report.sequence_reconciliation_required
-    assert len(report.tables) == len(_COLUMNS) + 2
+    assert len(report.tables) == len(DOMAIN_TABLES) + 2
     assert all(audit.count > 0 for audit in report.tables.values())
     assert report.tables["note"].count == 2 and report.tables["chunk_vector"].count == 1
     for table, audit in report.tables.items():
@@ -490,7 +490,7 @@ async def test_nonempty_metadata_only_target_refused(snapshot, target):
         async with store.for_workspace(
             target["workspace_id"], target["user_id"], "owner"
         ).write() as connection:
-            await connection.execute("INSERT INTO setting VALUES('only','row')")
+            await connection.execute("INSERT INTO setting(key,value) VALUES('only','row')")
         with pytest.raises(OperatorError, match="not empty"):
             await run_import(snapshot, target)
     finally:

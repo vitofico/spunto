@@ -13,6 +13,8 @@ docker run -d --name spunto -p 127.0.0.1:8080:8080 \
   -e SPUNTO_PUBLIC_URL=http://localhost:8080 spunto:dev-local
 ```
 
+For **Settings → About Spunto**, pass the full Git SHA with `--build-arg REVISION="$(git rev-parse HEAD)"` when building from a clean checkout. Forks can override the upstream source link with `--build-arg 'SOURCE_URL=https://example.org/team/project/tree/{revision}'`. Spunto substitutes the 40-character revision in an HTTP or HTTPS URL. The license, privacy policy and third-party notices ship with the web client.
+
 Complete one-time setup with the code printed in the container log. For an established installation use `SPUNTO_OWNER_PASSWORD_HASH_FILE` with a mounted file containing `spunto owner hash-password` output, instead of putting a password in configuration. Files must be readable by UID 10001. `SPUNTO_PUBLIC_URL` is the actual scheme, host and optional port clients use. Plain HTTP is allowed and identified as unencrypted; use a TLS proxy for a lasting installation. Configure `SPUNTO_TRUSTED_PROXIES` only for the proxy networks the operator controls.
 
 `/healthz` is liveness; `/readyz` confirms readiness. Startup applies numbered migrations after a pre-migration snapshot. A database newer than the running code refuses startup. Run `spunto --help` and subcommand help for the installed version. `GET /api/v1/status` accepts an owner session or a dedicated status token, reports database counts/size and backup age, and exposes no note bodies. Alert on `backup.age_hours` over 30 and on a missing backup. Status includes plugin state, queued/running/dead jobs, destination-host counts, AI health, daily call counts and vector-index progress. Provider problems do not block core startup or capture.
@@ -44,9 +46,22 @@ After promotion, use **Repair server release** with the existing monthly tag to 
 
 In local SQLite mode, the login page says **Unlock your Spunto** and explains the single-owner password; there is no username to enter. Hosted PostgreSQL mode offers username/password sign-in and optional OIDC, including Authentik. Existing SSO accounts can add local credentials through **Settings → Account** without creating another library; see [hosted accounts](hosted.md). After signing in, **Settings → Profile** saves an optional private display name.
 
-For a complete portable server export, open **Settings → Data → Export notes** in the web app. This downloads a Markdown ZIP from the server. Notes that exist only on an offline phone must sync before they appear in that server export.
+For a local phone-to-phone transfer, use [Android local library transfer](android-local-library.md).
+
+For portable copies of current notes, open **Settings → Data → Export notes** in the web app. This downloads a Markdown ZIP from the server. Notes that exist only on an offline phone must sync before they appear in that server export.
 
 On Android, open a saved note and choose **Share** for the system Sharesheet, or **Save Markdown** to choose a document destination. Both use the saved local Markdown and work offline. Finish editing first; private notes require confirmation. Attachment files are not bundled, so attachment references alone will not make a portable copy of those files. Saving confirms again after the file picker and refuses a changed note, account or replica. Android Settings links to the server's web **Profile** and **Data** pages; those pages require their own web sign-in.
+
+| Output | Scope and contents | What to check |
+|---|---|---|
+| Android share or Save Markdown | One saved local body, including unsynced text | Copy attachment files separately. |
+| Web Markdown ZIP | Current notes and metadata in the selected space, subject to private-note selection, plus available linked files | Inspect `manifest.json`, including `missing_attachments`, and the actual files. |
+| Hosted account archive | A ZIP per owned space, including owned shared spaces | Unzip each space separately. Membership in another owner’s space does not include it. |
+| SQLite recovery backup | Database state including retained revisions, settings, sessions and plugin records | Keep the checksum and corresponding attachment tree. Verify both before recovery. Hosted PostgreSQL uses its own recovery procedure. |
+
+For a note edited twice with two linked files, one missing, expect current Markdown and one file in a space export. Check the missing file in the manifest. The older revision is available only through history or an appropriate backup. A second owned space has a separate ZIP in the account archive. Neither Markdown path rolls back your server.
+
+To preview importing a Spunto ZIP, run `spunto plugins run markdown-import --format spunto --path /path/to/space.zip --dry-run` with the import plugin available. Check the preview and missing files before removing `--dry-run`. The browser upload has a smaller size limit.
 
 ## AI profiles and index recovery
 
@@ -75,13 +90,40 @@ Daily backups default to 03:30 in the configured `TZ` (UTC when unset), with sev
 docker exec spunto spunto backup
 ```
 
-Copy verified snapshots off the node and periodically restore one into a separate local volume. A successful snapshot command alone does not prove recoverability. To restore an existing volume, stop its server first, choose an actual snapshot pathname, and run the same image with the same data mount and configuration:
+### Rehearse on an isolated volume
 
-```sh
+Copy the database, its adjacent checksum and the matching attachment tree off the node. Choose the exact image that wrote the backup. This example uses the quick-start container and default paths. Set `SNAPSHOT` to an existing absolute path **inside** that container, such as the path printed by `spunto backup`. Use a free loopback port and an isolated browser profile. For a live library, use a protected test host without outbound integrations, since the restored copy includes plugin settings and credentials.
+
+```bash
+set -euo pipefail
+: "${SNAPSHOT:?Set the path printed by spunto backup}"
+IMAGE=${IMAGE:-$(docker inspect --format '{{.Image}}' spunto)}
+staging=$(mktemp -d)
+docker cp "spunto:$SNAPSHOT" "$staging/rehearsal.db"
+docker cp "spunto:$SNAPSHOT.sha256" "$staging/rehearsal.db.sha256"
+docker cp spunto:/data/attachments "$staging/attachments"
+volume=$(docker volume create)
+echo "Keep for verification: $volume and $staging"
+args=(--read-only --tmpfs /tmp -v "$volume:/data" -e SPUNTO_PUBLIC_URL=http://127.0.0.1:18088)
+docker run --rm "${args[@]}" --user 0:0 -v "$staging:/copy:ro" "$IMAGE" \
+  sh -ec 'cp -R /copy/. /data/ && chown -R 10001:10001 /data'
+docker run --rm "${args[@]}" "$IMAGE" spunto verify /data/rehearsal.db --media
+docker run --rm "${args[@]}" "$IMAGE" spunto restore /data/rehearsal.db
+container=$(docker run -d "${args[@]}" -p 127.0.0.1:18088:8080 "$IMAGE")
+curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:18088/readyz
+echo "Review at http://127.0.0.1:18088 and stop the copy with docker stop $container"
+```
+
+Compare counts and titles, search a known phrase and open a linked file. Stop the copy afterwards and dispose of the rehearsal volume and staging files according to your backup policy. Keep the original running throughout this exercise.
+
+### Optional in-place restore
+
+After validating recovery, schedule downtime. Keep a fresh copy of the current data and install the matching attachment tree. For the default named volume, use the same `IMAGE` and verified `SNAPSHOT` path as above.
+
+```bash
 docker stop spunto
 docker run --rm --read-only --tmpfs /tmp -v spunto-data:/data \
-  -e SPUNTO_PUBLIC_URL=http://localhost:8080 spunto:dev-local \
-  spunto restore /data/backups/<actual-snapshot>.db
+  -e SPUNTO_PUBLIC_URL=http://localhost:8080 "$IMAGE" spunto restore "$SNAPSHOT"
 docker start spunto
 ```
 
@@ -100,7 +142,7 @@ library; a successful snapshot alone does not establish recoverability.
 
 ## Plugin operation
 
-Enable plugins in Settings → Plugins after reviewing their permissions, or through authenticated REST. Hooks are queued after note commits and coalesce for three seconds. Jobs lease for five minutes, retry with bounded backoff, stop after five attempts, and pause on disable. Old contexts remain invalid after re-enable. The host enforces output budgets and five unattended note creations per plugin per day; owner commands are uncapped.
+Enable plugins in Settings → Plugins after reviewing their permissions, or through authenticated REST. Hooks are queued after note commits and coalesce for three seconds. Jobs lease for five minutes, retry with bounded backoff, stop after five attempts, and pause on disable. Hosted workers wake on local enqueues and known deadlines. Idle workers also check every 180–269 seconds to detect leases claimed by other processes before they expire. Old contexts remain invalid after re-enable. The host enforces output budgets and five unattended note creations per plugin per day; owner commands are uncapped.
 
 `SPUNTO_PLUGINS` takes comma-separated `+id`/`-id` switches. Unknown IDs fail startup. Plugin settings persist in the configured database; secrets use their named environment variable or `_FILE`, never API forms or command arguments.
 
@@ -117,7 +159,9 @@ Choose the source format, upload an export, review the notes, attachments, plann
 - **Notion.** Export **Markdown & CSV** with files and subpages included as needed. If your download wraps this export inside another ZIP, extract the inner ZIP containing the Markdown pages. Spunto imports those pages and standard relative links and assets. A Notion page ID in the filename lets Spunto identify the same page after a rename. Unlinked CSV files and nested ZIPs are skipped. Database views, permissions and Notion-specific block behavior aren’t recreated. [Notion export guide](https://www.notion.com/help/export-your-content)
 - **Evernote.** Export an **ENEX** file from the desktop app and include dates and tags where available. Titles, basic text formatting, linked resources and exported timestamps come across. Spaces in tags become hyphens. Encrypted blocks are skipped and layouts are simplified. Keep an original copy for Evernote-specific metadata and notebook structure. Since ENEX lacks a stable exported note ID, an identical note snapshot is recognized on retry and a changed snapshot imports as another note. [Evernote export guide](https://help.evernote.com/hc/en-us/articles/209005557-Export-Notes-and-Notebooks-as-ENEX-or-HTML)
 
-Spunto preserves owner edits and conservatively keeps an existing note if its previous import receipt is missing. Use the same source format for repeat imports. Each input can contain up to 10,000 notes. Archives are limited to 20 MB uploaded, 64 MB expanded, 20,000 entries and the smaller of 5 MB and the configured attachment upload limit per attachment.
+Spunto preserves owner edits and conservatively keeps an existing note if its previous import receipt is missing. Use the same source format for repeat imports. Browser uploads allow up to 10,000 notes, 20 MB uploaded, 64 MB expanded and 20,000 entries. Attachments from a Spunto export follow the destination upload and account limits. Other formats also cap each attachment at 5 MB.
+
+For larger portable libraries, use [resumable transfer parts](development/2026-12-11-transfer-parts.md) or `--format spunto` for an exported ZIP containing `manifest.json`. The latter stages media to temporary files and accepts up to 100,000 notes, 200,000 entries, 64 MB of Markdown and 8 GB total compressed or expanded. Each Markdown entry must fit in 1 MB and the manifest in 5 MB. Review the dry run for missing links, file sizes and owner edits before importing.
 
 The operator CLI accepts a Markdown ZIP, a folder or an ENEX file. Stop the server using that data directory and use the same configuration and data lock. Use `--format obsidian` or `--format notion` to select those layouts. The `.enex` extension selects Evernote automatically. Hosted PostgreSQL operators must also supply the exact `--user-id` and `--workspace-id`.
 
@@ -136,7 +180,7 @@ Download the chosen signed APK and checksum from [Android Releases](https://gith
 
 For pairing, open web Settings → Devices, create a grant, then scan its QR or paste its `{server, code}` JSON on the phone. The grant expires in five minutes and works once; camera permission is optional when pasting. Device tokens/codes never belong in URL queries. Revoking a phone stops synchronization but keeps its replica, drafts and queued edits; reauthenticate to the same root to resume without clearing app data.
 
-In Spunto's Android app, Settings → Devices includes **Unlock with biometrics or screen lock**, off by default and specific to that phone. Set a secure Android PIN, pattern or password first. Enabling or disabling the switch requires Android system authentication; subsequent unlocks accept a strong enrolled biometric or **Use screen lock**. Cancelling or failing an unlock keeps protected content locked; cancelling a switch change retains the previous setting. Returning from the background, switching the screen off or restarting the process requires another unlock. Share and text-selection capture also pass through the lock, and enabling it suppresses note previews in widgets even during an unlocked session.
+In Spunto's Android app, open **Settings → Privacy → App lock**. The switch is off by default and specific to that phone. Set a secure Android PIN, pattern or password first. Enabling or disabling the switch requires Android system authentication; subsequent unlocks accept a strong enrolled biometric or **Use screen lock**. Cancelling or failing an unlock keeps protected content locked; cancelling a switch change retains the previous setting. Returning from the background, switching the screen off or restarting the process requires another unlock. Share and text-selection capture also pass through the lock, and enabling it suppresses note previews in widgets even during an unlocked session.
 
 This is a local UI lock, not encryption of the notes database. The existing device token stays encrypted in Android's app storage; no owner password is saved. Background synchronization continues with that token, and existing drafts and offline notes remain on the phone. A local unlock cannot restore an expired or revoked server session: sign in or pair again to resume synchronization. The [Motorola record](development/phone-2026-10-15.md) provides partial APK6/APK7 evidence, including the 47 historical debug APK6 cases and later signed APK7 update, synthetic-state retention and app-lock checks. Its owner-reported states and incomplete cleanup verification remain qualified there. Keep the [phone checklist](development/phone-checklist.md) for the remaining authentication, speech, accessibility, quality and performance gates; this does not complete physical-phone acceptance.
 

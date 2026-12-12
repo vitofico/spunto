@@ -1,0 +1,20 @@
+<resources>
+    <string name="local_save_query">Save search</string>
+    <string name="local_saved_queries">Saved searches</string>
+    <string name="local_query_name">Name this search</string>
+    <string name="local_open_note">These settings apply to open notes. Timeline previews keep their compact size.</string>
+    <string name="local_words">Suggest the next word on this phone</string>
+    <string name="local_words_detail">Experimental. Learns repeated phrases from recent personal notes in the selected language. Private notes are excluded. Nothing is sent.</string>
+    <string name="local_reset">Turn off and forget previous examples</string>
+    <string name="local_plugin_find">Find a plugin by name or purpose</string>
+    <string name="local_no_plugin">No matching plugins</string>
+    <string name="local_viewer">Read-only access in this space</string>
+    <string name="local_desk">Edit the desk online. Save a private snapshot and sync it to read offline.</string>
+    <string name="local_commands">These commands need a connection. Synced notes are available offline.</string>
+    <string name="local_shared">Shared with me</string>
+    <string name="local_shared_hint">Open online in your browser. Sign in there to see individual notes.</string>
+    <string name="local_temporary">Temporary search</string>
+    <string name="local_temporary_hint">Skip recent searches. Connected searches still reach your server.</string>
+    <string name="local_source">Source code</string>
+    <string name="local_license">License and notices</string>
+</resources>

@@ -133,6 +133,7 @@ async def test_parallel_bundled_commands_and_saved_journal_language(server):
     _, german = await command("decision-journal", "journal", "de", {"note_id": root})
     assert german["items"][0]["text"] == "Überprüft"
     _, stats = await command("library-stats", "summary", "es")
+    assert stats["destinations"] == {"2": "active-unlabeled", "3": "active-pinned"}
     assert stats["items"][0]["text"].startswith("Notas guardadas: 2 · Activas: 2")
 
 

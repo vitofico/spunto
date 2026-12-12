@@ -88,7 +88,8 @@ export function decisionStatus(text: string) {
 export function decisionCommandLabel(id: string, title: string, args: Args) {
   switch (id) {
     case "journal":
-      if (args.operation === "schedule") return title;
+      if (args.operation === "schedule" || args.operation === "watch")
+        return title;
       if (typeof args.cursor === "string") return t("decisions.more_decisions");
       if (typeof args.outcome_cursor === "string")
         return t("decisions.more_outcomes");

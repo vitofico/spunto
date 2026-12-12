@@ -117,7 +117,7 @@ fun validSchema(value:JsonElement?):Boolean {
 }
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable fun SchemaForm(schema:JsonObject,initial:JsonObject=JsonObject(emptyMap()),readOnly:Boolean=false,pluginId:String="",readOnlyMessage:String?=null,saveLabel:String?=null,hiddenFields:Set<String> = emptySet(),preferDefaults:Boolean=false,
- submitEnabled:Boolean=true,submitOnChange:Boolean=false,retainEdits:Boolean=false,choiceLabel:((String,JsonElement)->String?)?=null,invalidInputMessage:String?=null,validateInput:((JsonObject)->String?)?=null,detailsFields:Set<String> = emptySet(),detailsLabels:Pair<String,String>?=null,onSave:(JsonObject)->Unit={}) {
+ submitEnabled:Boolean=true,submitOnChange:Boolean=false,retainEdits:Boolean=false,choiceLabel:((String,JsonElement)->String?)?=null,invalidInputMessage:String?=null,validateInput:((JsonObject)->String?)?=null,detailsFields:Set<String> = emptySet(),detailsLabels:Pair<String,String>?=null,dateAction:(@Composable (String,(String)->Unit)->Unit)?=null,onSave:(JsonObject)->Unit={}) {
  val resources=LocalContext.current.resources
  val unavailable=readOnlyMessage ?: stringResource(R.string.plugin_ui_connection)
  val fields=(schema["properties"] as? JsonObject).orEmpty().filterKeys {it !in hiddenFields}
@@ -154,6 +154,7 @@ fun validSchema(value:JsonElement?):Boolean {
     }
     else -> OutlinedTextField(value=if(value is JsonArray) value.joinToString(", ") { it.jsonPrimitive.content } else value.jsonPrimitive.content,onValueChange={text -> update(key,JsonPrimitive(text))},label={Text(label)},enabled=!readOnly,minLines=if(field.string("type")=="string" && ((field["maxLength"] as? JsonPrimitive)?.intOrNull ?: 0)>280) 3 else 1,modifier=Modifier.fillMaxWidth(),supportingText=field.string("description").takeIf(String::isNotBlank)?.let {description -> {Text(description)}})
    }
+   if(key=="review_on" && dateAction!=null) dateAction(value.jsonPrimitive.content) {update(key,JsonPrimitive(it))}
   }
   if(error.isNotEmpty()) Text(error,color=MaterialTheme.colorScheme.error,modifier=Modifier.semantics {liveRegion=LiveRegionMode.Polite})
   val changed=!submitOnChange || fields.any { (key,field) -> values[key]!=(field as? JsonObject)?.get("default") }

@@ -163,7 +163,7 @@ describe("ticking tasks on a card (WW-04)", () => {
     });
     render(<NoteCard note={note} />, { wrapper: Wrapper });
     const [first, second] = (await screen.findAllByRole("checkbox", {
-      name: "Toggle task",
+      name: /^(one|two)$/,
     })) as HTMLInputElement[];
     fireEvent.click(first!);
     fireEvent.click(second!);
@@ -193,7 +193,7 @@ describe("ticking tasks on a card (WW-04)", () => {
     vi.spyOn(api, "updateNote").mockRejectedValue(new ApiError(0, "network"));
     render(<NoteCard note={note} />, { wrapper: Wrapper });
     const [first] = (await screen.findAllByRole("checkbox", {
-      name: "Toggle task",
+      name: /^(one|two)$/,
     })) as HTMLInputElement[];
     fireEvent.click(first!);
     expect(first!.checked).toBe(true);
@@ -231,7 +231,12 @@ describe("the note page", () => {
     fireEvent.change(field(), { target: { value: "original, more" } });
     fireEvent.keyDown(field(), { key: "s", metaKey: true });
     await waitFor(() =>
-      expect(update).toHaveBeenCalledWith(note.id, "original, more", 1),
+      expect(update).toHaveBeenCalledWith(
+        note.id,
+        "original, more",
+        1,
+        expect.any(String),
+      ),
     );
     expect(await screen.findByText("Saved")).toBeTruthy();
     expect(field()).toBeTruthy();
@@ -270,11 +275,13 @@ describe("the note page", () => {
         .spyOn(api, "flags")
         .mockResolvedValue({ ...note, trashed: true } as Note);
       await openEditor(note);
-      vi.mocked(api.note).mockResolvedValue(latest);
+      vi.mocked(api.note).mockImplementation(async (id) =>
+        id === note.id ? latest : { ...note, id, body: "mine" },
+      );
       fireEvent.change(field(), { target: { value: "mine" } });
       fireEvent.click(screen.getByRole("button", { name: "Done" }));
       const notice = await screen.findByRole("region", {
-        name: "Edited on two devices",
+        name: "Two versions of this note",
       });
       fireEvent.click(within(notice).getByRole("button", { name: "Compare" }));
       await within(notice).findByText("theirs", { selector: "del" });
@@ -283,16 +290,62 @@ describe("the note page", () => {
       ).toBeTruthy();
       return { note, notice, update, flags };
     }
+    it("refreshes the comparison without writing when the original changed", async () => {
+      const { note, notice, update, flags } = await conflicted();
+      vi.mocked(api.note).mockResolvedValue({
+        ...note,
+        version: 3,
+        body: "revised",
+      });
+      fireEvent.click(
+        within(notice).getByRole("button", { name: "Keep mine" }),
+      );
+      await within(notice).findByText("revised", { selector: "del" });
+      expect(update).toHaveBeenCalledTimes(1);
+      expect(flags).not.toHaveBeenCalled();
+      expect(field().value).toBe("mine");
+    });
+    it("preserves a separately revised copy and requires another review", async () => {
+      const { note, notice, update, flags } = await conflicted();
+      vi.mocked(api.note).mockImplementation(async (id) => ({
+        ...note,
+        id,
+        version: 2,
+        body: id === note.id ? "theirs" : "reworked",
+      }));
+      const keep = within(notice).getByRole("button", { name: "Keep mine" });
+      fireEvent.click(keep);
+      await screen.findByText("reworked", { selector: "ins" });
+      expect(update).toHaveBeenCalledTimes(1);
+      expect(flags).not.toHaveBeenCalled();
+      fireEvent.click(keep);
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("region", { name: "Two versions of this note" }),
+        ).toBeNull(),
+      );
+      expect(flags).not.toHaveBeenCalled();
+    });
     it("keeps mine by saving it over the version just compared", async () => {
       const { note, notice, update, flags } = await conflicted();
       fireEvent.click(
         within(notice).getByRole("button", { name: "Keep mine" }),
       );
       await waitFor(() =>
-        expect(update).toHaveBeenLastCalledWith(note.id, "mine", 2),
+        expect(update).toHaveBeenLastCalledWith(
+          note.id,
+          "mine",
+          2,
+          expect.any(String),
+        ),
       );
       await waitFor(() =>
-        expect(flags).toHaveBeenCalledWith("conflict-copy", { trashed: true }),
+        expect(flags).toHaveBeenCalledWith(
+          "conflict-copy",
+          { trashed: true },
+          1,
+        ),
       );
     });
     it("keeps the saved text by dropping mine and its copy", async () => {
@@ -301,14 +354,18 @@ describe("the note page", () => {
         within(notice).getByRole("button", { name: "Keep saved" }),
       );
       await waitFor(() =>
-        expect(flags).toHaveBeenCalledWith("conflict-copy", { trashed: true }),
+        expect(flags).toHaveBeenCalledWith(
+          "conflict-copy",
+          { trashed: true },
+          1,
+        ),
       );
       expect(update).toHaveBeenCalledTimes(1);
       await waitFor(() =>
         expect(screen.queryByRole("textbox", { name: "Edit note" })).toBeNull(),
       );
       expect(
-        screen.queryByRole("region", { name: "Edited on two devices" }),
+        screen.queryByRole("region", { name: "Two versions of this note" }),
       ).toBeNull();
     });
   });
@@ -590,4 +647,105 @@ it("asks for review again if the displayed revision became stale", async () => {
   expect(await screen.findByText("Updated text")).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(adopt).toHaveBeenCalledTimes(1);
+});
+
+it("requires a fresh comparison before replacing a version changed since review", async () => {
+  const note = fixture();
+  let latest = { ...note, body: "reviewed text", version: 2 };
+  vi.spyOn(api, "note").mockImplementation(async () => latest);
+  const update = vi
+    .spyOn(api, "updateNote")
+    .mockRejectedValueOnce(
+      new ApiError(409, "version_conflict", "conflict-copy"),
+    )
+    .mockImplementation(async (id, body, version) => ({
+      ...latest,
+      id,
+      body,
+      version: version + 1,
+    }));
+  render(<NotePage id={note.id} />, { wrapper: Wrapper });
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  fireEvent.change(field(), { target: { value: "mine" } });
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+  const notice = await screen.findByRole("region", {
+    name: "Two versions of this note",
+  });
+  fireEvent.click(within(notice).getByRole("button", { name: "Compare" }));
+  await within(notice).findByText("reviewed text", { selector: "del" });
+  latest = { ...latest, body: "unseen third edit", version: 3 };
+  fireEvent.click(within(notice).getByRole("button", { name: "Keep mine" }));
+  await within(notice).findByText(/saved note changed again/);
+  expect(update).toHaveBeenCalledTimes(1);
+  await within(notice).findByText("unseen third edit", { selector: "del" });
+});
+it("retries failed conflict comparisons without losing local writing", async () => {
+  const note = fixture();
+  const lookup = vi.spyOn(api, "note").mockResolvedValue(note);
+  vi.spyOn(api, "updateNote").mockRejectedValue(
+    new ApiError(409, "version_conflict", "conflict-copy"),
+  );
+  render(<NotePage id={note.id} />, { wrapper: Wrapper });
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  lookup.mockRejectedValueOnce(new ApiError(0, "unreachable"));
+  fireEvent.change(field(), { target: { value: "kept typing" } });
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+  const notice = await screen.findByRole("region", {
+    name: "Two versions of this note",
+  });
+  fireEvent.click(within(notice).getByRole("button", { name: "Compare" }));
+  const retry = await within(notice).findByRole("button", {
+    name: "Try again",
+  });
+  lookup.mockResolvedValue({ ...note, version: 2, body: "saved text" });
+  fireEvent.click(retry);
+  await within(notice).findByRole("button", { name: "Keep mine" });
+  expect(field().value).toBe("kept typing");
+});
+it("does not replace a newer original from a preserved conflict copy without review", async () => {
+  const original = fixture({ body: "reviewed original", version: 2 });
+  const copy = fixture({ body: "copy text", conflict_of: original.id });
+  let latest = original;
+  vi.spyOn(api, "note").mockImplementation(async (id) =>
+    id === copy.id ? copy : latest,
+  );
+  const update = vi.spyOn(api, "updateNote");
+  const flags = vi.spyOn(api, "flags");
+  render(<NotePage id={copy.id} />, { wrapper: Wrapper });
+  const notice = await screen.findByRole("region", {
+    name: "Two versions of this note",
+  });
+  fireEvent.click(within(notice).getByRole("button", { name: "Compare" }));
+  await within(notice).findByText("reviewed original", { selector: "del" });
+  latest = { ...original, body: "newer original", version: 3 };
+  fireEvent.click(
+    within(notice).getByRole("button", { name: "Keep this copy" }),
+  );
+  await within(notice).findByText(/saved note changed again/);
+  expect(update).not.toHaveBeenCalled();
+  expect(flags).not.toHaveBeenCalled();
+});
+
+it("previews history restoration against the reviewed head and supplies its version", async () => {
+  const note = fixture({ body: "current text", version: 3 });
+  vi.spyOn(api, "note").mockResolvedValue(note);
+  vi.mocked(api.history).mockResolvedValue([
+    { version: 3, body: "current text", changed_at: note.created_at },
+    { version: 1, body: "old text", changed_at: note.created_at },
+  ] as Revision[]);
+  const restore = vi
+    .spyOn(api, "restoreRevision")
+    .mockRejectedValue(new ApiError(409, "version_conflict"));
+  render(<NotePage id={note.id} />, { wrapper: Wrapper });
+  fireEvent.click(await screen.findByText("Revision history"));
+  fireEvent.click(await screen.findByRole("button", { name: "Restore" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Restore this version?",
+  });
+  expect(dialog.querySelector("del")?.textContent).toContain("current text");
+  expect(dialog.querySelector("ins")?.textContent).toContain("old text");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Restore" }));
+  await waitFor(() => expect(restore).toHaveBeenCalledWith(note.id, 1, 3));
+  await screen.findByText(/Open Restore again/);
+  expect(restore).toHaveBeenCalledTimes(1);
 });

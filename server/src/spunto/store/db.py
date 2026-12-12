@@ -6,10 +6,11 @@ import sqlite3
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from inspect import Parameter, signature
 from pathlib import Path
 
 import aiosqlite
+
+from spunto.store.events import PostCommitEvents
 
 DB_NAME = "spunto.db"
 READERS = 4
@@ -86,7 +87,7 @@ async def _statement(conn: aiosqlite.Connection, sql: str) -> None:
         raise
 
 
-class Store:
+class Store(PostCommitEvents):
     """One writer connection behind a lock, plus a few readers that never wait for it."""
 
     def __init__(self, writer: aiosqlite.Connection, readers: list[aiosqlite.Connection]):
@@ -123,19 +124,6 @@ class Store:
         ):
             raise ValueError("Event source identifiers must be bounded")
         self._events.append((event, note_id, note_version, metadata))
-
-    def _dispatched(self, task: asyncio.Task) -> None:
-        self._dispatch_tasks.discard(task)
-        if not task.cancelled() and task.exception() is not None:
-            log.error("hook_enqueue_failed")
-
-    async def drain_events(self) -> None:
-        while self._dispatch_tasks:
-            tasks = tuple(self._dispatch_tasks)
-            await asyncio.gather(*tasks, return_exceptions=True)
-            # Python can finish gather immediately for already-completed tasks,
-            # before their scheduled cleanup callbacks get an event-loop turn.
-            self._dispatch_tasks.difference_update(tasks)
 
     @classmethod
     async def open(cls, path: Path, readers: int = READERS) -> Store:
@@ -178,25 +166,7 @@ class Store:
                     self._events = None
         finally:
             if committed:
-                self.change_event.set()
-                if self.event_sink:
-                    parameters = signature(self.event_sink).parameters
-                    accepts_optional = any(
-                        p.kind == Parameter.VAR_KEYWORD for p in parameters.values()
-                    )
-                    for event, note_id, version, metadata in events:
-                        optional = (
-                            metadata
-                            if accepts_optional
-                            else {k: v for k, v in metadata.items() if k in parameters}
-                        )
-                        task = asyncio.create_task(
-                            self.event_sink(
-                                event, note_id=note_id, note_version=version, **optional
-                            )
-                        )
-                        self._dispatch_tasks.add(task)
-                        task.add_done_callback(self._dispatched)
+                self._publish_committed_events(events)
 
     @asynccontextmanager
     async def read(self) -> AsyncIterator[aiosqlite.Connection]:

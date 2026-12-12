@@ -41,6 +41,10 @@ it("automatically retries an explicitly queued capture restored after reload", a
   };
   const first = renderHook(useEditor, { wrapper: Wrapper });
   await waitFor(() => expect(first.result.current.body).toBe(""));
+  queryClient.setQueryData(
+    ["notes", "decision-journal", { manager: true, due: true }],
+    { due_count: 2 },
+  );
   act(() => first.result.current.setBody("queued capture"));
   await act(async () => {
     await first.result.current.save();

@@ -21,6 +21,8 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from spunto.ai.errors import AIError
+from spunto.core.plugin_search import refresh_extra, repair_search_text
+from spunto.host import job_queue
 from spunto.host.manifest import ManifestError, read_manifest, settings_values, validate_manifest
 from spunto.host.plugin import ContextError, Ctx, Plugin
 from spunto.host.vocabulary import render_output, validate_output
@@ -166,6 +168,7 @@ class Host:
         self.plugins_rev = 0
         self.loop_violations = set()
         self._wake = asyncio.Event()
+        self.deadlines = None
         self._model_selection_epoch = 0
         self._model_selection_refreshed = 0
         self._model_refresh_lock = asyncio.Lock()
@@ -178,11 +181,31 @@ class Host:
         self.core_schedules = {}
         if vectors is not None:
             vectors.enqueue = self._enqueue_embed
+            vectors.enqueue_batch = self._enqueue_embed_batch
             self.register_core("embed", vectors.index_note)
             self.register_core("ai-routes", self._sync_vectors)
 
     async def _enqueue_embed(self, note_id, *, priority=0):
         await self.enqueue_core("embed", {"note_id": note_id}, note_id=note_id, priority=priority)
+
+    async def _enqueue_embed_batch(self, ids, check):
+        # A queued interactive job wins over a repair. The partial unique index
+        # coalesces only queued jobs, preserving a follow-up for a running lease.
+        now = self.clock()
+        values = ",".join("('core','embed',?,?,5,'queued',?,?,?)" for _ in ids)
+        args = []
+        for note_id in ids:
+            payload = json.dumps({"note_id": note_id, "_host_unattended": True})
+            args.extend((note_id, payload, now, now, now))
+        async with self.store.write() as conn:
+            check()
+            await conn.execute(
+                "INSERT OR IGNORE INTO job(plugin_id,kind,note_id,args,priority,status,"  # noqa: S608
+                "run_after,created_at,updated_at) VALUES " + values,
+                args,
+            )
+            check()
+        self._wake.set()
 
     def _vector_routes(self):
         if self.vectors is None:
@@ -485,7 +508,7 @@ class Host:
         }
 
     def _manifest_features(self):
-        features = ["note_adoption"]
+        features = ["note_adoption", "writing_structure_review"]
         if self.catalog_metadata.get("agent-inbox", {}).get("origin") == "bundled":
             features.append("agent_review_versioned")
         return features
@@ -632,8 +655,16 @@ class Host:
             metadata = {
                 "origin": source.origin if source else "unknown",
                 "source_kind": source.source_kind if source else "unknown",
+                "package_digest": source.digest if source else None,
+                "pinned_digest": source.pinned_digest if source else None,
             }
-            identity = hashlib.sha256(source.identity.encode()).hexdigest() if source else None
+            identity = (
+                hashlib.sha256(f"{source.identity}:{source.digest}".encode()).hexdigest()
+                if source and source.origin == "operator"
+                else hashlib.sha256(source.identity.encode()).hexdigest()
+                if source
+                else None
+            )
             changed_source = bool(
                 old
                 and (
@@ -759,12 +790,22 @@ class Host:
             if switched_on and state["state"] != "failed":
                 await self._activate(plugin_id)
         for plugin_id in self.removed_manifests:
+            previous_row = rows[plugin_id]
+            retired = (
+                previous_row["state"] == "removed"
+                and previous_row["switch"] == "off"
+                and previous_row["last_error"] == "plugin_removed"
+            )
+            if retired and previous_row["pinned_by_env"] == self.states[plugin_id]["pinned_by_env"]:
+                continue
             async with self.store.write() as conn:
                 await conn.execute(
                     "UPDATE plugin SET switch='off',state='removed',pinned_by_env=?,"
                     "last_error='plugin_removed' WHERE id=?",
                     (self.states[plugin_id]["pinned_by_env"], plugin_id),
                 )
+                if retired:
+                    continue
                 await conn.execute(
                     "UPDATE job SET status='dead',lease_until=NULL,last_error='plugin_removed',"
                     "updated_at=? WHERE plugin_id=?",
@@ -807,6 +848,7 @@ class Host:
             for plugin_id, state in self.states.items()
         ):
             await self.enqueue_core("ai-routes", priority=5)
+        await repair_search_text(self.store)
         return self.catalog()
 
     def availability_reason(self, plugin_id):
@@ -1262,13 +1304,7 @@ class Host:
         self._wake.set()
 
     async def _reindex(self, conn, note_id):
-        await conn.execute(
-            "UPDATE note_fts SET extra=coalesce((SELECT group_concat(nt.text,' ') "
-            "FROM note_text nt JOIN plugin p ON p.id=nt.plugin_id WHERE nt.note_id=? "
-            "AND p.state='enabled'),'') WHERE rowid=(SELECT rowid FROM note WHERE "
-            "id=?)",
-            (note_id, note_id),
-        )
+        await refresh_extra(conn, note_id)
         self.store.emit("note.embed", note_id=note_id)
         await conn.execute("DELETE FROM embedding_note WHERE note_id=?", (note_id,))
 
@@ -1346,11 +1382,11 @@ class Host:
                     delay=3000 if event == "note.saved" else 0,
                 )
 
-    async def invoke_command(self, plugin_id, name, args=None, *, principal=None):
+    async def invoke_command(self, plugin_id, name, args=None, *, principal=None, details=False):
         if principal is not None and not principal.owner:
             raise ContextError("owner_required")
         return await self._invoke(
-            plugin_id, "command", name, args, principal=principal, vocabulary=True
+            plugin_id, "command", name, args, principal=principal, vocabulary=True, details=details
         )
 
     async def invoke_route(
@@ -1471,7 +1507,9 @@ class Host:
                 report()
             handle.cancel()
 
-    async def _invoke(self, plugin_id, kind, key, args, *, principal=None, vocabulary=False):
+    async def _invoke(
+        self, plugin_id, kind, key, args, *, principal=None, vocabulary=False, details=False
+    ):
         capture_note_id = None
         if kind == "command" and principal is not None and principal.owner:
             capture_note_id = (args or {}).get("note_id", (args or {}).get("id"))
@@ -1494,6 +1532,11 @@ class Host:
             raise
         ctx.check()
         if vocabulary and result is not None:
+            metadata = (
+                getattr(result, "api_metadata", {})
+                if self.catalog_metadata[plugin_id]["origin"] == "bundled"
+                else {}
+            )
             validate_output(
                 result,
                 command_feedback=kind == "command"
@@ -1504,24 +1547,19 @@ class Host:
                 joined_markdown=(plugin_id, kind, key) == ("translate", "command", "translate")
                 and self.catalog_metadata[plugin_id]["origin"] == "bundled",
             )
+            if (
+                details
+                and isinstance(result, dict)
+                and kind == "command"
+                and self.catalog_metadata[plugin_id]["origin"] == "bundled"
+            ):
+                result.update(ctx._response_details)
+            if metadata:
+                result = {**result, **metadata}
         return result
 
     async def _recover_expired(self, conn, now):
-        # Another PostgreSQL worker may still own a valid lease and receipt.
-        await conn.execute(
-            "DELETE FROM job WHERE status='running' AND (lease_until IS NULL OR lease_until<=?) "
-            "AND EXISTS (SELECT 1 FROM job q WHERE q.plugin_id=job.plugin_id "
-            "AND q.kind=job.kind AND ifnull(q.note_id,'')=ifnull(job.note_id,'') "
-            "AND (q.status='queued' OR (q.status='running' "
-            "AND (q.lease_until IS NULL OR q.lease_until<=?) "
-            "AND (q.updated_at,q.id)>(job.updated_at,job.id))))",
-            (now, now),
-        )
-        await conn.execute(
-            "UPDATE job SET status='queued',lease_until=NULL,run_receipt=NULL "
-            "WHERE status='running' AND (lease_until IS NULL OR lease_until<=?)",
-            (now,),
-        )
+        await job_queue.recover_expired(conn, now)
 
     async def start(self):
         async with self.store.write() as conn:
@@ -1568,39 +1606,9 @@ class Host:
             allowed.append("core")
         if not allowed:
             return None
-        marks = ",".join("?" for _ in allowed)
-        now = self.clock()
-        receipt = uuid.uuid4().hex
-        async with self.store.write() as conn:
-            if getattr(self.store, "backend", None) == "postgres":
-                await self._recover_expired(conn, now)
-            rows = await conn.execute_fetchall(
-                "WITH next AS MATERIALIZED (SELECT j.id,j.plugin_id,j.kind,j.priority FROM job j "  # noqa: S608
-                "LEFT JOIN plugin p ON p.id=j.plugin_id WHERE j.status='queued' "
-                "AND j.run_after<=? AND coalesce(j.last_error,'')!='plugin_removed' "
-                f"AND j.plugin_id IN ({marks}) "  # noqa: S608
-                "AND (j.plugin_id='core' OR p.state='enabled' "
-                "OR (p.state='waiting' AND j.kind='migrate')) "
-                "ORDER BY j.priority,j.run_after,j.id LIMIT 1) "
-                "UPDATE job SET status='running',lease_until=?,updated_at=?,run_receipt=? "
-                "WHERE id IN ("
-                "SELECT j.id FROM job j,next n WHERE j.id=n.id OR "
-                "(n.plugin_id='core' AND n.kind='embed' AND j.plugin_id='core' "
-                "AND j.kind='embed' AND j.status='queued' AND j.priority=n.priority "
-                "AND coalesce(j.last_error,'')!='plugin_removed' "
-                "AND j.run_after<=?) ORDER BY j.priority,j.run_after,j.id "
-                "LIMIT CASE WHEN (SELECT plugin_id='core' AND kind='embed' FROM next) "
-                "THEN ? ELSE 1 END) RETURNING *",
-                (
-                    now,
-                    *allowed,
-                    now + 300000,
-                    now,
-                    receipt,
-                    now,
-                    32 if self.vectors is not None else 1,
-                ),
-            )
+        rows = await job_queue.claim(
+            self.store, allowed, self.clock(), 32 if self.vectors is not None else 1
+        )
         if not rows:
             return None
         for row in rows:
@@ -1917,15 +1925,7 @@ class Host:
             raise ContextError("plugin_disabled")
 
     async def _delete_job(self, conn, row, *, running=False):
-        query = (
-            "DELETE FROM job WHERE id=? AND plugin_id=? AND run_receipt IS ? AND status='running'"
-            if running
-            else "DELETE FROM job WHERE id=? AND plugin_id=? AND run_receipt IS ?"
-        )
-        await conn.execute(
-            query,
-            (row["id"], row["plugin_id"], row.get("run_receipt")),
-        )
+        await job_queue.complete(conn, row, running=running)
 
     def _release_run(self, row):
         entry = self.running.get(row["id"])
@@ -2041,6 +2041,26 @@ class Host:
             )
 
     async def _schedules(self):
+        # Poll leases without rereading unchanged schedule receipts. Lifecycle
+        # and settings are part of the key, so edits take effect on the next wake.
+        signature = json.dumps(
+            [
+                self.core_schedules,
+                [
+                    (
+                        pid,
+                        manifest.get("contributes", {}).get("schedules", []),
+                        self.get_settings(pid),
+                    )
+                    for pid, manifest in self.manifests.items()
+                    if self.states[pid]["state"] == "enabled"
+                ],
+            ],
+            sort_keys=True,
+        )
+        cached = getattr(self, "_schedule_cache", None)
+        if cached and cached[0] == signature and self.clock() < cached[1]:
+            return cached[1]
         next_at = None
         for name, schedule in self.core_schedules.items():
             slot, upcoming = self._scheduled_slot(schedule, {}, self.clock())
@@ -2071,6 +2091,8 @@ class Host:
                 if last != slot:
                     await self._queue(plugin_id, "schedule:" + schedule["id"], {})
                     await self._internal_set(plugin_id, key, slot)
+        if next_at is not None:
+            self._schedule_cache = signature, next_at
         return next_at
 
     async def _loop(self):
@@ -2082,8 +2104,15 @@ class Host:
                 task = asyncio.create_task(self._run(row))
                 self.running[row["id"]] = (row["plugin_id"], task)
             async with self.store.read() as conn:
+                lease_deadline = (
+                    ", (SELECT min(coalesce(lease_until,0)) FROM job WHERE status='running')"
+                    if self.deadlines is not None
+                    else ""
+                )
                 rows = await conn.execute_fetchall(
-                    "SELECT min(j.run_after) FROM job j LEFT JOIN plugin p ON "
+                    "SELECT min(j.run_after)"  # noqa: S608
+                    + lease_deadline
+                    + " FROM job j LEFT JOIN plugin p ON "
                     "p.id=j.plugin_id WHERE j.status='queued' AND (j.plugin_id='core' OR "
                     "p.state='enabled' OR (p.state='waiting' AND j.kind='migrate'))"
                 )
@@ -2091,6 +2120,13 @@ class Host:
                 int(t) for t in [rows[0][0], next_schedule] if t is not None and t > self.clock()
             ]
             timeout = max(0, (min(future) - self.clock()) / 1000) if future else None
+            if self.deadlines is not None:
+                lease = rows[0][1]
+                if lease is not None:
+                    wait = max(0.1, (lease - self.clock()) / 1000)
+                    timeout = wait if timeout is None else min(wait, timeout)
+                await self.deadlines.wait(self._wake, timeout)
+                continue
             if getattr(self.store, "backend", None) == "postgres":
                 timeout = (
                     min(timeout, _PG_LEASE_POLL_SECONDS)

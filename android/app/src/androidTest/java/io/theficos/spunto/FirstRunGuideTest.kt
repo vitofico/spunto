@@ -1,6 +1,8 @@
 package io.theficos.spunto
 
 import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.test.espresso.Espresso
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -36,6 +38,21 @@ class FirstRunGuideTest {
   compose.onNodeWithText("Getting started · $number of 4").assertIsDisplayed()
  }
 
+ @Test fun systemBackDelegatesFromFirstStepAndKeepsAnUnfinishedGuideResumable() {
+  var exits=0
+  compose.setContent {SpuntoTheme {
+   BackHandler {exits++}
+   FirstRunGuideGate(FirstRunGuideStore(preferences),true,onStartWriting={}) {Text("Main screen")}
+  }}
+  Espresso.pressBack()
+  compose.runOnIdle {assertEquals(1,exits);assertFalse(FirstRunGuideStore(preferences).completed)}
+  nextStep(2)
+  Espresso.pressBack()
+  compose.onNodeWithText("Getting started · 1 of 4").assertIsDisplayed()
+  compose.runOnIdle {assertEquals(1,exits);assertFalse(FirstRunGuideStore(preferences).completed)}
+  Espresso.pressBack()
+  compose.runOnIdle {assertEquals(2,exits);assertFalse(FirstRunGuideStore(preferences).completed)}
+ }
  @Test fun skipPersistsAndANewGateDoesNotShowAgain() {
   val generation=mutableIntStateOf(0)
   compose.setContent {SpuntoTheme {key(generation.intValue) {

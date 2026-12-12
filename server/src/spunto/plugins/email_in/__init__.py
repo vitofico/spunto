@@ -9,6 +9,7 @@ from html.parser import HTMLParser
 from spunto.host import Ctx, Plugin
 from spunto.host.plugin import ContextError
 from spunto.net.imap import MailboxError
+from spunto.plugins import capture_operations as operations
 
 plugin = Plugin("email-in")
 
@@ -116,15 +117,26 @@ async def poll(ctx: Ctx):
                 raise MailboxError("imap_invalid_response")
             if item.get("error"):
                 error, delay = "email_message_too_large", 3_600_000
-                break  # Retain it for operator resolution; never truncate or lose words.
+                if not await operations.blocked(ctx, source, f"{validity}:{uid}", error):
+                    break  # Advance only after an explicit reviewed skip.
+                await ctx.storage.kv.set(
+                    "checkpoint", {"source": source, "uidvalidity": validity, "uid": uid}
+                )
+                after = uid
+                error, delay = None, 60_000
+                continue
             allowed = {value.casefold() for value in ctx.settings["allow_senders"]}
             try:
                 body = await ctx.to_thread(_message, item["raw"], allowed)
-            except ValueError, LookupError, UnicodeError, TypeError, KeyError:
+            except ValueError, LookupError, UnicodeError, TypeError, KeyError, MailboxError:
                 error, delay = "email_message_unsupported", 3_600_000
-                break
+                if not await operations.blocked(ctx, source, f"{validity}:{uid}", error):
+                    break
+                body = None
+                error, delay = None, 60_000
             if body is not None:
                 await ctx.notes.create(body, request_id=f"mail:{source}:{validity}:{uid}")
+                await operations.captured(ctx)
             after = uid
             await ctx.storage.kv.set(
                 "checkpoint", {"source": source, "uidvalidity": validity, "uid": uid}
@@ -135,5 +147,6 @@ async def poll(ctx: Ctx):
         if str(failure) != "creation_daily_limit":
             raise
         error, delay = "creation_daily_limit", 3_600_000
+    await operations.paused(ctx, error, delay)
     await ctx.report_status(error)
     await ctx.enqueue("poll", delay_ms=delay, priority=5)

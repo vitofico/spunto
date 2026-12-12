@@ -21,9 +21,14 @@ def test_cli_ai_reindex_drop_removes_retained_index_with_no_provider(
     key, descriptor = fingerprint(profile, 3)
     with closing(connect(path)) as conn:
         conn.execute(
-            "INSERT INTO embedding_model VALUES (?,?,?,?,0)", (key, profile.name, descriptor, 3)
+            "INSERT INTO embedding_model(model_key,profile,descriptor,dimension,created_at) "
+            "VALUES (?,?,?,?,0)",
+            (key, profile.name, descriptor, 3),
         )
-        conn.execute("INSERT INTO embedding_route VALUES (?,?,?)", (profile.name, key, key))
+        conn.execute(
+            "INSERT INTO embedding_route(profile,active_key,target_key) VALUES (?,?,?)",
+            (profile.name, key, key),
+        )
         conn.execute(f"CREATE VIRTUAL TABLE {table_name(key)} USING vec0(embedding float[3])")  # noqa: S608
         conn.execute("INSERT INTO meta(key,value) VALUES('active_embedding_index',?)", (key,))
     assert cli.main(["ai", "reindex", "--drop"]) == 0

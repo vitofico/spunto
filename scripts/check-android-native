@@ -67,7 +67,12 @@ for mode, required in expected.items():
 PYTHON
   exit 0
 fi
-scripts/dgradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+# Local SDK runs can reuse the same native Gradle cache as the JVM checks.
+runner=(scripts/dgradle)
+if [[ "${SPUNTO_NATIVE_SDK:-}" == 1 ]]; then
+  runner=(./gradlew --max-workers=2 --no-parallel --no-watch-fs)
+fi
+"${runner[@]}" --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
 # A disposable AVD can contain a debug build signed by another checkout. Reset
 # only these debug identities before installation; the release identity stays.
 for package in io.theficos.spunto.debug.test io.theficos.spunto.debug; do

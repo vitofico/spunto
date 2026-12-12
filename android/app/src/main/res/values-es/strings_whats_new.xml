@@ -13,4 +13,8 @@
     <string name="whats_new_plain_body">Elige el fondo liso en Apariencia para ocultar la ilustración detrás de tus notas.</string>
     <string name="whats_new_note_tools_title">Revisa cambios de agentes y encuentra las herramientas adecuadas</string>
     <string name="whats_new_note_tools_body">Compara lo que añadió o eliminó un agente antes de aceptar un cambio. Las herramientas más adecuadas aparecen en la nota. Abre las acciones de la nota para ver la lista completa.</string>
+    <string name="whats_new_writing_title">Continúa tu lista de tareas</string>
+    <string name="whats_new_writing_body">Pulsa Intro después de una tarea para añadir otra sin marcar. Pulsa Intro en un elemento vacío para terminar la lista.</string>
+    <string name="whats_new_search_title">Guarda una búsqueda para más tarde</string>
+    <string name="whats_new_search_body">Elige Guardar búsqueda para conservar el texto y las fechas en este teléfono. Puedes volver a abrirla en Búsquedas guardadas.</string>
 </resources>

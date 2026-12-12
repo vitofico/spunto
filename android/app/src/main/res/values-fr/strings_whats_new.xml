@@ -13,4 +13,8 @@
     <string name="whats_new_plain_body">Choisissez le fond uni dans Apparence pour masquer l’illustration derrière vos notes.</string>
     <string name="whats_new_note_tools_title">Vérifier les modifications des agents et trouver les bons outils</string>
     <string name="whats_new_note_tools_body">Comparez les ajouts et les suppressions d’un agent avant d’accepter une modification. Les outils les plus adaptés s’affichent sur la note. Ouvrez les actions de la note pour voir la liste complète.</string>
+    <string name="whats_new_writing_title">Poursuivez votre liste de tâches</string>
+    <string name="whats_new_writing_body">Appuyez sur Entrée après une tâche pour en ajouter une autre à cocher. Sur une ligne vide, appuyez sur Entrée pour terminer la liste.</string>
+    <string name="whats_new_search_title">Retrouvez une recherche</string>
+    <string name="whats_new_search_body">Choisissez « Enregistrer la recherche » pour garder le texte et les filtres de date sur ce téléphone. Retrouvez-les dans « Recherches enregistrées ».</string>
 </resources>

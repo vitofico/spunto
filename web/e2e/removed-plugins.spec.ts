@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { test, expect } from "@playwright/test";
+import { willSentence } from "../src/features/willSentence";
 import { signInOwner } from "./owner-session";
 
 // Intentional DeleteData acceptance needs its own freshly seeded volume per
@@ -27,6 +28,7 @@ type Card = {
   data_counts: Record<string, number>;
   data_size_bytes: number;
   plugins_rev?: number;
+  review_token?: string;
 };
 type Catalog = { plugins: Card[]; plugins_rev: number };
 const ids = ["browser-retained", "browser-locked", "browser-installed"];
@@ -86,6 +88,7 @@ test("packaged Removed cards retain metadata and notes while owner cleanup stays
   });
   expect([false, 0]).toContain(installed.pinned_by_env);
   expect(installed.granted).toEqual(installed.permissions);
+  expect(installed.review_token).toMatch(/^[a-f0-9]{64}$/);
   const retainedNotes = await Promise.all(
     [...ids.map((id) => seed.note_ids[id]), seed.owner_note_id].map(note),
   );
@@ -147,17 +150,17 @@ test("packaged Removed cards retain metadata and notes while owner cleanup stays
       name: `Enable ${installed.name}`,
       exact: true,
     });
+    await toggle.click();
+    const permissionDialog = page.getByRole("dialog");
+    for (const sentence of installed.permission_sentences)
+      await expect(
+        permissionDialog.getByText(willSentence(sentence), { exact: true }),
+      ).toBeVisible();
     const enabledReply = page.waitForResponse(
       (reply) =>
         reply.url().endsWith(`/plugins/${installed.id}/enable`) &&
         reply.request().method() === "POST",
     );
-    await toggle.click();
-    const permissionDialog = page.getByRole("dialog");
-    for (const sentence of installed.permission_sentences)
-      await expect(
-        permissionDialog.getByText(sentence, { exact: true }),
-      ).toBeVisible();
     await permissionDialog
       .getByRole("button", { name: "Turn on", exact: true })
       .click();
@@ -165,6 +168,7 @@ test("packaged Removed cards retain metadata and notes while owner cleanup stays
     expect(reply.status()).toBe(200);
     expect(reply.request().postDataJSON()).toEqual({
       permissions: installed.permissions,
+      review_token: installed.review_token,
     });
     const enabled = (await reply.json()) as Card;
     expect(enabled).toMatchObject({

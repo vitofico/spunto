@@ -68,9 +68,13 @@ internal fun searchCandidates(query:io.theficos.spunto.core.model.SearchQuery,fr
  val args=mutableListOf<Any?>()
  val sql=buildString {
   append("SELECT n.*")
-  if(query.expression!=null) append(",matchinfo(notes_fts,'pcnalx') AS info")
-  append(" FROM notes n")
-  if(query.expression!=null) append(" JOIN notes_fts ON n.rowid=notes_fts.rowid")
+  if(query.expression==null) append(" FROM notes n")
+  else {
+   // SQLite can otherwise scan the trash index first and rerun MATCH for each live note.
+   // CROSS JOIN fixes the loop order so each FTS hit needs just one rowid lookup.
+   append(",matchinfo(notes_fts,'pcnalx') AS info")
+   append(" FROM notes_fts CROSS JOIN notes n ON n.rowid=notes_fts.rowid")
+  }
   append(" WHERE n.trashed=0")
   query.expression?.let { append(" AND notes_fts MATCH ?");args+=it }
   fromInclusive?.let {append(" AND n.createdAt>=?");args+=it}
@@ -80,7 +84,7 @@ internal fun searchCandidates(query:io.theficos.spunto.core.model.SearchQuery,fr
    args+=key;args+=key
   }
   // The original stable sort used the table's rowid order to break complete ties.
-  if(query.expression==null) append(" ORDER BY n.updatedAt DESC,n.rowid") else append(" ORDER BY n.rowid")
+  if(query.expression==null) append(" ORDER BY n.updatedAt DESC,n.rowid") else append(" ORDER BY notes_fts.rowid")
  }
  return SimpleSQLiteQuery(sql,args.toTypedArray())
 }

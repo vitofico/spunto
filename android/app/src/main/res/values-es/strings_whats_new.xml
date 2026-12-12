@@ -17,4 +17,6 @@
     <string name="whats_new_writing_body">Pulsa Intro después de una tarea para añadir otra sin marcar. Pulsa Intro en un elemento vacío para terminar la lista.</string>
     <string name="whats_new_search_title">Guarda una búsqueda para más tarde</string>
     <string name="whats_new_search_body">Elige Guardar búsqueda para conservar el texto y las fechas en este teléfono. Puedes volver a abrirla en Búsquedas guardadas.</string>
+    <string name="whats_new_image_title">Crea imágenes en una nota</string>
+    <string name="whats_new_image_body">Elige Generar imagen, describe lo que quieres y revisa la vista previa. Puedes añadir una descripción o un pie de foto antes de insertarla. Se necesita un modelo de imágenes en tu servidor.</string>
 </resources>

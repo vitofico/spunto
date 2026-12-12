@@ -17,4 +17,6 @@
     <string name="whats_new_writing_body">Premi Invio dopo un’attività per aggiungerne una da completare. Premi Invio su una voce vuota per chiudere la lista.</string>
     <string name="whats_new_search_title">Ritrova le tue ricerche</string>
     <string name="whats_new_search_body">Scegli Salva ricerca per conservare sul telefono il testo e i filtri per data. La ritrovi in Ricerche salvate.</string>
+    <string name="whats_new_image_title">Crea immagini in una nota</string>
+    <string name="whats_new_image_body">Scegli Genera immagine, descrivi cosa vuoi e guarda l’anteprima. Puoi aggiungere una descrizione o una didascalia prima di inserire l’immagine. Serve un modello per le immagini sul server.</string>
 </resources>

@@ -1,0 +1,41 @@
+.form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-12);
+  overflow-wrap: anywhere;
+}
+.form :is(label, select, textarea, input) {
+  display: grid;
+  min-width: 0;
+  width: 100%;
+}
+.form label {
+  gap: var(--s-8);
+}
+.form :is(p, h2) {
+  margin: 0;
+}
+.form > button {
+  justify-self: start;
+}
+.form small {
+  color: var(--ink-2);
+}
+.disclosure {
+  padding: var(--s-12) var(--s-16);
+  background: var(--sunken);
+  border-radius: var(--r-12);
+  font: var(--t-meta) var(--f-sans);
+  color: var(--ink-2);
+}
+.disclosure p + p {
+  margin-top: var(--s-4);
+}
+.preview {
+  display: block;
+  width: 100%;
+  max-height: 38dvh;
+  object-fit: contain;
+  border-radius: var(--r-12);
+  background: var(--sunken);
+}

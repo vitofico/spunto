@@ -1,0 +1,1 @@
+Generate an image in a note with a compatible server. Choose a model, preview the result, add alt text or a caption and insert it when ready. Only the description goes to the image model.

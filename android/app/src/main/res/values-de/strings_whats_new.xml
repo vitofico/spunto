@@ -17,4 +17,6 @@
     <string name="whats_new_writing_body">Drücke nach einer Aufgabe die Eingabetaste, um eine neue, offene Aufgabe anzulegen. Drücke sie bei einem leeren Eintrag, um die Liste zu beenden.</string>
     <string name="whats_new_search_title">Speichere eine Suche für später</string>
     <string name="whats_new_search_body">Mit „Suche speichern“ behältst du Suchtext und Datumsfilter auf diesem Gerät. Unter „Gespeicherte Suchen“ kannst du die Suche wieder öffnen.</string>
+    <string name="whats_new_image_title">Bilder in einer Notiz erstellen</string>
+    <string name="whats_new_image_body">Wähle Bild generieren, beschreibe deine Idee und prüfe die Vorschau. Ergänze vor dem Einfügen eine Beschreibung oder Bildunterschrift. Dein Server benötigt ein Bildmodell.</string>
 </resources>

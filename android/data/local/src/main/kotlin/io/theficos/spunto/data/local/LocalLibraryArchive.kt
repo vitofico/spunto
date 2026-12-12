@@ -211,7 +211,7 @@ class LocalLibraryArchive(private val notes:NotesRepository,private val imageDir
   fun target(key:String,directory:File,suffix:String):File=targets.getOrPut(key) {directory.mkdirs();File(directory,"${UUID.randomUUID()}$suffix")}
   for(row in recordingRows) {target(row.text("localPath"),recordingDirectory,".ogg.partial");target(row.text("finalPath"),recordingDirectory,".ogg")}
   for(row in attachmentRows) target(row.text("localPath"),if(row.text("kind")=="recording") recordingDirectory else imageDirectory,if(row.text("kind")=="recording") ".ogg" else ".image")
-  for(row in staged.tables.getValue("draft_images")) target(row.text("localPath"),draftImageDirectory,".image")
+  for(row in staged.tables.getValue("draft_images")) target(row.text("localPath"),draftImageDirectory,if(row.text("localPath").endsWith(".inline.image")) ".inline.image" else ".image")
   try {
    for((key,file) in targets) {val source=staged.files.getValue(key);require(fileSha256(source)==staged.digest(key));require(!file.exists());written+=file;FileOutputStream(file).use {output ->source.inputStream().use {it.copyTo(output)};output.fd.sync()}}
    targets.values.mapNotNull {it.parentFile}.distinct().forEach(::syncRecordingDirectory)

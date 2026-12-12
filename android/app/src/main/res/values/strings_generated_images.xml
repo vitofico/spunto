@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="image_generate">Generate image</string>
+    <string name="image_prompt">Describe the image</string>
+    <string name="image_model">Image model</string>
+    <string name="image_default">Default image model</string>
+    <string name="image_set_default">Set as default image model</string>
+    <string name="image_disclosure">Only your prompt goes to %1$s. The note stays here.</string>
+    <string name="image_external">This service may process your prompt outside your network.</string>
+    <string name="image_generating">Generating image…</string>
+    <string name="image_preview">Generated image preview</string>
+    <string name="image_alt">Alt text (optional)</string>
+    <string name="image_caption">Caption (optional)</string>
+    <string name="image_insert">Insert image</string>
+    <string name="image_discard">Discard preview</string>
+    <string name="image_offline">Connect to your server to generate images.</string>
+    <string name="image_unconfigured">No image models are available. Ask the owner to configure one on the server.</string>
+    <string name="image_generation_failed">Image generation is unavailable on this server. Your note is unchanged.</string>
+    <string name="image_invalid">The returned image is invalid or too large.</string>
+    <string name="image_changed">The image model changed. Review the updated choices before sending again.</string>
+    <string name="image_quota">The image limit has been reached. Try again later.</string>
+    <string name="image_editor_changed">The note changed. Close the preview and reopen the editor.</string>
+    <string name="image_external_refused">External processing is disabled. Choose a local image model.</string>
+    <string name="image_missing_link">You deleted the image link. Insert the image again or remove it before saving.</string>
+</resources>

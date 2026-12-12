@@ -32,6 +32,7 @@ class Profile(BaseModel):
     embed_model: str | None = None
     transcribe_model: str | None = None
     vision_model: str | None = None
+    image_model: str | None = None
     embed_query_prefix: str = ""
     embed_document_prefix: str = ""
     embed_query_prefix_explicit: bool = Field(False, exclude=True, repr=False)
@@ -53,7 +54,7 @@ class Profile(BaseModel):
 
     def public(self):
         # Credentials in paths/query strings are disallowed at configuration time.
-        return self.model_dump()
+        return self.model_dump(exclude={"image_model"} if self.image_model is None else set())
 
     def with_model(self, capability, model):
         updates = {capability + "_model": model}
@@ -118,6 +119,14 @@ def load_profiles(value):
         if provider == "anthropic" and not key:
             raise OperatorError(prefix + "API_KEY or API_KEY_FILE is required for Anthropic.")
         models = {cap + "_model": read(cap.upper() + "_MODEL") for cap in CAPABILITIES}
+        image_model = read("IMAGE_MODEL")
+        if image_model and (
+            provider != "openai"
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}", image_model)
+        ):
+            raise OperatorError(
+                prefix + "IMAGE_MODEL requires an OpenAI-compatible image model ID."
+            )
         if provider == "anthropic" and (models["embed_model"] or models["transcribe_model"]):
             raise OperatorError(prefix + "PROVIDER does not serve embeddings or transcription.")
         default_query, default_document = embedding_prefixes(models["embed_model"])
@@ -143,6 +152,7 @@ def load_profiles(value):
                 base_url=base_url.rstrip("/"),
                 api_key=SecretStr(key or ""),
                 **models,
+                image_model=image_model,
                 embed_query_prefix=os.environ.get(prefix + "EMBED_QUERY_PREFIX", default_query),
                 embed_document_prefix=os.environ.get(
                     prefix + "EMBED_DOCUMENT_PREFIX", default_document

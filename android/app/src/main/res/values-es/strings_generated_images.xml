@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="image_generate">Generar imagen</string>
+    <string name="image_prompt">Describe la imagen</string>
+    <string name="image_model">Modelo de imágenes</string>
+    <string name="image_default">Modelo de imágenes predeterminado</string>
+    <string name="image_set_default">Usar como modelo de imágenes predeterminado</string>
+    <string name="image_disclosure">Solo se envía tu descripción a %1$s. La nota se queda aquí.</string>
+    <string name="image_external">Este servicio puede procesar tu descripción fuera de tu red.</string>
+    <string name="image_generating">Generando imagen…</string>
+    <string name="image_preview">Vista previa de la imagen generada</string>
+    <string name="image_alt">Texto alternativo (opcional)</string>
+    <string name="image_caption">Pie de foto (opcional)</string>
+    <string name="image_insert">Insertar imagen</string>
+    <string name="image_discard">Descartar vista previa</string>
+    <string name="image_offline">Conéctate a tu servidor para generar imágenes.</string>
+    <string name="image_unconfigured">No hay modelos de imágenes disponibles. Pide al propietario que configure uno en el servidor.</string>
+    <string name="image_generation_failed">La generación de imágenes no está disponible en este servidor. Tu nota sigue igual.</string>
+    <string name="image_invalid">La imagen recibida no es válida o es demasiado grande.</string>
+    <string name="image_changed">El modelo ha cambiado. Revisa las opciones actualizadas antes de volver a enviar.</string>
+    <string name="image_quota">Se ha alcanzado el límite de imágenes. Inténtalo más tarde.</string>
+    <string name="image_editor_changed">La nota ha cambiado. Cierra la vista previa y vuelve a abrir el editor.</string>
+    <string name="image_external_refused">El procesamiento externo está desactivado. Elige un modelo de imágenes local.</string>
+    <string name="image_missing_link">Has borrado el enlace de la imagen. Vuelve a insertarla o elimínala antes de guardar.</string>
+</resources>

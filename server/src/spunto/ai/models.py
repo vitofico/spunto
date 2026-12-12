@@ -77,7 +77,29 @@ def router_model(profile, row, name):
     return model
 
 
-async def inventory(profile, *, transport=None):
+def supports_endpoint(row, endpoint):
+    paths = row.get("supported_endpoints")
+    return isinstance(paths, list) and any(
+        isinstance(path, str) and path.removeprefix("/").removeprefix("v1/") == endpoint
+        for path in paths
+    )
+
+
+def image_endpoint(row, name, profile):
+    """Prefer advertised endpoints. Only infer known image IDs for plain catalogs."""
+    if "surfaces" in row:
+        surfaces = row["surfaces"]
+        return isinstance(surfaces, dict) and surfaces.get("images") == "raw"
+    if "supported_endpoints" in row:
+        return supports_endpoint(row, "images/generations")
+    return (
+        name == profile.image_model
+        or name in {"dall-e-2", "dall-e-3", "chatgpt-image-latest"}
+        or bool(re.fullmatch(r"gpt-image-[0-9]+(?:[.][0-9]+)?(?:-[a-zA-Z0-9-]+)?", name))
+    )
+
+
+async def inventory(profile, *, transport=None, images_only=False):
     quiet_provider_logs()
     key = profile.api_key.get_secret_value()
     headers = (
@@ -151,7 +173,11 @@ async def inventory(profile, *, transport=None):
 
         try:
             async with asyncio.timeout(20):
-                if profile.provider == "openai" and profile.base_url.endswith("/v1"):
+                if (
+                    not images_only
+                    and profile.provider == "openai"
+                    and profile.base_url.endswith("/v1")
+                ):
                     try:
                         models = await native()
                     except (
@@ -173,20 +199,43 @@ async def inventory(profile, *, transport=None):
                     rows = value.get("data")
                     if (
                         not isinstance(rows, list)
-                        or len(rows) > MAX_MODELS
+                        or (not images_only and len(rows) > MAX_MODELS)
                         or value.get("has_more")
                     ):
                         raise AIError("provider", "ai_inventory_unavailable")
                     models = []
                     router = value.get("svincolo")
+                    if (
+                        images_only
+                        and "svincolo" in value
+                        and (not isinstance(router, dict) or router.get("api_version") != 1)
+                    ):
+                        raise AIError("provider", "ai_inventory_unavailable")
                     for row in rows:
                         name = row.get("id") if isinstance(row, dict) else None
                         if not isinstance(name, str) or not MODEL_ID.fullmatch(name):
+                            raise AIError("provider", "ai_inventory_unavailable")
+                        if images_only and not image_endpoint(row, name, profile):
+                            continue
+                        if len(models) >= MAX_MODELS:
                             raise AIError("provider", "ai_inventory_unavailable")
                         if isinstance(router, dict) and router.get("api_version") == 1:
                             models.append(router_model(profile, row, name))
                             continue
                         caps = None
+                        if profile.provider == "openai" and image_endpoint(row, name, profile):
+                            # Do not offer a dedicated image model in the writing picker.
+                            caps = [
+                                cap
+                                for cap, endpoint in (
+                                    ("chat", "chat/completions"),
+                                    ("embed", "embeddings"),
+                                    ("transcribe", "audio/transcriptions"),
+                                    ("vision", None),
+                                )
+                                if name == getattr(profile, cap + "_model")
+                                or (endpoint and supports_endpoint(row, endpoint))
+                            ]
                         if profile.provider == "anthropic":
                             caps = ["chat"]
                             info = row.get("capabilities")

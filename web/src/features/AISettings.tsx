@@ -1,10 +1,10 @@
 import { AIUsageEstimate } from "./AIUsageEstimate";
 import { getLanguage, t, useLanguage } from "../lib/i18n";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Link } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
-import { useHosted } from "../lib/query";
+import { useHosted, useWorkspaceRole } from "../lib/query";
 import type {
   AIAllowanceAction,
   AICapability,
@@ -512,7 +512,13 @@ export function AIOffHint() {
     <>{t("aisettings.environment_setup")}</>
   );
 }
+const ImageSettings = lazy(() =>
+  import("./ImageGeneration").then((module) => ({
+    default: module.ImageSettings,
+  })),
+);
 export function AISettings() {
+  const role = useWorkspaceRole();
   useLanguage();
   const query = useAI();
   const client = useQueryClient();
@@ -656,6 +662,11 @@ export function AISettings() {
             </>
           )}
         </>
+      )}
+      {role === "owner" && ai?.can_manage !== false && (
+        <Suspense fallback={null}>
+          <ImageSettings />
+        </Suspense>
       )}
       {(query.error || check.error || reindex.error) && (
         <p role="alert" className="error">

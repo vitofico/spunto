@@ -1967,3 +1967,53 @@ async def test_share_and_inbox_pages_honor_expiry(hosted):
         "unread_count"
     ] == 2
     assert len((await client.get("/api/v1/shared-notes", headers=recipient)).json()["notes"]) == 2
+
+
+async def test_image_preview_shared_space_roles_and_allowance(hosted):
+    from test_ai_image_previews import PATH, Studio
+
+    from spunto.ai.profiles import Profile
+
+    client, manager, (alice, bob, carol), settings = hosted
+    provider = Studio()
+    settings.ai_profiles = {"studio": Profile(name="studio", base_url="http://localhost/v1")}
+    response = await client.post(
+        "/api/v1/workspaces", headers=headers(alice), json={"name": "Drawing studio"}
+    )
+    assert response.status_code == 201
+    space = response.json()["id"]
+    owner, editor, viewer = (headers(user, space) for user in (alice, bob, carol))
+    for user, role in ((bob, "editor"), (carol, "viewer")):
+        result = await client.post(
+            f"/api/v1/workspaces/{space}/members",
+            headers=owner,
+            json={"user_id": user["account"]["id"], "role": role},
+        )
+        assert result.status_code == 200
+    gateway = manager._runtimes[space].ai
+    gateway.transport = httpx.MockTransport(provider)
+    assert (await client.get(PATH, headers=viewer)).status_code == 403
+    available = await client.get(PATH, headers=editor)
+    assert available.status_code == 200, available.text
+    assert not available.json()["can_manage"]
+    (route,) = available.json()["models"]
+    body = {key: route[key] for key in ("profile", "model", "revision")}
+    assert (await client.put(PATH, headers=editor, json=body)).status_code == 403
+    assert (await client.put(PATH, headers=owner, json=body)).status_code == 200
+    assert (await client.get(PATH, headers=editor)).json()["default"] == {
+        "profile": "studio",
+        "model": "draw",
+    }
+    await client.get("/api/v1/ai", headers=headers(bob))
+    manager._runtimes[bob["workspace"]["id"]].ai.transport = httpx.MockTransport(provider)
+    assert (await client.get(PATH, headers=headers(bob))).json()["default"] is None
+    preview = {**body, "prompt": "A quiet harbor"}
+    assert (await client.post(PATH, headers=viewer, json=preview)).status_code == 403
+    assert not provider.calls
+    result = await client.post(PATH, headers=editor, json=preview)
+    assert result.status_code == 200, result.text
+    assert result.headers["content-type"] == "image/png"
+    assert gateway.quota.user_id == alice["account"]["id"]
+    quota = await gateway.quota.status()
+    assert next(item["used"] for item in quota["actions"] if item["action"] == "chat") == 1
+    assert len(provider.calls) == 1

@@ -834,6 +834,41 @@
         "title": "Flags",
         "type": "object"
       },
+      "GenerateImage": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$",
+            "title": "Model",
+            "type": "string"
+          },
+          "profile": {
+            "pattern": "^[a-z][a-z0-9_]{0,23}$",
+            "title": "Profile",
+            "type": "string"
+          },
+          "prompt": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Prompt",
+            "type": "string"
+          },
+          "revision": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile",
+          "model",
+          "revision",
+          "prompt"
+        ],
+        "title": "GenerateImage",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -845,6 +880,33 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "ImageChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$",
+            "title": "Model",
+            "type": "string"
+          },
+          "profile": {
+            "pattern": "^[a-z][a-z0-9_]{0,23}$",
+            "title": "Profile",
+            "type": "string"
+          },
+          "revision": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile",
+          "model",
+          "revision"
+        ],
+        "title": "ImageChoice",
         "type": "object"
       },
       "Impact": {
@@ -2907,6 +2969,105 @@
           }
         },
         "summary": "Estimate"
+      }
+    },
+    "/api/v1/ai/images": {
+      "get": {
+        "operationId": "image_models_api_v1_ai_images_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Image Models"
+      },
+      "post": {
+        "operationId": "generate_image_api_v1_ai_images_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateImage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Generate Image"
+      },
+      "put": {
+        "operationId": "select_image_api_v1_ai_images_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImageChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Select Image"
       }
     },
     "/api/v1/ai/models": {

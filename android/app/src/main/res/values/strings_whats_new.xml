@@ -17,4 +17,6 @@
     <string name="whats_new_writing_body">Press Enter after a task to start an unchecked one. Press Enter on an empty item to finish the list.</string>
     <string name="whats_new_search_title">Save a search for later</string>
     <string name="whats_new_search_body">Choose Save search to keep a query and its date filters on this phone. Reopen it from Saved searches.</string>
+    <string name="whats_new_image_title">Create images in a note</string>
+    <string name="whats_new_image_body">Choose Generate image, describe what you want and preview the result. Add a description or caption before inserting it. Requires an image model on your server.</string>
 </resources>

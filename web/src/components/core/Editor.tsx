@@ -9,13 +9,14 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { api, useLabels } from "../../lib";
+import { api, useLabels, useOwner, useWorkspaceRole } from "../../lib";
 import { formatShortcut } from "../../lib/platform";
 import { Icon } from "./Icon";
 import { useLabelPopup } from "./useLabelPopup";
 import { SlashCommands } from "../../features/Slots";
 import type { WritingScope } from "./WritingTray";
 
+const ImageGeneration = lazy(() => import("../../features/ImageGeneration"));
 const Templates = lazy(() => import("./Templates"));
 const DraftWriting = lazy(() => import("./WritingTray"));
 export function activeLabel(body: string, caret: number) {
@@ -277,43 +278,53 @@ export function Editor({
       start + path.length + 2,
     );
   }
-  async function attach(image: File) {
+  async function insertAttachment(
+    image: File,
+    signal: AbortSignal,
+    format?: (snippet: string) => string,
+  ) {
     const field = input.current;
-    if (!field || !upload) return;
+    if (!field || !upload) throw new DOMException("Aborted", "AbortError");
+    const epoch = uploadEpoch.current;
+    const original = field.value;
+    const originalStart = field.selectionStart;
+    const originalEnd = field.selectionEnd;
+    const { snippet } = await upload(image, signal);
+    if (
+      epoch !== uploadEpoch.current ||
+      signal.aborted ||
+      input.current !== field
+    )
+      throw new DOMException("Aborted", "AbortError");
+    const { value, selectionStart, selectionEnd, selectionDirection } = field;
+    // If the writer has moved on, attach at the end and leave their selection alone.
+    const at =
+      value === original &&
+      selectionStart === originalStart &&
+      selectionEnd === originalEnd
+        ? selectionEnd
+        : value.length;
+    const before = value.slice(0, at);
+    const after = value.slice(at);
+    const lead = before && !before.endsWith("\n") ? "\n" : "";
+    const tail = after && !after.startsWith("\n") ? "\n" : "";
+    writeText(
+      before + lead + (format ? format(snippet) : snippet) + tail + after,
+      selectionStart,
+      selectionEnd,
+      selectionDirection,
+    );
+  }
+  async function attach(image: File) {
+    if (!input.current || !upload) return;
     const epoch = uploadEpoch.current;
     const uploadId = ++uploadSerial.current;
     const controller = new AbortController();
     pendingUploads.current.set(uploadId, controller);
     setUploads((items) => [...items, { id: uploadId, name: image.name }]);
-    const original = field.value;
-    const originalStart = field.selectionStart;
-    const originalEnd = field.selectionEnd;
     setUploadError(null);
     try {
-      const { snippet } = await upload(image, controller.signal);
-      if (
-        epoch !== uploadEpoch.current ||
-        !pendingUploads.current.has(uploadId)
-      )
-        return;
-      const { value, selectionStart, selectionEnd, selectionDirection } = field;
-      // If the writer has moved on, attach at the end and leave their selection alone.
-      const at =
-        value === original &&
-        selectionStart === originalStart &&
-        selectionEnd === originalEnd
-          ? selectionEnd
-          : value.length;
-      const before = value.slice(0, at);
-      const after = value.slice(at);
-      const lead = before && !before.endsWith("\n") ? "\n" : "";
-      const tail = after && !after.startsWith("\n") ? "\n" : "";
-      writeText(
-        before + lead + snippet + tail + after,
-        selectionStart,
-        selectionEnd,
-        selectionDirection,
-      );
+      await insertAttachment(image, controller.signal);
     } catch (error) {
       if (epoch === uploadEpoch.current && pendingUploads.current.has(uploadId))
         setUploadError(
@@ -329,6 +340,19 @@ export function Editor({
   const writingButton = writingScope && (
     <span className="writing-anchor" ref={setWritingAnchor} />
   );
+  const owner = useOwner();
+  const role = useWorkspaceRole();
+  const imageScope =
+    upload &&
+    writingScope &&
+    owner &&
+    role !== "viewer" &&
+    !privateCapture &&
+    !saveDisabled
+      ? JSON.stringify([owner, writingScope.key])
+      : null;
+  const [imageOpen, setImageOpen] = useState<string | null>(null);
+  useEffect(() => setImageOpen(null), [imageScope]);
   const [patterns, setPatterns] = useState(false);
   const toolbar = (
     <div className="composer-tools">
@@ -368,6 +392,20 @@ export function Editor({
         >
           {t("template.title")}
         </button>
+        {imageScope && (
+          <button
+            className="button"
+            type="button"
+            aria-haspopup="dialog"
+            disabled={uploads.length > 0}
+            onClick={() => {
+              setDismissed(true);
+              setImageOpen(imageScope);
+            }}
+          >
+            {t("images.title")}
+          </button>
+        )}
         {upload && (
           <>
             <button
@@ -495,6 +533,15 @@ export function Editor({
         />
       </div>
       {toolbar}
+      {imageScope && imageOpen === imageScope && (
+        <Suspense fallback={<p role="status">{t("app.opening")}</p>}>
+          <ImageGeneration
+            opener={input.current}
+            onClose={() => setImageOpen(null)}
+            insert={insertAttachment}
+          />
+        </Suspense>
+      )}
       {patterns && (
         <Suspense fallback={null}>
           <Templates

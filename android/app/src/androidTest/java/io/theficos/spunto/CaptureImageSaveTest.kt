@@ -33,7 +33,11 @@ class CaptureImageSaveTest {
  @Test fun imageOnlyCaptureRestoresAfterReopeningAndSavesTheNote()=capture("",1,reopen=true)
  @Test fun textAndImagesCloseOnlyAfterTheWholeCaptureCommits()=capture("Synthetic quick capture",2)
  @Test fun removingTheMiddlePhotoPreservesTheOtherTwoAcrossReopen()=capture("Synthetic selected photos",2,reopen=true,removeMiddle=true)
- private fun capture(body:String,count:Int,reopen:Boolean=false,removeMiddle:Boolean=false) {
+ @Test fun erasingGeneratedMarkdownRequiresRestoringOrRemovingTheThumbnailBeforeSave() {
+  val id=java.util.UUID.randomUUID().toString()
+  capture("![]([image:$id])",1,generatedId=id)
+ }
+ private fun capture(body:String,count:Int,reopen:Boolean=false,removeMiddle:Boolean=false,generatedId:String?=null) {
   val context=InstrumentationRegistry.getInstrumentation().targetContext
   check(context.packageName=="io.theficos.spunto.debug")
   val model=SpuntoViewModel(context.applicationContext as SpuntoApplication)
@@ -53,6 +57,12 @@ class CaptureImageSaveTest {
   }
   val owner=object:ActivityResultRegistryOwner {override val activityResultRegistry=registry}
   try {
+   if(generatedId!=null) runBlocking {
+    authority.requireCurrent()
+    val lease=model.repository.beginEditor(null,key)
+    model.container.draftImageStore.insertGenerated(model.repository.editorWrite(lease,body),null,generatedId,"image/png",source.readBytes()) {}
+    model.repository.abandonEditor(lease)
+   }
    compose.setContent {SpuntoTheme {CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {Column {
     SideEffect {assertSame("Capture composition must apply on the Android main thread.",Looper.getMainLooper(),Looper.myLooper())}
     if(mounted.value) Composer(model,initial=body,draftId=key,autoFocus=false,onPlainCaptureSaved={id ->
@@ -79,7 +89,16 @@ class CaptureImageSaveTest {
    compose.waitUntil(10_000) {compose.onAllNodes(hasContentDescription(add) and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
    compose.onNodeWithContentDescription(text).assertTextEquals(body)
    // Exercise the matched accessible actions without depending on keyboard animation coordinates.
-   repeat(count+if(removeMiddle) 1 else 0) {index ->
+   if(generatedId!=null) {
+    val attached=context.resources.getQuantityString(R.plurals.core_images_to_attach,1,1)
+    compose.waitUntil(10_000) {compose.onAllNodesWithText(attached).fetchSemanticsNodes().size==1}
+    compose.onNodeWithContentDescription(text).performTextReplacement("")
+    compose.onNodeWithText(attached).assertDoesNotExist()
+    compose.onNodeWithText(save).assertIsNotEnabled()
+    compose.onNodeWithText(context.getString(R.string.image_missing_link)).assertExists()
+    compose.onNodeWithText(context.getString(R.string.image_insert)).performSemanticsAction(SemanticsActions.OnClick)
+    compose.onNodeWithContentDescription(text).assertTextEquals(body)
+   } else repeat(count+if(removeMiddle) 1 else 0) {index ->
     compose.onNodeWithContentDescription(add).performSemanticsAction(SemanticsActions.OnClick)
     val attached=context.resources.getQuantityString(R.plurals.core_images_to_attach,index+1,index+1)
     // Compose can be idle while the picker copy is still running on Dispatchers.IO.

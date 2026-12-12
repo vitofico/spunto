@@ -17,4 +17,6 @@
     <string name="whats_new_writing_body">Appuyez sur Entrée après une tâche pour en ajouter une autre à cocher. Sur une ligne vide, appuyez sur Entrée pour terminer la liste.</string>
     <string name="whats_new_search_title">Retrouvez une recherche</string>
     <string name="whats_new_search_body">Choisissez « Enregistrer la recherche » pour garder le texte et les filtres de date sur ce téléphone. Retrouvez-les dans « Recherches enregistrées ».</string>
+    <string name="whats_new_image_title">Créez des images dans une note</string>
+    <string name="whats_new_image_body">Choisissez Générer une image, décrivez votre idée et vérifiez l’aperçu. Ajoutez une description ou une légende avant l’insertion. Un modèle d’image est nécessaire sur votre serveur.</string>
 </resources>

@@ -205,7 +205,7 @@ on the first of each month in UTC:
 |---|---|---|---|
 | `labels` | One auto-labelling run | 100 | 2,000 |
 | `ask` | One Ask question | 20 | 300 |
-| `chat` | One action of any other AI plugin | 50 | 1,000 |
+| `chat` | One generated image preview or other AI plugin action | 50 | 1,000 |
 | `vision` | One image read | 10 | 200 |
 | `transcribe` | One transcription | 10 | 100 |
 | `embed` | One embedding request for search | unlimited | unlimited |

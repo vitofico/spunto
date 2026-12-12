@@ -178,6 +178,7 @@ export interface RequestOptions {
   signal?: AbortSignal;
   workspace?: boolean;
   identity?: boolean;
+  responseType?: "blob";
 }
 export interface PairingCode {
   code: string;
@@ -237,7 +238,9 @@ export async function request<T = unknown>(
     const value =
       response.status === 204
         ? (undefined as T)
-        : (normalizeWire(await response.json()) as T);
+        : options.responseType === "blob"
+          ? ((await response.blob()) as T)
+          : (normalizeWire(await response.json()) as T);
     assertCurrentRequest(generation);
     return value;
   } catch (error) {

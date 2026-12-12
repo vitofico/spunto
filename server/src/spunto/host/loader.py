@@ -16,6 +16,30 @@ from spunto.host.manifest import ManifestError, read_manifest
 ENTRY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*\Z")
 
 
+PIN_FILE = ".spunto-pin.sha256"
+
+
+def package_digest(directory: Path) -> str:
+    """Hash trusted package content deterministically; ignore caches and the pin itself."""
+    digest = hashlib.sha256()
+    total = 0
+    for path in sorted(directory.rglob("*")):
+        relative = path.relative_to(directory)
+        if any(part == "__pycache__" or part.startswith(".") for part in relative.parts):
+            continue
+        if path.is_symlink():
+            raise ManifestError("operator package cannot contain symbolic links")
+        if not path.is_file() or path.suffix in {".pyc", ".pyo"}:
+            continue
+        total += path.stat().st_size
+        if total > 20_000_000:
+            raise ManifestError("operator package exceeds 20 MB")
+        digest.update(relative.as_posix().encode() + b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
 @dataclass
 class Source:
     identity: str
@@ -24,6 +48,8 @@ class Source:
     entry: str | None = None
     error: str | None = None
     source_kind: str = "unknown"
+    digest: str | None = None
+    pinned_digest: str | None = None
 
     @property
     def origin(self):
@@ -34,10 +60,13 @@ class Source:
         return "unknown"
 
     def load(self, entry):
+        if self.digest is not None and package_digest(self.path) != self.digest:
+            raise ManifestError("operator package changed since discovery; review it again")
         module, name = entry.split(":")
         if self.local:
             namespace = (
-                "_spunto_operator_" + hashlib.sha256(self.identity.encode()).hexdigest()[:24]
+                "_spunto_operator_"
+                + hashlib.sha256(f"{self.identity}:{self.digest}".encode()).hexdigest()[:24]
             )
             if namespace not in sys.modules:
                 package = ModuleType(namespace)
@@ -169,6 +198,18 @@ def discover(settings):
             if source.entry is not None:
                 if value["kind"] != "server" or value.get("entry") != source.entry:
                     raise ManifestError("entry point does not match its sidecar manifest")
+            if source.origin == "operator":
+                source.digest = package_digest(source.path)
+                pin = source.path / PIN_FILE
+                if pin.exists():
+                    if pin.is_symlink() or not pin.is_file() or pin.stat().st_size > 65:
+                        raise ManifestError("operator package pin must be a SHA-256 digest")
+                    value_pin = pin.read_text().strip()
+                    if not re.fullmatch(r"[0-9a-f]{64}", value_pin):
+                        raise ManifestError("operator package pin must be a SHA-256 digest")
+                    source.pinned_digest = value_pin
+                    if source.pinned_digest != source.digest:
+                        raise ManifestError("operator package digest differs from its pin")
             if value["id"] in reserved:
                 raise ManifestError("plugin ID conflicts with an already installed plugin")
             reserved.add(value["id"])

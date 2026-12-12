@@ -158,6 +158,17 @@ async function fixture(
         plugins: [
           askPlugin,
           {
+            id: "semantic-search",
+            name: "Semantic search",
+            version: "1.0.0",
+            kind: "server",
+            state: "enabled",
+            permissions: ["ai.embed"],
+            contributes: {
+              search_source: { title: "Similar meaning", route: "search" },
+            },
+          },
+          {
             ...ask,
             id: "related",
             name: "Related",
@@ -585,10 +596,20 @@ test("keyword results render before hybrid replaces the list", async ({
   page,
 }) => {
   const state = await fixture(page);
+  const modes: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (
+      url.pathname === "/api/v1/search" &&
+      url.searchParams.get("q") === "coffee"
+    )
+      modes.push(url.searchParams.get("mode") ?? "keyword");
+  });
   await page.goto("/search?q=coffee");
   const keyword = page.getByRole("link", { name: "Coffee", exact: true });
   await expect(keyword.locator("mark")).toHaveText("Coffee");
   await expect(page.locator(".search-excerpt")).toHaveText("in Rome");
+  await expect.poll(() => modes.slice().sort()).toEqual(["hybrid", "keyword"]);
   state.releaseHybrid();
   await expect(
     page.getByRole("link", { name: "Caffè", exact: true }),

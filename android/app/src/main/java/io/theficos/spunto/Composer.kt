@@ -31,6 +31,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontStyle
@@ -63,7 +64,7 @@ import kotlinx.coroutines.flow.flowOf
 @Composable fun Composer(model:SpuntoViewModel,id:String="capture",initial:String="",draftId:String=id,autoFocus:Boolean=true,autoDictate:Boolean=false,canSaveEmpty:Boolean=false,onTextChanged:(String)->Unit={},onFinishReady:((suspend ()->Unit)?)->Unit={},allowVoiceCapture:Boolean=draftId=="capture" || id!="capture",onPlainCaptureSaved:((String)->Unit)?=null,onRecordingSaved:suspend (String)->Unit={},startNewParagraph:Boolean=false,showSaveAction:Boolean=true,boxed:Boolean=id=="capture",tools:Boolean=true,compact:Boolean=false,placeholder:String?=null,trailing:(@Composable ()->Unit)?=null,caret:Int?=null,focusCapture:Boolean=false,onCaptureFocused:()->Unit={},onExpandCapture:(()->Unit)?=null,captureExpanded:Boolean=false,
  captureMinimized:Boolean=false,onMinimizeCapture:(()->Unit)?=null,onOpenCapture:()->Unit={},
  captureProgress:State<Float>?=null,openDockHeight:Dp=0.dp,onOpenDockHeightChanged:(Dp)->Unit={},onCaptureEngagementChanged:(Boolean)->Unit={},
- modifier:Modifier=Modifier,allowNoteWriting:Boolean=false,allowQuickWriting:Boolean=false,onSave:suspend (String)->Unit) {
+ modifier:Modifier=Modifier,allowNoteWriting:Boolean=false,allowQuickWriting:Boolean=false,existingPrivate:Boolean=false,onSave:suspend (String)->Unit) {
  val captureDock=onExpandCapture!=null
  val collapsedDock=captureDock && !captureExpanded
  val dockProgress=if(collapsedDock) captureProgress ?: rememberQuickCaptureProgress(captureMinimized) else null
@@ -82,6 +83,7 @@ import kotlinx.coroutines.flow.flowOf
  val pendingRecording=journal.firstOrNull {it.id==(recoveredId?:recording.id) && it.state in setOf("ready","recoverable")}
  val recoveries=journal.filter {it.draftId==draftId && it.id!=recording.id && it.id!=recoveredId && it.state in setOf("ready","recoverable","interrupted")}
  val context=LocalContext.current
+ val speechLocale=LocalConfiguration.current.locales[0]
  val view=LocalView.current
  val window=LocalWindowInfo.current
  val scope=rememberCoroutineScope()
@@ -96,6 +98,8 @@ import kotlinx.coroutines.flow.flowOf
  val images by remember(imageStore,draftId) {imageStore?.observe(draftId) ?: flowOf(emptyList<DraftImageEntity>())}.collectAsState(initial=null)
  val imageCount=images.orEmpty().size
  var imageBusy by remember(id,draftId) {mutableStateOf(false)}
+ var imageImport by remember(id,draftId) {mutableStateOf<Job?>(null)}
+ val latestImageImport by rememberUpdatedState(imageImport)
  val canWrite by model.workspaceCanWrite.collectAsState()
  var committed by remember(id,draftId) { mutableStateOf(initial) }
  var saving by remember(id,draftId) { mutableStateOf(false) }
@@ -112,11 +116,15 @@ import kotlinx.coroutines.flow.flowOf
  val labelCounts by model.labels.collectAsState()
  val focus=remember { FocusRequester() }
  val preferences=model.container.preferences
- var language by remember { mutableStateOf(preferences.getString("dictation-language",if(java.util.Locale.getDefault().language=="it") "it-IT" else "en-US")!!) }
  val device=remember { DeviceSpeechPreferences(context) }
- val deviceSettings by device.settings.collectAsState(SpeechPreferences())
- val online=deviceSettings.onlineConsent
- LaunchedEffect(deviceSettings.language) { language=deviceSettings.language }
+ val deviceSettings:SpeechPreferences? by device.settings.collectAsState(initial=null)
+ var language by remember { mutableStateOf(defaultSpokenLanguage()) }
+ LaunchedEffect(deviceSettings?.language) {deviceSettings?.let {language=it.language}}
+ var launchHandled by rememberSaveable(id,draftId) {mutableStateOf(false)}
+ var unavailableVoice by remember {mutableStateOf(false)}
+ var downloadState by remember(language) {mutableStateOf<LanguageAvailability?>(null)}
+ var downloading by remember(language) {mutableStateOf(false)}
+ var speechOwnsSelection by remember(id,draftId) {mutableStateOf(false)}
  val manifest=model.manifest.collectAsState().value
  val catalog=model.catalog.collectAsState().value
  val workspaceOwner by model.workspaceIsOwner.collectAsState()
@@ -125,7 +133,12 @@ import kotlinx.coroutines.flow.flowOf
  var decision by remember(id,draftId) {mutableStateOf<DecisionJournal?>(null)}
  var captureGeneration by remember(id,draftId) {mutableIntStateOf(0)}
  var toolTray by remember(editorLease,captureGeneration) {mutableStateOf<ComposerToolTray?>(null)}
- var previousDecision by remember(id,draftId,captureGeneration) {mutableStateOf(DecisionJournal())}
+ var privateCapture by remember(id,draftId) {mutableStateOf(false)}
+ var undo by remember(editorLease,captureGeneration) {mutableStateOf<UndoEdit?>(null)}
+ var restoredDraft by remember(id,draftId) {mutableStateOf(false)}
+ LaunchedEffect(restoredDraft) {if(restoredDraft) {delay(3500);restoredDraft=false}}
+ var choosingLink by remember(editorLease) {mutableStateOf(false)}
+ LaunchedEffect(manifest) {if(!model.container.manifest.enabled("links")) choosingLink=false}
  val canEditDecision=ready && canWrite && !saving && !closing
  fun updateDecision(changed:DecisionJournal?) {
   saved=false;ownerRevision++;lease.decisionJournal=changed;decision=changed
@@ -133,8 +146,9 @@ import kotlinx.coroutines.flow.flowOf
  val decisionToggle:@Composable ()->Unit={
   DecisionCaptureToggle(decision,decisionAvailable,canEditDecision) {
    val selected=decision
-   if(selected==null) updateDecision(previousDecision)
-   else {previousDecision=selected;updateDecision(null)}
+   val previous=lease.disabledDecision
+   lease.disabledDecision=selected
+   updateDecision(if(selected==null) previous ?: DecisionJournal() else null)
   }
  }
  if(captureExpanded && plainCapture && (decisionAvailable || decision!=null) && LocalTopBar.current!=null) {
@@ -145,13 +159,29 @@ import kotlinx.coroutines.flow.flowOf
  SideEffect {voice.policy(voiceFacts)}
  LaunchedEffect(Unit) {model.container.recordingRecovery.await()}
  val dictationEnabled=model.container.manifest.enabled("dictation")
- val mic=dictationEnabled && PlatformSpeechEngine.available(context,online)
+ val online=deviceSettings?.onlineConsent==true && !privateCapture && !existingPrivate
+ val mic=dictationEnabled && deviceSettings!=null && PlatformSpeechEngine.available(context,online)
  var sessionHolder by remember { mutableStateOf<DictationSession?>(null) }
  val session=remember(id,draftId) { DictationSession(scope,{PlatformSpeechEngine(context)},PlatformAudioFocus(context) { sessionHolder?.stopAndKeep() },{text -> val write=model.repository.editorWrite(lease,text);model.container.scope.launch { model.repository.persistEditor(write) } },{code -> model.task { model.repository.record("dictation",code.toString()) } }).also { sessionHolder=it } }
  val dictation by session.state.collectAsState()
+ // Scope a pack request to the language and failed session. Leaving the notice
+ // or switching languages cancels the waiter before it can clear another notice.
+ LaunchedEffect(language,dictation.phase,dictation.language,downloading) {
+  if(!downloading) return@LaunchedEffect
+  try {
+   if(dictation.phase!=DictationPhase.NeedsLanguage) return@LaunchedEffect
+   val tag=dictation.language.takeIf {it in spokenLanguageTags} ?: return@LaunchedEffect
+   val result=PlatformSpeechEngine.download(context,tag)
+   if(session.state.value.phase==DictationPhase.NeedsLanguage && session.state.value.language==tag) {
+    downloadState=result
+    if(result==LanguageAvailability.Ready) session.clearNotice()
+   }
+  } finally {downloading=false}
+ }
  var preparation by remember { mutableStateOf<Job?>(null) }
- val latestEnabled by rememberUpdatedState(dictationEnabled)
- LaunchedEffect(dictationEnabled) { if(!dictationEnabled) { preparation?.cancel();session.stopAndKeep() } }
+ val latestEnabled by rememberUpdatedState(mic)
+ val latestOnline by rememberUpdatedState(online)
+ LaunchedEffect(mic) { if(!mic) { preparation?.cancel();session.stopAndKeep() } }
  var autoAvailable by remember { mutableStateOf(false) }
  var wordsBefore by remember { mutableStateOf(0) }
  var previousPhase by remember { mutableStateOf(DictationPhase.Idle) }
@@ -160,6 +190,9 @@ import kotlinx.coroutines.flow.flowOf
  fun start() {
   if(startingVoice || voice.hasSession || pendingRecording!=null) return
   saved=false
+  unavailableVoice=false
+  downloadState=null
+  speechOwnsSelection=true
   dictationInitial=value.text
   keyboard?.hide()
   val manager=context.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
@@ -170,9 +203,9 @@ import kotlinx.coroutines.flow.flowOf
    val capability=async { PlatformSpeechEngine.supportsAuto(context) }
    if(selected=="auto") autoAvailable=capability.await()
    if(!latestEnabled) return@launch
-   if(manager.isTouchExplorationEnabled) { view.announceForAccessibility(context.getString(R.string.core_listening_language,if(selected=="it-IT") context.getString(R.string.core_italian) else if(selected=="auto") context.getString(R.string.core_italian_english) else context.getString(R.string.core_english)));delay(800) }
+   if(manager.isTouchExplorationEnabled) { view.announceForAccessibility(context.getString(R.string.core_listening_language,languageName(context,selected)));delay(800) }
    if(!latestEnabled) return@launch
-   session.start(value.text,value.selection.start,value.selection.end,if(selected=="auto") "it-IT" else selected,ContextCompat.checkSelfPermission(context,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED,SpeechOptions(online=online && !PlatformSpeechEngine.onDeviceAvailable(context),auto=selected=="auto" && autoAvailable))
+   session.start(value.text,value.selection.start,value.selection.end,recordingSpeechLanguage(selected,speechLocale),ContextCompat.checkSelfPermission(context,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED,SpeechOptions(online=latestOnline && !PlatformSpeechEngine.onDeviceAvailable(context),auto=selected=="auto" && autoAvailable))
    if(selected!="auto") autoAvailable=capability.await()
   }
  }
@@ -183,7 +216,7 @@ import kotlinx.coroutines.flow.flowOf
   scope.launch {
    try {
     if(session.state.value.phase in setOf(DictationPhase.Starting,DictationPhase.Listening,DictationPhase.Stopping)) session.stopForSave()
-    voice.start(value.text,value.selection.start,value.selection.end,language)
+    voice.start(value.text,value.selection.start,value.selection.end,language,deviceSettings?.recordingLanguage)
    } catch(cancelled:CancellationException) {throw cancelled}
    catch(error:Exception) {model.message.value=if(error is LocalOperationException) localOperationMessage(context.resources,error) else if(error is IllegalArgumentException || error is IllegalStateException) error.message.orEmpty() else context.getString(R.string.core_recording_start_failed)}
    finally {startingVoice=false}
@@ -201,14 +234,31 @@ import kotlinx.coroutines.flow.flowOf
   // Room's observed note can lag a completed restore. Open from one saved snapshot,
   // keeping an unsent draft ahead of the saved body without replacing active typing.
   val (draft,current)=model.repository.openEditor(lease)
-  if(plainCapture) decision=lease.decisionJournal
+  if(plainCapture) {
+   decision=lease.decisionJournal
+   privateCapture=lease.privateNote
+   restoredDraft=!captureDock && draftId=="capture" && !draft.isNullOrBlank()
+  }
   val body=draft ?: ((current ?: initial)+if(startNewParagraph && current!=null) "\n\n" else "")
   // The caret opens where the reader tapped (A5) unless a draft changed the text; otherwise at the end.
   value=TextFieldValue(body,TextRange(caret?.takeIf { body==(current ?: initial) }?.coerceIn(0,body.length) ?: body.length))
   committed=current ?: initial
   ready=true
   androidx.compose.runtime.withFrameNanos { }
-  if(autoDictate && mic) micTap() else if(autoFocus && !focusSpent) { focusSpent=true; focus.requestFocus(); keyboard?.show() }
+  if(!autoDictate && autoFocus && !focusSpent) { focusSpent=true; focus.requestFocus(); keyboard?.show() }
+ }
+ LaunchedEffect(ready,deviceSettings,autoDictate) {
+  val settings=deviceSettings ?: return@LaunchedEffect
+  if(!ready || !autoDictate || launchHandled) return@LaunchedEffect
+  launchHandled=true
+  language=settings.language
+  withFrameNanos {}
+  if(latestEnabled) micTap() else {
+   unavailableVoice=true
+   focusSpent=true
+   focus.requestFocus()
+   keyboard?.show()
+  }
  }
  LaunchedEffect(focusCapture,ready,canWrite,dockInteractive) {
   // Wait for the dock to finish reopening before the keyboard moves its bottom edge.
@@ -220,7 +270,13 @@ import kotlinx.coroutines.flow.flowOf
   }
  }
  LaunchedEffect(dictation.phase) { if(previousPhase in setOf(DictationPhase.Listening,DictationPhase.Stopping) && dictation.phase !in setOf(DictationPhase.Listening,DictationPhase.Stopping)) { val words=(dictation.text.trim().split(Regex("\\s+")).count { it.isNotEmpty() }-wordsBefore).coerceAtLeast(0);view.announceForAccessibility(context.resources.getQuantityString(R.plurals.core_words_added,words,words)) };previousPhase=dictation.phase }
- LaunchedEffect(dictation.text) { if(!saved && !voice.hasSession && dictation.phase!=DictationPhase.NeedsPermission && dictation.text.isNotEmpty()) {if(dictation.text!=value.text) dictatedText=true;value=TextFieldValue(dictation.text,TextRange(dictation.text.length))} }
+ LaunchedEffect(dictation.text,dictation.caret) {
+  val insertion=dictation.caret
+  if(speechOwnsSelection && !saved && !voice.hasSession && insertion!=null) {
+   if(dictation.text!=value.text) dictatedText=true
+   value=TextFieldValue(dictation.text,TextRange(insertion.coerceIn(0,dictation.text.length)))
+  }
+ }
  LaunchedEffect(recording.text,recording.textRevision) {
   val snapshot=RecordingTextSnapshot(recording.text,recording.textRevision)
   if(!saved && recording.id!=null && voice.isCurrent(snapshot) && value.text!=snapshot.text) value=TextFieldValue(snapshot.text,TextRange(snapshot.text.length))
@@ -232,7 +288,7 @@ import kotlinx.coroutines.flow.flowOf
   model.message.value=if(error is LocalOperationException) localOperationMessage(context.resources,error) else if(error is IllegalArgumentException) error.message.orEmpty() else context.getString(R.string.core_save_failed)
   false
  }
- LaunchedEffect(value.text,decision,ready,saving) {
+ LaunchedEffect(value.text,decision,privateCapture,ready,saving) {
   if(!ready || saved) return@LaunchedEffect
   onTextChanged(value.text)
   if(saving) return@LaunchedEffect
@@ -267,6 +323,8 @@ import kotlinx.coroutines.flow.flowOf
   onFinishReady {
    check(latestReady) {context.getString(R.string.core_wait_note)}
    check(!startingVoice && !saving) {context.getString(R.string.core_wait_recording_save)}
+   // A selected photo owns the same editor: finish only after its marker and bytes land.
+   latestImageImport?.join()
    check(latestRecoveries.isEmpty() || latestPendingRecording!=null || voice.state.value.recording!=null) {context.getString(R.string.core_recover_before_finish)}
    val tappedRevision=ownerRevision
    closing=true
@@ -327,6 +385,7 @@ import kotlinx.coroutines.flow.flowOf
     val restored=model.repository.openEditor(lease).first.orEmpty()
     value=TextFieldValue(restored,TextRange(restored.length))
     decision=lease.decisionJournal
+    privateCapture=lease.privateNote
     captureGeneration++
     dictatedText=false
     saved=false
@@ -336,12 +395,19 @@ import kotlinx.coroutines.flow.flowOf
  }
  val listening=dictation.phase in setOf(DictationPhase.Starting,DictationPhase.Listening,DictationPhase.Stopping)
  fun ownerValue(new:TextFieldValue) {
-  ownerRevision++;if(listening) session.stopAndKeep()
+  speechOwnsSelection=false;ownerRevision++;if(listening) session.stopAndKeep()
   voice.ownerEdit(new.text,new.selection.start,new.selection.end)
   if(saving && !voice.hasSession) {val write=model.repository.editorWrite(lease,new.text);model.container.scope.launch {model.repository.persistEditor(write)}}
+  if(value.text!=new.text) undo=null
   saved=false;value=new
  }
- val prefix=Regex("(?:^|\\s)#([\\p{L}\\p{N}_/-]*)$").find(value.text.take(value.selection.start))?.groupValues?.get(1)
+ fun applyEdit(next:TextFieldValue,description:Int=R.string.capture_edit_applied) {
+  if(saving || closing || !ready || !canWrite || !model.repository.ownsEditor(editorLease) || next.text==value.text) return
+  val old=value.copy(composition=null)
+  ownerValue(next)
+  undo=UndoEdit(old,next.text,description)
+ }
+ val prefix=remember(value) {activeCaptureLabel(value)}
  fun insertAtCaret(text:String,at:Int=value.selection.min,replaceTo:Int=value.selection.max) {
   ownerValue(TextFieldValue(value.text.replaceRange(at,replaceTo,text),TextRange(at+text.length)))
   if(!focused) {
@@ -400,7 +466,7 @@ import kotlinx.coroutines.flow.flowOf
   }
   if(uri!=null && !imageBusy && !saving && !closing) {
    imageBusy=true
-   scope.launch {
+   imageImport=scope.launch {
     try {attachImage(uri,pickedLease)}
     catch(cancelled:CancellationException) {throw cancelled}
     catch(error:Exception) {model.message.value=if(error is LocalOperationException) localOperationMessage(context.resources,error) else (error as? IllegalArgumentException)?.message ?: context.getString(R.string.core_image_add_failed)}
@@ -431,8 +497,8 @@ import kotlinx.coroutines.flow.flowOf
       val acknowledged=ownerRevision==tappedRevision
       if(id=="capture") {
        lease=model.repository.beginEditor(null,draftId)
-       if(acknowledged) {saved=true;value=TextFieldValue("");dictatedText=false;decision=null;captureGeneration++}
-       else {saved=false;lease.decisionJournal=decision;model.repository.persistEditor(model.repository.editorWrite(lease,value.text))}
+       if(acknowledged) {saved=true;value=TextFieldValue("");dictatedText=false;decision=null;privateCapture=false;captureGeneration++}
+       else {saved=false;lease.privateNote=privateCapture;lease.disabledDecision=tappedWrite.disabledDecision;lease.decisionJournal=decision;model.repository.persistEditor(model.repository.editorWrite(lease,value.text))}
       } else {saved=true}
       onRecordingSaved(noteId)
      } else {
@@ -447,7 +513,7 @@ import kotlinx.coroutines.flow.flowOf
        if(id=="capture" && captured==null) model.container.scope.launch { runCatching { model.repository.clearDraft(draftId,body) } }
        if(value.text==body) {
         saved=true;value=TextFieldValue("");dictatedText=false
-        if(plainCapture) {decision=null;lease.decisionJournal=null;captureGeneration++}
+        if(plainCapture) {decision=null;lease.decisionJournal=null;lease.disabledDecision=null;privateCapture=false;lease.privateNote=false;captureGeneration++}
        }
        if(autoFocus) focus.requestFocus()
        captured?.let {onPlainCaptureSaved?.invoke(it)}
@@ -461,17 +527,24 @@ import kotlinx.coroutines.flow.flowOf
  val canSave=decisionValid && canWrite && ready && !closing && !saving && !imageBusy && (imageStore==null || images!=null) && (value.text.isNotBlank() || imageCount>0 || listening || recordingActive(recording.phase) || pendingRecording!=null || canSaveEmpty)
  val switchLanguage:()->Unit={scope.launch {
   val restart=listening || dictation.phase==DictationPhase.NeedsLanguage;session.stopAndKeep()
-  language=when(language) {"it-IT" -> "en-US";"en-US" -> if(autoAvailable) "auto" else "it-IT";else -> "it-IT"};device.update(language=language)
+  val tags=if(autoAvailable) spokenLanguageTags+"auto" else spokenLanguageTags
+  val latest=session.state.value
+  if(speechOwnsSelection && latest.caret!=null) value=TextFieldValue(latest.text,TextRange(requireNotNull(latest.caret)))
+  language=tags[(tags.indexOf(language)+1)%tags.size]
+  device.update(language=language)
   if(restart) start() else session.clearNotice()
  }}
  val bodyContent:@Composable ()->Unit={
+    if(unavailableVoice) Text(context.getString(R.string.capture_voice_unavailable),style=MaterialTheme.typography.bodySmall,modifier=Modifier.semantics {liveRegion=LiveRegionMode.Polite})
+    if(restoredDraft) Text(context.getString(R.string.capture_restored),style=MaterialTheme.typography.labelMedium,modifier=Modifier.semantics {liveRegion=LiveRegionMode.Polite})
+    if(privateCapture) Text(context.getString(R.string.decision_privacy_hint),style=MaterialTheme.typography.bodySmall,modifier=Modifier.semantics {liveRegion=LiveRegionMode.Polite})
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically) {
      val fieldHeight=when { compact || collapsedDock -> 48.dp;captureExpanded -> 120.dp;boxed -> 96.dp;else -> 48.dp }
      Box(Modifier.weight(1f).heightIn(min=fieldHeight),contentAlignment=if(compact) Alignment.CenterStart else Alignment.TopStart) {
       val fieldStyle=when { collapsedDock -> SpuntoType.reading.copy(fontSize=20.sp,lineHeight=27.sp);compact -> SpuntoType.reading.copy(fontSize=16.sp,lineHeight=23.sp);else -> SpuntoType.reading }
       if(value.text.isEmpty()) Text(placeholder ?: context.getString(R.string.core_placeholder),color=SpuntoColors.ink3,style=when { captureDock || compact -> fieldStyle;boxed -> MaterialTheme.typography.bodyLarge;else -> fieldStyle.copy(fontStyle=FontStyle.Italic) })
       val maxLines=when {collapsedDock || compact && !focused -> 2; allowQuickWriting -> 4; else -> Int.MAX_VALUE}
-      BasicTextField(value=value,maxLines=maxLines,enabled=ready && !closing && (id=="capture" || !saving),onValueChange={ownerValue(it)},keyboardOptions=KeyboardOptions(capitalization=KeyboardCapitalization.Sentences),textStyle=fieldStyle.copy(color=MaterialTheme.colorScheme.onSurface),cursorBrush=SolidColor(MaterialTheme.colorScheme.primary),modifier=Modifier.fillMaxWidth().heightIn(min=if(captureDock) fieldHeight else 0.dp).focusRequester(focus).onFocusChanged { focused=it.isFocused }.semantics { contentDescription=context.getString(R.string.core_note_text) },visualTransformation=MarkdownEditorHighlight(MaterialTheme.colorScheme.primary,MaterialTheme.colorScheme.surfaceContainer,if(voice.hasSession) recording.partialSpan else dictation.partialSpan,MaterialTheme.colorScheme.onSurfaceVariant))
+      BasicTextField(value=value,maxLines=maxLines,enabled=ready && !closing && (id=="capture" || !saving),onValueChange={ownerValue(continueList(value,it))},keyboardOptions=KeyboardOptions(capitalization=KeyboardCapitalization.Sentences),textStyle=fieldStyle.copy(color=MaterialTheme.colorScheme.onSurface),cursorBrush=SolidColor(MaterialTheme.colorScheme.primary),modifier=Modifier.fillMaxWidth().heightIn(min=if(captureDock) fieldHeight else 0.dp).focusRequester(focus).onFocusChanged { focused=it.isFocused }.semantics { contentDescription=context.getString(R.string.core_note_text) },visualTransformation=MarkdownEditorHighlight(MaterialTheme.colorScheme.primary,MaterialTheme.colorScheme.surfaceContainer,if(voice.hasSession) recording.partialSpan else dictation.partialSpan,MaterialTheme.colorScheme.onSurfaceVariant))
      }
      if(compact && showSaveAction && (!focused || value.text.count {it=='\n'}<3)) Button(onClick={saveNow()},enabled=canSave && !startingVoice,modifier=Modifier.heightIn(min=48.dp),shape=androidx.compose.foundation.shape.RoundedCornerShape(10.dp),contentPadding=PaddingValues(horizontal=16.dp,vertical=10.dp),colors=ButtonDefaults.buttonColors(disabledContainerColor=MaterialTheme.colorScheme.primary.copy(alpha=.8f),disabledContentColor=MaterialTheme.colorScheme.onPrimary)) {
       Text(context.getString(if(saving) R.string.sys_saving else R.string.sys_save),style=SpuntoType.readingSmall.copy(fontSize=15.sp))
@@ -486,24 +559,43 @@ import kotlinx.coroutines.flow.flowOf
     if(recordingNeedsPermission) DictationNotice(if(permanent) context.getString(R.string.core_mic_off) else context.getString(R.string.core_recording_mic),if(permanent) context.getString(R.string.core_open_settings) else context.getString(R.string.core_allow)) {permissionAction="recording";if(permanent) openSettings() else permission.launch(Manifest.permission.RECORD_AUDIO)}
     if(dictationEnabled && !voice.hasSession) when {
      dictation.phase==DictationPhase.NeedsPermission -> DictationNotice(if(permanent) context.getString(R.string.core_mic_off) else context.getString(R.string.core_dictation_mic),if(permanent) context.getString(R.string.core_open_settings) else context.getString(R.string.core_allow)) {if(permanent) openSettings() else {permissionAction="dictation";permission.launch(Manifest.permission.RECORD_AUDIO)}}
-     dictation.phase==DictationPhase.NeedsLanguage -> DictationNotice(dictationMessage(context,dictation),context.getString(R.string.core_download)) {scope.launch {PlatformSpeechEngine.download(context,language)}}
+     downloading -> DictationNotice(context.getString(R.string.settings_download_requested_checking_the_phone_s_language))
+     downloadState==LanguageAvailability.Ready && mic -> DictationNotice(context.getString(R.string.settings_language_ready_offline),context.getString(R.string.core_dictate_note)) {micTap()}
+     dictation.phase==DictationPhase.NeedsLanguage -> {
+      val canDownload=android.os.Build.VERSION.SDK_INT>=33 && PlatformSpeechEngine.onDeviceAvailable(context) &&
+       downloadState!=LanguageAvailability.Unavailable
+      val message=when {
+       !canDownload -> context.getString(R.string.capture_pack_unavailable,languageName(context,language))
+       downloadState==null -> dictationMessage(context,dictation)
+       downloadState==LanguageAvailability.Unknown -> context.getString(R.string.settings_couldn_t_check_whether_works_offline,languageName(context,language))
+       else -> context.getString(R.string.settings_the_download_is_still_pending_try_again)
+      }
+      DictationNotice(message,if(canDownload) context.getString(R.string.core_download) else null) {
+       downloading=true
+      }
+     }
      listening || dictationMessage(context,dictation).isNotEmpty() && (dictation.phase!=DictationPhase.Idle || dictation.notice==DictationNoticeKind.NoSpeech) -> DictationNotice(dictationMessage(context,dictation))
     }
  }
  val attachmentsAndVoice:@Composable ()->Unit={
-  if(imageStore!=null && imageCount>0) Row(verticalAlignment=Alignment.CenterVertically) {
-   Text(context.resources.getQuantityString(R.plurals.core_images_to_attach,imageCount,imageCount),Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,color=SpuntoColors.ink3)
-   TextButton(onClick={
-    if(!imageBusy && !saving) {
-     val selectedLease=lease;imageBusy=true
-     scope.launch {
-      try {imageStore.clear(selectedLease)}
-      catch(cancelled:CancellationException) {throw cancelled}
-      catch(error:Exception) {model.message.value=if(error is LocalOperationException) localOperationMessage(context.resources,error) else context.getString(R.string.core_save_failed)}
-      finally {imageBusy=false}
-     }
+  if(imageStore!=null && imageCount>0) Column(verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
+   Text(context.resources.getQuantityString(R.plurals.core_images_to_attach,imageCount,imageCount),style=MaterialTheme.typography.bodySmall,color=SpuntoColors.ink3)
+   images.orEmpty().forEachIndexed {index,image ->
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+     InspectableImage(java.io.File(image.localPath),context.getString(R.string.image_number,index+1),Modifier.weight(1f))
+     TextButton(onClick={
+      if(!imageBusy && !saving) {
+       val selectedLease=lease;imageBusy=true
+       scope.launch {
+        try {imageStore.remove(selectedLease,image.id)}
+        catch(cancelled:CancellationException) {throw cancelled}
+        catch(error:Exception) {model.message.value=if(error is LocalOperationException) localOperationMessage(context.resources,error) else context.getString(R.string.core_save_failed)}
+        finally {imageBusy=false}
+       }
+      }
+     },enabled=canWrite && !imageBusy && !saving,modifier=Modifier.heightIn(min=48.dp).semantics {contentDescription=context.getString(R.string.image_remove,index+1)}) {Text(context.getString(R.string.core_remove))}
     }
-   },enabled=canWrite && !imageBusy && !saving,modifier=Modifier.heightIn(min=48.dp)) {Text(context.getString(R.string.core_remove))}
+   }
   }
   if(allowVoiceCapture && voiceFacts.captureAllowed && android.os.Build.VERSION.SDK_INT<33) Text(context.getString(R.string.core_voice_android),style=MaterialTheme.typography.bodySmall)
   VoiceControls(recording,voiceFacts.transcriptionActive,pendingRecording,recoveries,ready && !closing && !saving,onStop={voice.stopCapture()},onDiscard={clip ->scope.launch {try {voice.discard(clip);if(recoveredId==clip) recoveredId=null} catch(cancelled:CancellationException) {throw cancelled} catch(error:Exception) {model.message.value=context.getString(R.string.core_clip_discard_failed)}}},onRecover={clip ->scope.launch {try {if(journal.firstOrNull {it.id==clip}?.state !in setOf("ready","recoverable")) voice.recover(clip);recoveredId=clip} catch(cancelled:CancellationException) {throw cancelled} catch(error:Exception) {model.message.value=context.getString(R.string.core_clip_recover_failed)}}},saveAction=if(showSaveAction) context.getString(R.string.core_save) else context.getString(R.string.core_done))
@@ -522,18 +614,19 @@ import kotlinx.coroutines.flow.flowOf
  val docked=id!="capture" || canSaveEmpty || focused || value.text.isNotEmpty() || imageCount>0 || listening || recordingActive(recording.phase) || pendingRecording!=null || dictation.phase==DictationPhase.NeedsLanguage
  // A label already typed in full offers nothing to complete, so the tools stay.
  val suggestions=prefix?.let {labelCounts.filter {label -> label.key.startsWith(it,true) && !label.path.equals(it,true)}.sortedByDescending {it.count}.take(5)}.orEmpty()
- val newLabel=prefix?.takeIf {it.isNotEmpty() && labelCounts.none {label -> label.path.equals(it,true)}}
+ val newLabel=prefix?.takeIf {freshCaptureLabel(it) && labelCounts.none {label -> label.path.equals(it,true)}}
  val recordAvailable=allowVoiceCapture && voiceFacts.captureAllowed && android.os.Build.VERSION.SDK_INT>=33
- val recordEnabled=ready && !closing && !saving && !startingVoice && !listening && !recordingActive(recording.phase) && pendingRecording==null && recoveries.isEmpty()
- val groupedInsert=captureDock || allowQuickWriting
+ val recordEnabled=ready && deviceSettings!=null && !closing && !saving && !startingVoice && !listening && !recordingActive(recording.phase) && pendingRecording==null && recoveries.isEmpty()
+ val groupedInsert=captureDock || allowQuickWriting || plainCapture
  val writingNoteId=id.takeIf {allowNoteWriting && !copyNoticed && editorLease.noteId==id}
- val writing=if(tools && ((captureDock || allowQuickWriting) && plainCapture || writingNoteId!=null)) {
+ val offerTemplates=tools && !privateCapture && !existingPrivate && (plainCapture || id!="capture")
+ val writing=if(tools && !privateCapture && !existingPrivate && ((captureDock || allowQuickWriting) && plainCapture || writingNoteId!=null)) {
   key(editorLease,captureGeneration,writingNoteId) {
    DraftWritingControls(model,canWrite && ready && !closing && !saving && !startingVoice && !listening && !voice.hasSession && (!collapsedDock || dockInteractive),
     noteId=writingNoteId,editor={value},ownsEditor={
-     lease===editorLease && model.repository.ownsEditor(editorLease) && !saving && !closing &&
+     lease===editorLease && model.repository.ownsEditor(editorLease) && !saving && !closing && !editorLease.privateNote &&
       (writingNoteId==null || editorLease.noteId==writingNoteId)
-    },resumeWriting={focus.requestFocus()},onApply={text,start,end -> ownerValue(value.applyWritingSuggestion(text,start,end))},
+    },resumeWriting={focus.requestFocus()},onApply={text,start,end -> applyEdit(value.applyWritingSuggestion(text,start,end))},
     isOpen={toolTray==ComposerToolTray.Writing},onOpenChange={open ->
      if(open) toolTray=ComposerToolTray.Writing
      else if(toolTray==ComposerToolTray.Writing) toolTray=null
@@ -547,21 +640,48 @@ import kotlinx.coroutines.flow.flowOf
  LaunchedEffect(captureMinimized,writing!=null) {
   if(captureMinimized || writing==null && toolTray==ComposerToolTray.Writing) toolTray=null
  }
+ if(choosingLink && model.container.manifest.enabled("links")) LocalNoteLinkPicker(model,editorLease.noteId,onClose={choosingLink=false}) {target ->
+  if(model.container.manifest.enabled("links") && model.repository.ownsEditor(editorLease) && !saving && !closing) insertAtCaret(canonicalNoteLink(target))
+  choosingLink=false
+ }
  val footer:@Composable (Dp)->Unit={ trayHeight ->
   if(toolTray==ComposerToolTray.Insert && tools && groupedInsert && !listening) {
    ComposerInsertTray(trayHeight,ready && !closing,recordAvailable,recordEnabled,::closeToolTray,
-    onLabel={closeToolTray();insertLabel()},onTask={closeToolTray();insertTask()},onRecord={closeToolTray();recordTap()})
+    onLabel={closeToolTray();insertLabel()},onTask={closeToolTray();insertTask()},onRecord={closeToolTray();recordTap()},
+    onTemplates=if(offerTemplates) ({toolTray=ComposerToolTray.Templates}) else null,
+    privateNote=privateCapture,onPrivate=if(plainCapture && canEditDecision) ({
+     saved=false;ownerRevision++;privateCapture=!privateCapture;lease.privateNote=privateCapture
+     closeToolTray()
+    }) else null)
+  } else if(toolTray==ComposerToolTray.Templates && offerTemplates) {
+   CaptureTemplates(model,value,trayHeight,recordEnabled && canWrite,::closeToolTray) {
+    applyEdit(it,R.string.capture_template_applied)
+    closeToolTray();focus.requestFocus()
+   }
   } else if(toolTray==ComposerToolTray.Writing) writing?.tray?.invoke(trayHeight)
   else if(focused && !listening && prefix!=null && (suggestions.isNotEmpty() || newLabel!=null)) {
    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=SpuntoSpacing.s8),
     verticalAlignment=Alignment.CenterVertically) {
-    suggestions.forEach {label -> SuggestionChip(onClick={val caret=value.selection.start;insertAtCaret(label.path+" ",caret-prefix.length,caret)},label={Text("#${label.path}")})}
+    suggestions.forEach {label -> SuggestionChip(onClick={ownerValue(completeCaptureLabel(value,prefix,label.path))},label={Text("#${label.path}")})}
     if(newLabel!=null) Text(context.getString(R.string.core_new_label,newLabel),Modifier.padding(horizontal=SpuntoSpacing.s8),style=MaterialTheme.typography.labelMedium,color=SpuntoColors.ink3)
+   }
+  } else if(toolTray==null && ready && canWrite && !closing && !saving && !listening && !voice.hasSession && !startingVoice) {
+   Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
+    undo?.let { edit ->
+     edit.restore(value)?.let { original ->
+      TextButton(onClick={if(value.text==edit.after) ownerValue(original)}) {
+       Text(stringResource(edit.description)+" · "+stringResource(R.string.core_undo))
+      }
+     }
+    }
+    if(focused && prefix==null && tools && (plainCapture || writingNoteId!=null)) {
+     LocalWordSuggestion(model,value,privateCapture || existingPrivate) {applyEdit(it)}
+    }
    }
   }
   ComposerToolbar(leading=writing?.button,tools={
    if(listening || dictation.phase==DictationPhase.NeedsLanguage) {
-    IconButton(onClick={session.stopAndKeep();focus.requestFocus();keyboard?.show()}) {Icon(painterResource(R.drawable.ic_keyboard),contentDescription=context.getString(R.string.core_back_typing),modifier=Modifier.size(24.dp))}
+    IconButton(onClick={session.stopAndKeep();session.clearNotice();focus.requestFocus();keyboard?.show()}) {Icon(painterResource(R.drawable.ic_keyboard),contentDescription=context.getString(R.string.core_back_typing),modifier=Modifier.size(24.dp))}
     TextButton(onClick=switchLanguage,modifier=Modifier.heightIn(min=48.dp).semantics {contentDescription=context.getString(R.string.core_dictation_language,languageName(context,language))}) {Text(languageName(context,language))}
     if(listening) ComposerDictationAction(true,true,startingVoice) {session.stopAndKeep()}
    } else if(tools) {
@@ -578,6 +698,7 @@ import kotlinx.coroutines.flow.flowOf
      IconButton(onClick={insertLabel()},enabled=ready && !closing) {Text("#",style=MaterialTheme.typography.titleLarge.copy(fontFamily=uiFont()),modifier=Modifier.semantics {contentDescription=context.getString(R.string.core_add_label)})}
      IconButton(onClick={insertTask()},enabled=ready && !closing) {Icon(painterResource(R.drawable.ic_checklist),contentDescription=context.getString(R.string.core_add_task),modifier=Modifier.size(24.dp))}
     }
+    if(model.container.manifest.enabled("links")) IconButton(onClick={closeToolTray();choosingLink=true},enabled=canWrite && ready && !closing && !saving) {Icon(painterResource(R.drawable.ic_link),contentDescription=context.getString(R.string.link_insert))}
     if(id!="capture" || onPlainCaptureSaved!=null) IconButton(onClick={
      closeToolTray()
      photoPickerKeyboard=imeVisible
@@ -589,6 +710,7 @@ import kotlinx.coroutines.flow.flowOf
      }
     },enabled=canWrite && ready && !closing && !saving && !imageBusy && photoPickerKeyboard==null) {Icon(painterResource(if(groupedInsert) R.drawable.ic_attach else R.drawable.ic_image),contentDescription=context.getString(R.string.core_add_image),modifier=Modifier.size(24.dp))}
     if(mic) ComposerDictationAction(ready && !closing && !voice.hasSession && pendingRecording==null,false,startingVoice) {closeToolTray();micTap()}
+    if(!groupedInsert && offerTemplates) ComposerTrayAction(R.drawable.ic_copy,R.string.capture_templates,recordEnabled && canWrite) {closeToolTray();toolTray=ComposerToolTray.Templates}
     if(!groupedInsert && recordAvailable) TextButton(onClick={closeToolTray();recordTap()},enabled=recordEnabled,modifier=Modifier.heightIn(min=48.dp)) {Text(context.getString(R.string.core_record))}
    }
   },save={
@@ -625,7 +747,7 @@ import kotlinx.coroutines.flow.flowOf
    }
   }
   if(dockProgress!=null) {
-   val hasDraft=value.text.isNotBlank() || imageCount>0 || decision!=null || pendingRecording!=null || recoveries.isNotEmpty()
+   val hasDraft=privateCapture || value.text.isNotBlank() || imageCount>0 || decision!=null || pendingRecording!=null || recoveries.isNotEmpty()
    BoxWithConstraints(modifier) {
     val trayHeight=minOf(132.dp,maxHeight*.4f)
     QuickCaptureMorph(captureMinimized,dockProgress,openDockHeight,dockInteractive,hasDraft,onOpenCapture,
@@ -656,8 +778,12 @@ import kotlinx.coroutines.flow.flowOf
  }
 }
 
-private enum class ComposerToolTray { Insert, Writing }
-private fun languageName(context:Context,tag:String)=when(tag) {"it-IT" -> context.getString(R.string.core_italian);"en-US" -> context.getString(R.string.core_english);else -> context.getString(R.string.core_auto)}
+private enum class ComposerToolTray { Insert, Writing, Templates }
+internal fun languageName(context:Context,tag:String):String {
+ val locale=context.resources.configuration.locales[0]
+ return if(tag=="auto") context.getString(R.string.core_auto)
+ else java.util.Locale.forLanguageTag(tag).getDisplayLanguage(locale).replaceFirstChar {it.titlecase(locale)}
+}
 @Composable private fun DictationNotice(message:String,action:String?=null,onAction:()->Unit={}) {
  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8),verticalAlignment=Alignment.CenterVertically) {
   Text(message,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)

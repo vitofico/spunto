@@ -115,3 +115,64 @@ export function applyWritingSuggestion(
   }
   return { text, start: insertedEnd, end: insertedEnd, direction: "none" };
 }
+
+/** Paragraphs stay intact. Never offer part of a fenced block or list as an automatic cut. */
+export function writingSections(text: string): WritingTarget[] {
+  const blocks: Range[] = [];
+  let fence = "",
+    start = 0,
+    blank = false,
+    inList = false;
+  const cut = (end: number) => {
+    const source = text.slice(start, end);
+    const left = source.match(/^\n*/)?.[0].length ?? 0;
+    const right = source.match(/\n*$/)?.[0].length ?? 0;
+    if (source.trim()) blocks.push({ start: start + left, end: end - right });
+    start = end;
+  };
+  for (const match of text.matchAll(/^.+|^$/gm)) {
+    const line = match[0],
+      at = match.index;
+    if (fence) {
+      const close = line.trim();
+      if (
+        close.length >= fence.length &&
+        [...close].every((c) => c === fence[0])
+      )
+        fence = "";
+      blank = false;
+      continue;
+    }
+    const marker = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
+    const heading = /^ {0,3}#{1,6}\s/.test(line);
+    const list = /^ {0,3}(?:[-+*]|\d+[.)])\s/.test(line);
+    if (!line.trim()) {
+      blank = true;
+      continue;
+    }
+    if (heading || (blank && !(inList && (list || /^\s/.test(line))))) {
+      cut(at);
+      inList = false;
+    }
+    if (list) inList = true;
+    if (marker) fence = marker;
+    blank = false;
+  }
+  if (!fence) cut(text.length);
+  const sections: WritingTarget[] = [];
+  for (const block of blocks) {
+    const previous = sections.at(-1);
+    const source = text.slice(block.start, block.end);
+    if ([...source].length > WRITING_SOURCE_LIMIT) continue;
+    if (
+      previous &&
+      !/^ {0,3}#{1,6}\s/.test(source) &&
+      !text.slice(previous.end, block.start).trim() &&
+      [...text.slice(previous.start, block.end)].length <= WRITING_SOURCE_LIMIT
+    ) {
+      previous.end = block.end;
+      previous.source = text.slice(previous.start, block.end);
+    } else sections.push({ ...block, original: text, source });
+  }
+  return sections;
+}

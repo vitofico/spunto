@@ -463,11 +463,11 @@ kbd {
   color: var(--ink-3);
 }
 .autocomplete {
-  position: absolute;
-  top: calc(100% - var(--s-8));
-  left: var(--s-16);
-  min-width: 220px;
-  max-width: calc(100% - var(--s-32));
+  position: fixed;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  max-width: calc(100vw - 16px);
   padding: var(--s-8);
   border: 1px solid var(--rule);
   border-radius: var(--r-14);
@@ -486,6 +486,17 @@ kbd {
 }
 .autocomplete .muted {
   margin-right: var(--s-4);
+}
+.timeline-page {
+  display: flow-root;
+}
+.timeline-paging {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-8);
+  margin-block: var(--s-16);
+  color: var(--ink-2);
 }
 .day {
   margin: var(--s-32) 0 var(--s-12);
@@ -587,6 +598,20 @@ kbd {
   border-radius: var(--r-8);
   color: var(--ink);
   white-space: nowrap;
+}
+.menu:has(.menu-hint) {
+  width: min(18rem, 85vw);
+  max-height: 65dvh;
+  overflow: auto;
+}
+.menu:has(.menu-hint) [role="menuitem"] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.menu-hint {
+  display: block;
+  font: var(--t-meta) var(--f-sans);
+  color: var(--ink-2);
 }
 .menu [role="menuitem"].danger {
   color: var(--danger);
@@ -1463,6 +1488,11 @@ mark[data-match] {
   margin: var(--s-24) auto;
   color: var(--ink-3);
 }
+@media (min-width: 1024px) {
+  #root > .notice {
+    margin-left: 264px;
+  }
+}
 .notice {
   background: var(--accent-soft);
   color: var(--ink-2);
@@ -2013,12 +2043,28 @@ mark[data-match] {
   position: absolute;
   top: 100%;
   left: 14px;
+  right: 14px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
   padding: 6px 0 0;
+  scrollbar-width: thin;
 }
-/* Label choices sit below the focus tools so both stay available while typing. */
-.composer.compact:focus-within .autocomplete {
-  top: calc(100% + var(--s-48) + var(--s-4));
+.composer.compact .composer-tools > .row:first-child > * {
+  flex: none;
+  white-space: nowrap;
 }
+.composer.compact > :is(ul, section, p) {
+  grid-column: 1 / -1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.composer.compact > section .row {
+  flex-wrap: wrap;
+}
+.composer.compact > section .field {
+  min-width: 0;
+}
+
 .composer-decision {
   grid-column: 1 / -1;
   display: grid;
@@ -2075,6 +2121,9 @@ mark[data-match] {
 .note-pane .note-body {
   font: 400 1.03125rem/1.4375rem var(--f-serif);
 }
+.note-pane .entry[data-machine] :is(.entry-title, .note-body) {
+  font-family: var(--f-sans);
+}
 .note-pane .note-body > :first-child {
   margin-top: 0;
 }
@@ -2105,6 +2154,13 @@ mark[data-match] {
   color: var(--secondary, var(--accent-strong));
   font: 500 0.75rem/1.125rem var(--f-sans);
 }
+@media (max-width: 599px) {
+  .entry-meta .label-pill {
+    min-height: 44px;
+    background-clip: padding-box;
+    border-block: 6px solid transparent;
+  }
+}
 .overline.day {
   color: var(--secondary, var(--accent-strong));
   letter-spacing: 2.4px;
@@ -2114,12 +2170,14 @@ mark[data-match] {
 .overline.day::after {
   display: none;
 }
-.note-pane .note-body ul,
-.note-pane .note-body ol {
-  padding-left: 0;
-  list-style: none;
+.note-pane
+  .note-body
+  ul:has(> li > input[type="checkbox"]):not(:has(> li:not(.task-row))) {
+  padding-inline-start: 0;
 }
-.note-pane .note-body li {
+.note-pane
+  .note-body
+  li:has(> input[type="checkbox"], > p > input[type="checkbox"]) {
   min-height: 40px;
   line-height: 24px;
   padding: 6px 0;
@@ -2175,7 +2233,7 @@ mark[data-match] {
   mask: url("/settings.svg") center/contain no-repeat;
 }
 
-.note-pane .note-body > p {
+.note-pane .clamp[data-clamped] .note-body > p {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -2254,4 +2312,19 @@ mark[data-match] {
   :root[data-notes-layout="wide"] .app[data-home="true"] {
     --column-width: 100%;
   }
+}
+
+.legal-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--t-ui) var(--f-sans);
+}
+
+.capture-private {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-4);
+  min-height: 36px;
+  white-space: nowrap;
+  font: var(--t-meta) var(--f-sans);
 }

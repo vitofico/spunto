@@ -1,3 +1,4 @@
+import { AIUsageEstimate } from "./AIUsageEstimate";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Icon } from "../components/core/Icon";
@@ -11,7 +12,7 @@ import {
   useManifest,
   useWorkspaceRole,
 } from "../lib/query";
-import { t, useLanguage } from "../lib/i18n";
+import { getLanguage, t, useLanguage } from "../lib/i18n";
 import type { Args } from "../lib/types";
 import { VocabularyOutput, NoteReference } from "./Vocabulary";
 import { outputText } from "./vocabularyData";
@@ -314,6 +315,12 @@ export default function AskConversation({
           <Icon name="add" /> {t("ask.new_conversation")}
         </button>
       </header>
+      <AIUsageEstimate action="ask" />
+      {turns.length > 8 && (
+        <p className="muted" role="status">
+          {t("ask.context_limit")}
+        </p>
+      )}
       <div className={page ? chatStyles.transcript : undefined} ref={scroll}>
         {page && (
           <div className={empty ? chatStyles.welcome : chatStyles.threadTitle}>
@@ -367,6 +374,18 @@ export default function AskConversation({
                     <summary>
                       {t("ask.sources")} · {askSources(turn.value).length}
                     </summary>
+                    <Retrieval
+                      value={turn.value}
+                      retry={
+                        turn.question &&
+                        !pending &&
+                        !draft.trim() &&
+                        online &&
+                        enabled
+                          ? () => void submit(turn.question)
+                          : undefined
+                      }
+                    />
                     <ol>
                       {askSources(turn.value).map((source, i) => (
                         <li key={source.id}>
@@ -378,6 +397,18 @@ export default function AskConversation({
                 ) : (
                   <>
                     <h4>{t("ask.sources")}</h4>
+                    <Retrieval
+                      value={turn.value}
+                      retry={
+                        turn.question &&
+                        !pending &&
+                        !draft.trim() &&
+                        online &&
+                        enabled
+                          ? () => void submit(turn.question)
+                          : undefined
+                      }
+                    />
                     <ol>
                       {askSources(turn.value).map((source, i) => (
                         <li key={`${source.id}-${i}`}>
@@ -565,6 +596,20 @@ function TurnActions({
   const [saved, setSaved] = useState<unknown>();
   const [error, setError] = useState("");
   const save = askAnswerSave(value);
+  const expiry =
+    value &&
+    typeof value === "object" &&
+    "answer_save_expires_at" in value &&
+    typeof value.answer_save_expires_at === "string"
+      ? Date.parse(value.answer_save_expires_at)
+      : NaN;
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!Number.isFinite(expiry)) return;
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, [expiry]);
+  const expired = Number.isFinite(expiry) && now >= expiry;
   const action = askWriteAction(value);
   const alive = useRef(true);
   useEffect(() => {
@@ -588,7 +633,7 @@ function TurnActions({
           </button>
           {save && (
             <button
-              disabled={saving || !!saved}
+              disabled={saving || !!saved || expired}
               onClick={async () => {
                 if (!current()) return;
                 setSaving(true);
@@ -618,6 +663,15 @@ function TurnActions({
                   : t("slots.save_as_note")}
             </button>
           )}
+          {save && Number.isFinite(expiry) && (
+            <p className="muted" role="status">
+              {expired
+                ? t("ask.save_expired")
+                : t("ask.save_until", {
+                    date: new Date(expiry).toLocaleTimeString(getLanguage()),
+                  })}
+            </p>
+          )}
           {askSources(saved).map((source) => (
             <Link key={source.id} href={`/n/${encodeURIComponent(source.id)}`}>
               {t("slots.open_note")}
@@ -639,5 +693,42 @@ function TurnActions({
         />
       )}
     </>
+  );
+}
+
+export function Retrieval({
+  value,
+  retry,
+}: {
+  value: unknown;
+  retry?(): void;
+}) {
+  const retrieval = (
+    value as {
+      retrieval?: {
+        semantic: string;
+        collection: boolean;
+        prior_citations: boolean;
+      };
+    } | null
+  )?.retrieval;
+  if (!retrieval) return null;
+  return (
+    <div className="muted">
+      {retrieval.semantic === "unavailable" ? (
+        <>
+          {t("ask.noSemantic")}{" "}
+          {retry && (
+            <button type="button" className="button" onClick={retry}>
+              {t("ask.retry")}
+            </button>
+          )}
+        </>
+      ) : retrieval.semantic === "available" ? (
+        t("ask.semanticAvailable")
+      ) : null}
+      {retrieval.prior_citations && <p>{t("ask.priorSources")}</p>}
+      {retrieval.collection && <p>{t("ask.collectionSources")}</p>}
+    </div>
   );
 }

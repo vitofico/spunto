@@ -28,48 +28,84 @@ import io.theficos.spunto.core.model.*
 import io.theficos.spunto.core.plugins.objects
 import io.theficos.spunto.core.plugins.string
 import io.theficos.spunto.data.sync.*
+import io.theficos.spunto.data.local.CreatedRange
 import kotlinx.serialization.json.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collectLatest
 import java.time.*
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable fun SearchScreen(model:SpuntoViewModel,onNote:(String)->Unit,from:String="",to:String="") {
+@Composable fun SearchScreen(model:SpuntoViewModel,onNote:(String)->Unit,from:String="",to:String="",applyDates:(String,String)->Unit={_,_->}) {
  val context=LocalContext.current
- var query by rememberSaveable { mutableStateOf("") }; var meaning by remember { mutableStateOf<Set<String>>(emptySet()) }
+ val preferences=model.container.preferences
+ var rememberSearches by remember {mutableStateOf(preferences.getBoolean("remember-searches",true))}
+ var temporary by rememberSaveable { mutableStateOf(false) }
+ var query by rememberSaveable(stateSaver=androidx.compose.runtime.saveable.Saver<String,String>(
+  save={ if(temporary || !rememberSearches) "" else it },restore={it}
+ )) { mutableStateOf("") }; var meaning by remember { mutableStateOf<Set<String>>(emptySet()) }
  // The last results come back at once on return from a note, so the list keeps its place (AN-07).
  var shown by rememberSaveable { mutableStateOf(listOf<String>()) }
- var results by remember { mutableStateOf(shown.mapNotNull { id -> model.notes.value.firstOrNull { it.id==id } }) }
+ var results by remember { mutableStateOf(emptyList<Note>()) }
+ val restored by remember(shown) {model.repository.observeAll(shown)}.collectAsState(emptyList())
+ var searched by remember {mutableStateOf(false)}
+ var includeArchived by rememberSaveable {mutableStateOf(false)}
  var hasMore by remember {mutableStateOf(false)};var loadingPage by remember {mutableStateOf(false)};var moreRequests by remember {mutableIntStateOf(0)}
  // L1: labels used most in the last 30 days first, then by overall use; S2: the last searches on this phone.
  val labels by remember { model.repository.dao.labelsByUse(System.currentTimeMillis()-30*86_400_000L,8) }.collectAsState(emptyList()); val auth by model.auth.collectAsState()
- val preferences=model.container.preferences
- var recent by remember { mutableStateOf(recentSearches(preferences.getString("recent-searches",null))) }
- fun saveSearch(text:String) { recent=rememberSearch(recent,text);preferences.edit().putString("recent-searches",JsonArray(recent.map(::JsonPrimitive)).toString()).apply() }
+ val savedKey=remember(auth?.serverUrl,model.container.replicaId) {
+  "named-searches-"+io.theficos.spunto.data.sync.replicaHash(listOf(model.container.replicaId,auth?.serverUrl?.trimEnd('/') ?: "unpaired"))
+ }
+ var shortcuts by remember(savedKey) {mutableStateOf(namedSearches(preferences.getString(savedKey,null)))}
+ fun storeQueries(entries:List<NamedSearch>) {
+  shortcuts=entries
+  preferences.edit().putString(savedKey,encodeSearches(entries)).apply()
+ }
+ var naming by remember(savedKey) {mutableStateOf(false)}
+ if(naming && !temporary) {
+  var name by remember { mutableStateOf("") }
+  AlertDialog(onDismissRequest={naming=false},title={Text(context.getString(R.string.local_save_query))},
+   text={ OutlinedTextField(name,{name=it.take(80)},singleLine=true,label={Text(context.getString(R.string.local_query_name))}) },
+   confirmButton={TextButton(enabled=name.isNotBlank() && shortcuts.none {it.name.equals(name.trim(),ignoreCase=true)},onClick={
+    storeQueries(listOf(NamedSearch(name.trim(),query.trim(),from,to,includeArchived))+shortcuts)
+    naming=false
+   }) {Text(context.getString(R.string.core_save))}},
+   dismissButton={TextButton(onClick={naming=false}) {Text(context.getString(R.string.core_cancel))}})
+ }
+ var recent by remember { mutableStateOf(if(rememberSearches) recentSearches(preferences.getString("recent-searches",null)) else emptyList()) }
+ fun saveSearch(text:String) { if(temporary || !preferences.getBoolean("remember-searches",true)) return;recent=rememberSearch(recent,text);preferences.edit().putString("recent-searches",JsonArray(recent.map(::JsonPrimitive)).toString()).apply() }
  val online by model.online.collectAsState()
- val localNotes by model.notes.collectAsState()
  val focus=remember { FocusRequester() }; var focusSpent by rememberSaveable { mutableStateOf(false) }; val focusManager=LocalFocusManager.current
  LaunchedEffect(Unit) { if(!focusSpent) { focusSpent=true;runCatching { focus.requestFocus() } } }
- LaunchedEffect(results) { shown=results.map { it.id } }
- LaunchedEffect(query,from,to,auth,online,localNotes) {
-  results=model.repository.search(query).filter { note -> (from.isEmpty() || runCatching { note.createdAt>=LocalDate.parse(from).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() }.getOrDefault(true)) && (to.isEmpty() || runCatching { note.createdAt<LocalDate.parse(to).plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() }.getOrDefault(true)) }
-  val localMatches=results
-  meaning=emptySet();hasMore=false;loadingPage=false
-  val config=auth
-  if(online && config!=null && query.isNotBlank()) {
-   var requested=moreRequests
-   kotlinx.coroutines.delay(150)
-   searchServerPages(request={cursor ->
-    loadingPage=true
-    try {ApiClient(config).request("/api/v1/search",query=buildMap {put("q",query);put("include_archived","true");if(from.isNotBlank()) put("from",from);if(to.isNotBlank()) put("to",to);cursor?.let {put("cursor",it)}}).jsonObject}
-    finally {loadingPage=false}
-   },awaitMore={snapshotFlow {moreRequests}.first {it!=requested};requested=moreRequests},show={pages ->
-    results=mergeSearchResults(localMatches,pages.hits,localNotes);meaning=pages.meaning;hasMore=pages.cursor!=null
-   },failed={error ->model.message.value=if(error is ApiException) apiErrorMessage(context.resources,error) else context.getString(R.string.sys_server_unreachable)})
+ LaunchedEffect(results,temporary,searched,rememberSearches) { if(searched) shown=if(temporary || !rememberSearches) emptyList() else results.take(200).map { it.id } }
+ LaunchedEffect(query,from,to,includeArchived,auth,online) {
+  model.repository.dao.searchChanges().collectLatest {
+   val range=runCatching {CreatedRange.parse(from,to,ZoneOffset.UTC)}.getOrNull()
+   results=if(range==null) emptyList() else model.repository.search(query,range.fromInclusive,range.beforeExclusive)
+    .filter {includeArchived || !it.archived}
+   searched=true
+   val localMatches=results
+   meaning=emptySet();hasMore=false;loadingPage=false
+   val config=auth
+   if(online && config!=null && range!=null && query.isNotBlank()) {
+    var requested=moreRequests
+    kotlinx.coroutines.delay(150)
+    searchServerPages(request={cursor ->
+     loadingPage=true
+     try {ApiClient(config).request("/api/v1/search",query=buildMap {put("q",query);put("include_archived",includeArchived.toString());if(from.isNotBlank()) put("from",from);if(to.isNotBlank()) put("to",to);cursor?.let {put("cursor",it)}}).jsonObject}
+     finally {loadingPage=false}
+    },awaitMore={snapshotFlow {moreRequests}.first {it!=requested};requested=moreRequests},show={pages ->
+     val overrides=pages.hits.map {it.id}.chunked(500).flatMap {ids ->
+      model.repository.dao.pendingSearchHits(ids).map {it.note()}
+     }
+     currentCoroutineContext().ensureActive()
+     results=mergeSearchResults(localMatches,pages.hits,overrides).filter {searchIncludes(it,includeArchived,range)};meaning=pages.meaning;hasMore=pages.cursor!=null
+    },failed={error ->model.message.value=if(error is ApiException) apiErrorMessage(context.resources,error) else context.getString(R.string.sys_server_unreachable)})
+   }
   }
  }
  val terms=remember(query) { searchTerms(query) }
@@ -77,9 +113,34 @@ import java.time.format.FormatStyle
   OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=SpuntoSpacing.s20).focusRequester(focus),placeholder={Text(context.getString(R.string.core_search_notes))},singleLine=true,
    trailingIcon={ if(query.isNotEmpty()) IconButton(onClick={query=""},modifier=Modifier.semantics { contentDescription=context.getString(R.string.core_clear_search) }) { Text("×",style=MaterialTheme.typography.titleMedium) } },
    keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={ saveSearch(query);focusManager.clearFocus() }))
+  FlowRow(Modifier.fillMaxWidth().padding(horizontal=SpuntoSpacing.s20),horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
+   FilterChip(selected=includeArchived,onClick={includeArchived=!includeArchived},label={Text(context.getString(R.string.search_include_archived))},modifier=Modifier.heightIn(min=48.dp))
+   FilterChip(selected=rememberSearches,onClick={
+    rememberSearches=!rememberSearches
+    preferences.edit().putBoolean("remember-searches",rememberSearches).apply()
+    if(!rememberSearches) {recent=emptyList();preferences.edit().remove("recent-searches").apply()}
+   },label={Text(context.getString(R.string.search_remember))},modifier=Modifier.heightIn(min=48.dp))
+  }
   LazyColumn(Modifier.fillMaxSize(),state=rememberLazyListState(),contentPadding=PaddingValues(start=SpuntoSpacing.s20,end=SpuntoSpacing.s20,top=SpuntoSpacing.s8,bottom=SpuntoSpacing.s20)) {
    if(!online) item(key="offline") { Text(context.getString(R.string.core_offline_search),Modifier.padding(vertical=SpuntoSpacing.s8),style=MaterialTheme.typography.bodySmall,color=SpuntoColors.ink3) }
-   if(query.isEmpty() && recent.isNotEmpty()) {
+   if(query.isEmpty() || temporary) item(key="temporary") {
+    SettingsSwitchRow(context.getString(R.string.local_temporary),context.getString(R.string.local_temporary_hint),temporary) { temporary=it }
+   }
+   if(!temporary && query.isNotBlank() && shortcuts.size<30 && query.length<=2000) item(key="save-query") {
+    TextButton(onClick={naming=true}) { Text(context.getString(R.string.local_save_query)) }
+   }
+   if(!temporary && query.isEmpty() && shortcuts.isNotEmpty()) {
+    item(key="saved-title") {Text(context.getString(R.string.local_saved_queries),Modifier.semantics {heading()})}
+    items(shortcuts,key={"named:"+it.name}) {entry ->
+     Row(verticalAlignment=Alignment.CenterVertically) {
+      TextButton(onClick={ applyDates(entry.from,entry.to); includeArchived=entry.includeArchived;query=entry.query },modifier=Modifier.weight(1f)) {
+       Text(entry.name,Modifier.fillMaxWidth(),maxLines=2,overflow=TextOverflow.Ellipsis)
+      }
+      TextButton(onClick={storeQueries(shortcuts-entry)}) {Text(context.getString(R.string.core_remove))}
+     }
+    }
+   }
+   if(query.isEmpty() && !temporary && recent.isNotEmpty()) {
     item(key="recent") {
      Row(Modifier.fillMaxWidth().padding(top=SpuntoSpacing.s8),verticalAlignment=Alignment.CenterVertically) {
       Text(context.getString(R.string.core_recent_searches).uppercase(),Modifier.weight(1f).semantics { heading();contentDescription=context.getString(R.string.core_recent_searches) },style=SpuntoType.overline,color=SpuntoColors.ink3)
@@ -95,7 +156,7 @@ import java.time.format.FormatStyle
      FlowRow(horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) { labels.forEach { label -> SuggestionChip(onClick={query="#${label.path} "},label={ Text("#${label.path}") },modifier=Modifier.heightIn(min=48.dp)) } }
     }
    }
-   items(results,key={ it.id }) { note -> SearchResult(note,terms,note.id in meaning) { saveSearch(query);onNote(note.id) } }
+   items(if(searched) results else restored,key={ it.id }) { note -> SearchResult(note,terms,note.id in meaning) { saveSearch(query);onNote(note.id) } }
    if(hasMore || loadingPage) item(key="more") {TextButton(onClick={moreRequests++},enabled=!loadingPage,modifier=Modifier.heightIn(min=48.dp)) {Text(context.getString(if(loadingPage) R.string.core_loading else R.string.core_show_more))}}
    if(query.isNotBlank() && results.isEmpty()) item(key="none") {
     Column(Modifier.padding(vertical=SpuntoSpacing.s12),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s4)) {
@@ -121,7 +182,7 @@ import java.time.format.FormatStyle
  Column(Modifier.fillMaxWidth().clickable(role=Role.Button,onClickLabel=context.getString(R.string.core_open)) { onOpen() }.padding(vertical=SpuntoSpacing.s12),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s4)) {
   Text(marked(note.title.ifBlank { context.getString(R.string.core_untitled) },terms,mark),style=SpuntoType.reading,maxLines=2,overflow=TextOverflow.Ellipsis)
   snippet?.let { Text(marked(it,terms,mark),style=SpuntoType.readingSmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=3,overflow=TextOverflow.Ellipsis) }
-  Text(listOfNotNull(date,noteLabels.ifEmpty {null},context.getString(R.string.core_similar_meaning).takeIf {similar}).joinToString(" · "),
+  Text(listOfNotNull(date,noteLabels.ifEmpty {null},context.getString(R.string.core_archived).takeIf {note.archived},context.getString(R.string.core_similar_meaning).takeIf {similar}).joinToString(" · "),
    style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
  }
  HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
@@ -185,7 +246,7 @@ internal data class SearchPages(val hits:List<Note> = emptyList(),val meaning:Se
 }
 
 /** One cancelled query owns no later page publication, even if a transport completes after cancellation. */
-internal suspend fun searchServerPages(request:suspend (String?)->JsonObject,awaitMore:suspend ()->Unit,show:(SearchPages)->Unit,failed:suspend (Exception)->Unit) {
+internal suspend fun searchServerPages(request:suspend (String?)->JsonObject,awaitMore:suspend ()->Unit,show:suspend (SearchPages)->Unit,failed:suspend (Exception)->Unit) {
  var pages=SearchPages()
  while(true) {
   try {
@@ -198,3 +259,24 @@ internal suspend fun searchServerPages(request:suspend (String?)->JsonObject,awa
   awaitMore()
  }
 }
+
+internal data class NamedSearch(val name:String,val query:String,val from:String,val to:String,val includeArchived:Boolean=false)
+internal fun encodeSearches(items:List<NamedSearch>)=JsonArray(items.map {entry ->
+ JsonArray(listOf(entry.name,entry.query,entry.from,entry.to,entry.includeArchived.toString()).map(::JsonPrimitive))
+}).toString()
+internal fun namedSearches(stored:String?):List<NamedSearch> {
+ if(stored==null) return emptyList()
+ return runCatching {
+  Json.parseToJsonElement(stored).jsonArray.take(30).mapNotNull {item ->
+   val fields=(item as? JsonArray)?.map { (it as? JsonPrimitive)?.takeIf {part -> part.isString}?.content ?: return@mapNotNull null }
+   if(fields==null || fields.size !in 4..5 || fields[0].isBlank() || fields[1].isBlank()) return@mapNotNull null
+   if(fields.slice(2..3).any {it.isNotBlank() && runCatching {LocalDate.parse(it)}.isFailure}) return@mapNotNull null
+   NamedSearch(fields[0],fields[1],fields[2],fields[3],fields.getOrNull(4)=="true")
+  }.distinctBy {it.name}
+ }.getOrDefault(emptyList())
+}
+/** Search date parameters use the same UTC calendar boundaries as the server. */
+internal fun searchIncludes(note:Note,includeArchived:Boolean,range:CreatedRange):Boolean =
+ !note.trashed && (includeArchived || !note.archived) &&
+ (range.fromInclusive?.let {note.createdAt>=it} ?: true) &&
+ (range.beforeExclusive?.let {note.createdAt<it} ?: true)

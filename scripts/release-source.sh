@@ -5,7 +5,22 @@ cd "$(dirname "$0")/.."
 release_date=${1-}
 expected_tree=${2-}
 if [[ -n "$release_date" ]]; then
-  python3 scripts/prepare-android-release.py --date "$release_date" > /dev/null
+  release=$(python3 scripts/prepare-android-release.py --date "$release_date")
+  code=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["versionCode"])' <<< "$release")
+  notes=fastlane/metadata/android
+  if [[ -e "$notes/en-US/changelogs/pending.txt" || -e "$notes/it-IT/changelogs/pending.txt" ]]; then
+    for language in en-US it-IT; do
+      directory="$notes/$language/changelogs"
+      [[ -s "$directory/pending.txt" && ! -e "$directory/$code.txt" ]] || {
+        echo "Expected both pending store notes and no prior entry for $code." >&2
+        exit 1
+      }
+    done
+    for language in en-US it-IT; do
+      directory="$notes/$language/changelogs"
+      git mv -- "$directory/pending.txt" "$directory/$code.txt"
+    done
+  fi
   git add -- android/gradle.properties distribution/fdroid/metadata/io.theficos.spunto.yml
 fi
 git diff --quiet || {

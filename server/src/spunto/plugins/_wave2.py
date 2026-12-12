@@ -6,9 +6,9 @@ import re
 from datetime import datetime
 
 from spunto.api.errors import Problem
+from spunto.core.tool_inputs import MAX_SINGLE as MAX_SINGLE
 from spunto.host.language import tr
 
-MAX_SINGLE = 20_000
 MAX_CONTEXT = 50_000
 NOTE_REFERENCE = re.compile(r"(?:/n/|note://)([0-9a-fA-F-]{36})")
 
@@ -68,6 +68,31 @@ def cited_body(body, citations, *, inherited_body=""):
             ),
         )
     )
+
+
+def protected_structure(body):
+    """Only prose can change in a faithful rewrite. Preserve checkbox order and code."""
+    from markdown_it import MarkdownIt
+
+    from spunto.core.text import _code_mask
+
+    parts = []
+    for token in MarkdownIt().parse(body):
+        if token.type in {"fence", "code_block"}:
+            parts.append(("block", token.info.strip(), token.content))
+        elif token.type == "inline":
+            mask = _code_mask(token.content)
+            parts.extend(
+                ("task", match[1].lower())
+                for match in re.finditer(r"(?m)^\s*\[([ xX])\]\s", token.content)
+                if not mask[match.start(1)]
+            )
+            parts.extend(
+                ("code", child.content)
+                for child in token.children or []
+                if child.type == "code_inline"
+            )
+    return parts
 
 
 def markdown_links(body):

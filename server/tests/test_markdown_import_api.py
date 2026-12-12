@@ -222,3 +222,11 @@ async def test_notion_outer_zip_validation_is_actionable_and_localized(owner):
     assert problem["code"] == "invalid_import_file"
     assert "ZIP esterno" in problem["detail"]
     assert "Synthetic" not in problem["detail"]
+
+
+async def test_per_file_preview_download_matches_reviewed_report(owner):
+    preview = (await upload(owner)).json()
+    response = await owner.client.get(preview["report_url"])
+    assert response.status_code == 200
+    assert response.json() == preview["report"]
+    assert "attachment;" in response.headers["content-disposition"]

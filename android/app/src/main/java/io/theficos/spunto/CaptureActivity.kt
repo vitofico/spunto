@@ -6,6 +6,11 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.saveable.rememberSaveable
+import io.theficos.spunto.core.model.LabelCount
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -23,6 +28,11 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import java.io.File
 import androidx.room.withTransaction
+
+internal fun shareLabels(labels:List<LabelCount>,recent:List<String>):List<LabelCount> {
+ val byKey=labels.associateBy {it.key}
+ return (recent.mapNotNull {byKey[it]}+labels.sortedByDescending {it.count}).distinctBy {it.key}.take(3)
+}
 
 internal class CaptureLaunchState:androidx.lifecycle.ViewModel() {
  var selectionStarted=false
@@ -69,6 +79,13 @@ open class CaptureActivity:LockedActivity() {
   super.finish()
  }
  private fun initializeCapture() {
+  if(!localOnly && intent.action==DAILY_CAPTURE && model.container.manifest.enabled("quick-capture") &&
+     model.container.preferences.getBoolean("daily-capture-enabled",false)) {
+   setCaptureContent {
+    SpuntoTheme(namespace=model.container.replicaId.takeUnless {it=="legacy"}.orEmpty()) {DailyEntrySheet(model) {finish()}}
+   }
+   return
+  }
   if(intent.action==Intent.ACTION_PROCESS_TEXT) {
    val selection=intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty()
    lifecycleScope.launch {
@@ -79,7 +96,18 @@ open class CaptureActivity:LockedActivity() {
      val id=launchState.selectionId
      if(id==null) Column(Modifier.padding(SpuntoSpacing.s20)) {Text(launchState.selectionError.ifEmpty {getString(R.string.core_saving_selection)});if(launchState.selectionError.isNotEmpty()) TextButton(onClick={finish()}) {Text(getString(R.string.core_close))}}
      else if(!launchState.opened) TextButton(onClick={launchState.opened=true}) {Text(getString(R.string.core_saved_add_thought))}
-     else Column(Modifier.padding(SpuntoSpacing.s20)) {Text(getString(R.string.core_add_thought));Composer(model,id,body,startNewParagraph=true,onRecordingSaved={finish()},onSave={finish()})}
+     else {
+      val bar=remember {BottomBarSlot()}
+      Column(Modifier.imePadding().padding(horizontal=SpuntoSpacing.s16)) {
+       Column(Modifier.weight(1f,fill=false).verticalScroll(rememberScrollState())) {
+        Text(getString(R.string.core_add_thought))
+        CompositionLocalProvider(LocalBottomBar provides bar) {
+         Composer(model,id,body,startNewParagraph=true,onRecordingSaved={finish()},onSave={finish()})
+        }
+       }
+       bar.content?.invoke()
+      }
+     }
     } } } }
     while(launchState.selectionId==null && launchState.selectionError.isEmpty()) delay(50)
     if(launchState.selectionError.isNotEmpty()) return@launch
@@ -90,18 +118,23 @@ open class CaptureActivity:LockedActivity() {
   val shared=intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
   val image=if(intent.type?.startsWith("image/")==true) intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) else null
   val shareKey=if(intent.action==Intent.ACTION_SEND) "share:"+java.security.MessageDigest.getInstance("SHA-256").digest(listOf(shared,image?.toString().orEmpty(),intent.type.orEmpty(),referrer?.toString().orEmpty()).joinToString("\u0000").toByteArray()).joinToString("") { "%02x".format(it) } else "capture"
-  val source=shared.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+  val source=sharedSourceUrl(shared)
   setCaptureContent {
    val error by model.message.collectAsState()
    SpuntoTheme(namespace=model.container.replicaId.takeUnless {it=="legacy"}.orEmpty()) {
     Box(Modifier.fillMaxSize(),contentAlignment=Alignment.BottomCenter) { Surface(Modifier.fillMaxWidth().wrapContentHeight(),shape=MaterialTheme.shapes.extraLarge,color=MaterialTheme.colorScheme.background) {
-     Column(Modifier.padding(SpuntoSpacing.s20).imePadding(),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s12)) {
+     Column(Modifier.imePadding().navigationBarsPadding().padding(horizontal=SpuntoSpacing.s16,vertical=SpuntoSpacing.s4)) {
       val sharing=shared.isNotEmpty() || image!=null
       // A share (03 A3): what came in, sunken and quoted on save; an optional thought; up to three recent labels.
       // A3 puts Save in the header row: the composer's bar docks there instead of under the field.
       val header=remember { BottomBarSlot() }
-      if(sharing) Row(verticalAlignment=Alignment.CenterVertically) { Text(getString(if(localOnly) R.string.workspace_save_on_phone else R.string.core_save_spunto),style=MaterialTheme.typography.titleMedium);Box(Modifier.weight(1f)) { header.content?.invoke() } }
-      else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) { if(localOnly) Text(getString(R.string.workspace_write_on_phone),style=MaterialTheme.typography.titleLarge) else SpuntoWordmark(style=MaterialTheme.typography.titleLarge);TextButton(onClick={finish()}) { Text(getString(R.string.core_close)) } }
+      if(sharing) Row(verticalAlignment=Alignment.CenterVertically) {
+       Text(getString(if(localOnly) R.string.workspace_save_on_phone else R.string.core_save_spunto),modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
+       Box(Modifier.fillMaxWidth(.5f)) { header.content?.invoke() }
+      }
+      Column(Modifier.weight(1f,fill=false).verticalScroll(rememberScrollState()),
+       verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
+      if(!sharing) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) { if(localOnly) Text(getString(R.string.workspace_write_on_phone),style=MaterialTheme.typography.titleLarge) else SpuntoWordmark(style=MaterialTheme.typography.titleLarge);TextButton(onClick={finish()}) { Text(getString(R.string.core_close)) } }
       if(error.isNotEmpty()) Text(error)
       if(shared.isNotEmpty()) Surface(color=MaterialTheme.colorScheme.surfaceVariant,contentColor=MaterialTheme.colorScheme.onSurface,shape=MaterialTheme.shapes.medium) {
        Column(Modifier.fillMaxWidth().padding(SpuntoSpacing.s12),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s4)) {
@@ -110,14 +143,21 @@ open class CaptureActivity:LockedActivity() {
         (source?.let {Uri.parse(it).host} ?: referrer?.host)?.let {Text(it,style=MaterialTheme.typography.labelSmall,color=SpuntoColors.ink3)}
        }
       }
+      sharedNoteBrowserUrl(shared)?.let {url -> TextButton(onClick={
+       try {startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}
+       catch(_:android.content.ActivityNotFoundException) {model.message.value=getString(R.string.core_no_browser)}
+      },modifier=Modifier.heightIn(min=48.dp)) {Text(getString(R.string.shared_note_browser))} }
       if(image!=null) coil.compose.AsyncImage(model=image,contentDescription=getString(R.string.core_shared_image),modifier=Modifier.fillMaxWidth().heightIn(max=180.dp))
       val labels by model.labels.collectAsState()
-      var chosen by remember { mutableStateOf(emptySet<String>()) }
-      CompositionLocalProvider(LocalBottomBar provides header.takeIf { sharing }) { Composer(model,draftId=shareKey,initial="",autoFocus=!sharing,autoDictate=intent.getBooleanExtra("dictate",false),canSaveEmpty=sharing,allowVoiceCapture=!sharing,allowQuickWriting=!localOnly && intent.action!=Intent.ACTION_SEND,tools=!sharing,placeholder=if(sharing) getString(R.string.core_thought_optional) else getString(R.string.core_placeholder),onPlainCaptureSaved=if(!sharing) { _ ->finish()} else null,onRecordingSaved={finish()},onSave={comment -> saveShare(comment,shared,source,image,shareKey,chosen.joinToString(" ") {"#$it"})}) }
-      if(sharing) Row(horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
-       labels.filter {'/' !in it.key}.sortedByDescending {it.count}.take(3).forEach {label -> FilterChip(selected=label.path in chosen,onClick={chosen=if(label.path in chosen) chosen-label.path else chosen+label.path},label={Text("#${label.path}")})}
+      var chosen by rememberSaveable(shareKey) {mutableStateOf(listOf<String>())}
+      CompositionLocalProvider(LocalBottomBar provides header) { Composer(model,draftId=shareKey,initial="",autoFocus=!sharing,autoDictate=intent.getBooleanExtra("dictate",false),canSaveEmpty=sharing,allowVoiceCapture=!sharing,allowQuickWriting=!localOnly && intent.action!=Intent.ACTION_SEND,tools=!sharing,placeholder=if(sharing) getString(R.string.core_thought_optional) else getString(R.string.core_placeholder),onPlainCaptureSaved=if(!sharing) { _ ->finish()} else null,onRecordingSaved={finish()},onSave={comment -> saveShare(comment,shared,source,image,shareKey,chosen.joinToString(" ") {"#$it"})}) }
+      if(sharing) Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
+       val recent by remember(model) {model.repository.dao.recentLabelKeys()}.collectAsState(emptyList())
+       shareLabels(labels,recent).forEach {label -> FilterChip(selected=label.path in chosen,onClick={chosen=if(label.path in chosen) chosen-label.path else chosen+label.path},label={Text("#${label.path}")})}
       }
-
+      if(sharing && source!=null) EarlierShares(model,source)
+      }
+      if(!sharing) header.content?.invoke()
      }
     }
    }
@@ -139,7 +179,8 @@ open class CaptureActivity:LockedActivity() {
     model.container.database.withTransaction {
      val noteId=model.repository.create(body,sourceUrl=source,sourceKind="share",sourceRef=referrer?.host)
      if(attachment!=null) model.repository.queueImage(noteId,attachment.absolutePath,intent.type ?: "image/jpeg")
-     model.repository.clearDraft(draftId,comment)
+     // Already in Room. Avoid taking the editor mutex after the database lock.
+     model.repository.dao.clearDraft(draftId,comment)
     }
    } catch(error:Exception) { attachment?.delete();throw error }
    finish()

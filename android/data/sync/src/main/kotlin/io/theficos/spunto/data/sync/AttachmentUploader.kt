@@ -28,13 +28,17 @@ class AttachmentUploader(
     val maximum=if(candidate.kind=="image") minOf(state.maxUploadBytes,IMAGE_IMPORT_LIMIT) else state.maxUploadBytes
     require(candidate.kind in setOf("image","recording"))
     val source=File(candidate.localPath)
-    val metadata=if(candidate.kind=="recording") inspectRecording(source,maximum).let {it.byteSize to it.sha256} else attachmentDigest(source,maximum)
-    if(candidate.sha256.isNotEmpty() && candidate.sha256!=metadata.second) throw IllegalArgumentException("attachment_changed")
+    require(source.isFile && source.length() in 1..maximum) {"attachment_unavailable"}
+    val expected=if(candidate.sha256.isEmpty()) attachmentDigest(source,maximum) else (candidate.byteSize.takeIf {it>0} ?: source.length()) to candidate.sha256
+    val expectedSize=expected.first
     val uploadFile=File.createTempFile("spunto-upload-",".bin",source.parentFile);spool=uploadFile
     val digest=MessageDigest.getInstance("SHA-256");var total=0L
-    source.inputStream().use {input -> uploadFile.outputStream().use {output -> val buffer=ByteArray(32*1024);while(true) {val n=input.read(buffer);if(n<0) break;total+=n;require(total<=maximum);digest.update(buffer,0,n);output.write(buffer,0,n)}}}
+    source.inputStream().use {input -> uploadFile.outputStream().use {output -> val buffer=ByteArray(32*1024);while(true) {currentCoroutineContext().ensureActive();val n=input.read(buffer);if(n<0) break;total+=n;require(total<=maximum);digest.update(buffer,0,n);output.write(buffer,0,n)}}}
     val hash=digest.digest().joinToString("") {"%02x".format(it)}
-    require(total==metadata.first && hash==metadata.second) {"attachment_changed"}
+    require(total==expectedSize && hash==expected.second) {"attachment_changed"}
+    // Retained recordings already passed container validation. Their persisted digest proves this
+    // immutable snapshot contains those exact bytes; legacy rows validate the spool once here.
+    val duration=if(candidate.kind=="recording" && candidate.sha256.isEmpty()) inspectRecording(uploadFile,maximum).durationMs else candidate.durationMs
     claimed=repository.db.withTransaction {
      val item=dao.attachment(candidate.id)?:return@withTransaction null
      if(item!=candidate || dao.state()?.serverUrl!=root || currentConfig()!=config) return@withTransaction null
@@ -44,10 +48,10 @@ class AttachmentUploader(
      var marker=item.marker
      if(marker.isEmpty() && item.kind=="image") {marker="[image:${item.id}]";repository.update(note.id,note.body+"\n\n"+marker)}
      if(marker.isEmpty() || marker !in dao.get(note.id)!!.body) {dao.putAttachment(item.copy(status="blocked",error="marker_removed"));return@withTransaction null}
-     item.copy(serverUrl=root,marker=marker,byteSize=total,sha256=hash,status="uploading",error=null).also {dao.putAttachment(it)}
+     item.copy(serverUrl=root,marker=marker,byteSize=total,sha256=hash,durationMs=duration,status="uploading",error=null).also {dao.putAttachment(it)}
     }
     val sent=claimed?:continue
-    val response=api.uploadNamed(uploadFile.absolutePath,sent.mime,File(sent.localPath).name.removeSuffix(".partial"),recordingNoteId=sent.noteId.takeIf {sent.kind=="recording"})
+    val response=api.uploadNamed(uploadFile.absolutePath,sent.mime,File(sent.localPath).name.removeSuffix(".partial"),recordingNoteId=sent.noteId.takeIf {sent.kind=="recording"},recordingLanguage=sent.language)
     val remote=(response["id"] as? JsonPrimitive)?.takeIf {it.isString}?.content?:error("attachment_id_missing")
     require(UUID.fromString(remote).toString()==remote) {"attachment_id_invalid"}
     if(currentConfig()!=config) {pause(sent,"credentials_changed");continue}
@@ -69,9 +73,11 @@ class AttachmentUploader(
      claimed?.let {pause(it,"read_only_space")}
      throw error
     }
-    val code=if(error is ApiException && error.status==401) "auth_required" else if(error is IllegalArgumentException) "attachment_invalid" else "upload_failed"
-    repository.db.withTransaction {val item=dao.attachment(candidate.id);if(item==claimed || claimed==null && item==candidate) item?.let {dao.putAttachment(it.copy(status="failed",error=code))}}
-    if(error is ApiException || error !is IllegalArgumentException) throw error
+    val global=error is ApiException && error.status in setOf(401,403)
+    val permanent=error is IllegalArgumentException || error is java.io.FileNotFoundException || error is ApiException && error.status in 400..499 && error.status !in setOf(401,403,408,429)
+    val code=if(error is ApiException) {when(error.status) {401 -> "auth_required";413 -> "attachment_too_large";else -> error.code}} else if(error is IllegalArgumentException || error is java.io.FileNotFoundException) "attachment_invalid" else "upload_failed"
+    repository.db.withTransaction {val item=dao.attachment(candidate.id);if(item==claimed || claimed==null && item==candidate) item?.let {dao.putAttachment(it.copy(status=if(permanent && error is ApiException) "refused" else if(permanent) "blocked" else "failed",error=code))}}
+    if(global || !permanent) throw error
    } finally {spool?.delete()}
   }
  }

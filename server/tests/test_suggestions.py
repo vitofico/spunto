@@ -523,3 +523,22 @@ async def test_link_undo_remains_available_when_destination_is_trashed(server):
     assert receipts[0]["receipt"]["undoable"]
     undone = await decide(host.store, OWNER, link["suggestion_id"], "undo")
     assert undone["result"]["body"] == original["body"]
+
+
+async def test_reviewed_partial_replacement_requires_exact_base(proposal_host):
+    host = proposal_host
+    notes = Notes(host.store, OWNER)
+    ctx = Ctx(host, "proposals")
+    original = await notes.create("a\nb")
+    proposal = await suggest(ctx, original["id"], "replace_body", {"body": "A\nB"}, note_version=1)
+    with pytest.raises(Problem) as wrong:
+        await decide(
+            host.store, OWNER, proposal["id"], "accept", reviewed_version=2, accepted_body="A\nb"
+        )
+    assert wrong.value.code == "suggestion_stale"
+    applied = await decide(
+        host.store, OWNER, proposal["id"], "accept", reviewed_version=1, accepted_body="A\nb"
+    )
+    assert applied["result"]["body"] == "A\nb"
+    assert applied["suggestion"]["status"] == "accepted"
+    assert (await notes.get(original["id"]))["body"] == "A\nb"

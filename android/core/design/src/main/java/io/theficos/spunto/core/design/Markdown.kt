@@ -31,13 +31,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import io.theficos.spunto.core.model.TaskMarker
+import io.theficos.spunto.core.model.taskMarkers
 import org.commonmark.node.*
 import org.commonmark.parser.Parser
 import org.commonmark.parser.IncludeSourceSpans
 
 val LocalCompactMarkdown=compositionLocalOf {false}
 private val parser=Parser.builder().includeSourceSpans(IncludeSourceSpans.BLOCKS_AND_INLINES).build()
-private val taskMarker=Regex("^\\s*(?:[-*+]|[0-9]+[.)]) \\[([ xX])] ")
 private val attachmentTarget=Regex("^/a/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 private val recordingLabel=Regex("^Recording [0-9]+:[0-5][0-9]$")
 /** Parsed recording labels and relative targets, in source order; never scan code or images. */
@@ -74,6 +75,7 @@ fun imageAttachmentReferences(body:String):List<Pair<String,Int>> {
  walk(parser.parse(body));return result
 }
 private val noteTarget=Regex("^/n/([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})$")
+private const val sourceLinkEnd="link-source-end"
 private const val noteChip="note-link"
 /** The notes a body links to, in reading order, each once; code and images never count. */
 fun noteLinkIds(body:String):List<String> {
@@ -86,41 +88,12 @@ fun noteLinkIds(body:String):List<String> {
  walk(parser.parse(body));return result.toList()
 }
 internal fun internalMarkdownTarget(target:String):Boolean = target.startsWith("/n/") || attachmentTarget.matches(target)
-/** Only real list items may become checkboxes; code blocks retain their literal text. */
-internal fun checklistLines(body:String):List<Int> {
- val lines=body.lines();val result=mutableListOf<Int>()
- fun walk(node:Node) {
-  if(node is ListItem && node.firstChild is org.commonmark.node.Paragraph) {
-   node.sourceSpans.firstOrNull()?.lineIndex?.takeIf { it<lines.size && taskMarker.containsMatchIn(lines[it]) }?.let(result::add)
-  }
-  var child=node.firstChild;while(child!=null) { walk(child);child=child.next }
- }
- walk(parser.parse(body));return result
-}
-/** Matches the server's paragraph checkbox counts while excluding parsed inline/block code. */
-fun hasOpenTasks(body:String):Boolean {
- val lines=body.lines();var found=false
- fun walk(node:Node) {
-  if(node is org.commonmark.node.Paragraph) {
-   val code=mutableListOf<SourceSpan>()
-   fun codeSpans(child:Node) { if(child is Code) code.addAll(child.sourceSpans);var nested=child.firstChild;while(nested!=null) { codeSpans(nested);nested=nested.next } }
-   codeSpans(node)
-   node.sourceSpans.forEach { span ->
-    val raw=lines.getOrNull(span.lineIndex).orEmpty().drop(span.columnIndex).take(span.length)
-    Regex("^\\s*\\[ ]\\s").find(raw)?.let { marker ->
-     val column=span.columnIndex+raw.indexOf('[')
-     if(code.none { it.lineIndex==span.lineIndex && column>=it.columnIndex && column<it.columnIndex+it.length }) found=true
-    }
-   }
-  }
-  var child=node.firstChild;while(child!=null) { walk(child);child=child.next }
- }
- walk(parser.parse(body));return found
-}
+internal fun checklistLines(body:String)=taskMarkers(body).map {it.line}
+fun hasOpenTasks(body:String)=taskMarkers(body).any {!it.checked}
 /** Native text renderer; raw HTML is never executed. Taps outside links and labels fall through to the caller (open or edit the note); [onText] hears where in the source a finger lands on the text first (null when unmapped). */
 @Composable fun Markdown(body:String, machine:Boolean=false, onLink:((String)->Unit)?=null, onLabel:((String)->Unit)?=null, onText:((Int?)->Unit)?=null, maxLines:Int?=null, hideLabels:Boolean=false, onToggle: ((Int)->Unit)? = null, noteNames:Map<String,String> = emptyMap()) {
  val document=remember(body,hideLabels) { parser.parse(body).let {if(hideLabels) hidePreviewLabels(it,body) else it} }
- val tasks=remember(body) { checklistLines(body).toSet() }
+ val tasks=remember(body) { taskMarkers(body).associateBy {it.line} }
  val uri=LocalUriHandler.current
  val links=MarkdownLinks(MaterialTheme.colorScheme.primary,SpuntoColors.ruleStrong,{ target -> if(internalMarkdownTarget(target)) onLink?.invoke(target) else if(target.startsWith("https://") || target.startsWith("http://")) runCatching { uri.openUri(target) } },onLabel,onText,body,noteNames,MaterialTheme.colorScheme.onPrimaryContainer,icons=maxLines==null)
  if(maxLines!=null) {
@@ -144,8 +117,8 @@ internal class MarkdownLinks(val label:Color,val underline:Color,val open:(Strin
   val report=onText ?: return null;val start=node.sourceSpans.getOrNull(line)?.inputIndex ?: return null
   val end=node.sourceSpans.last().let { it.inputIndex+it.length }
   return { text,offset ->
-   // A chip shows the target's name, not the source, so the walk restarts where the last chip before the tap ends in the source.
-   val chip=(text as? AnnotatedString)?.getStringAnnotations(noteChip,0,offset)?.filter { it.end<=offset }?.maxByOrNull { it.end }
+   // Skip link syntax and hidden destinations before matching visible prose.
+   val chip=(text as? AnnotatedString)?.getStringAnnotations(sourceLinkEnd,0,offset)?.filter { it.end<=offset }?.maxByOrNull { it.end }
    report(if(chip==null) sourceOffset(body,start,end,text,offset) else sourceOffset(body,chip.item.toInt(),end,text.subSequence(chip.end,text.length),offset-chip.end))
   }
  }
@@ -178,9 +151,13 @@ internal fun sourceOffset(body:String,start:Int,end:Int,rendered:CharSequence,of
 @Composable private fun MarkdownText(text:AnnotatedString,machine:Boolean,color:Color=MaterialTheme.colorScheme.onSurface,modifier:Modifier=Modifier,tap:((CharSequence,Int)->Unit)?=null) {
  TappableText(text,markdownBodyStyle(machine,SpuntoType.reading).copy(color=color),tap,modifier)
 }
-@Composable private fun MarkdownBlock(current:Node,body:String,tasks:Set<Int>,machine:Boolean,links:MarkdownLinks,onToggle:((Int)->Unit)?) {
+@Composable private fun MarkdownBlock(current:Node,body:String,tasks:Map<Int,TaskMarker>,machine:Boolean,links:MarkdownLinks,onToggle:((Int)->Unit)?) {
  val resources=LocalContext.current.resources
  fun renderInline(node:Node)=inline(node,links) {alt -> resources.getString(R.string.design_image,alt)}
+ if((current is Heading || current is org.commonmark.node.Paragraph) && current.sourceSpans.any {it.lineIndex in tasks}) {
+  TaskParagraph(current,renderInline(current),tasks,machine,links,onToggle)
+  return
+ }
  when(current) {
   is Heading -> TappableText(renderInline(current),if(LocalCompactMarkdown.current) markdownBodyStyle(machine,SpuntoType.reading) else if(current.level<=2) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,links.tap(current))
   is FencedCodeBlock -> Surface(color=MaterialTheme.colorScheme.surfaceVariant,contentColor=MaterialTheme.colorScheme.onSurface,shape=MaterialTheme.shapes.small) { TappableText(AnnotatedString(current.literal.trimEnd()),SpuntoType.mono,links.tap(current,line=1),Modifier.padding(SpuntoSpacing.s12)) }
@@ -190,18 +167,14 @@ internal fun sourceOffset(body:String,start:Int,end:Int,rendered:CharSequence,of
   is BulletList,is OrderedList -> Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
    var item=current.firstChild;var number=if(current is OrderedList) (current.markerStartNumber ?: 1) else 1
    while(item!=null) {
-    val line=item.sourceSpans.firstOrNull()?.lineIndex
     val paragraph=item.firstChild
-    if(line!=null && line in tasks) {
-     val checked=taskMarker.find(body.lines()[line])?.groupValues?.get(1)?.equals("x",true)==true
-     val text=renderInline(requireNotNull(paragraph)).let { it.subSequence(4.coerceAtMost(it.length),it.length) }
-     // The whole row is one checkbox for touch and TalkBack; the box itself takes no clicks of its own.
-     Row(Modifier.fillMaxWidth().heightIn(min=48.dp).toggleable(checked,enabled=onToggle!=null,role=Role.Checkbox) { onToggle?.invoke(line) },horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s12),verticalAlignment=Alignment.CenterVertically) {
-      if(LocalCompactMarkdown.current) Box(Modifier.size(20.dp).border(1.dp,MaterialTheme.colorScheme.onSurfaceVariant,CircleShape).background(if(checked) MaterialTheme.colorScheme.primary else Color.Transparent,CircleShape).clearAndSetSemantics {},contentAlignment=Alignment.Center) {if(checked) Text("✓",color=MaterialTheme.colorScheme.onPrimary,style=MaterialTheme.typography.labelSmall)} else Checkbox(checked=checked,onCheckedChange=null)
-      MarkdownText(text,machine,if(checked) SpuntoColors.ink3 else MaterialTheme.colorScheme.onSurface,Modifier.weight(1f))
-     }
+    val ordinal=number++
+    val first=paragraph?.sourceSpans?.firstOrNull()?.lineIndex
+    val bullet=if(current is OrderedList) "$ordinal." else "•"
+    if(paragraph!=null && paragraph.sourceSpans.any {it.lineIndex in tasks}) {
+     TaskParagraph(paragraph,renderInline(paragraph),tasks,machine,links,onToggle,bullet.takeUnless {first!=null && first in tasks})
     } else Row {
-     Text(if(current is OrderedList) "${number++}." else "•",Modifier.width(24.dp),style=markdownBodyStyle(machine,SpuntoType.reading),color=SpuntoColors.ink3)
+     Text(bullet,Modifier.widthIn(min=24.dp),style=markdownBodyStyle(machine,SpuntoType.reading),color=SpuntoColors.ink3)
      if(paragraph!=null) MarkdownText(renderInline(paragraph),machine,modifier=Modifier.weight(1f),tap=links.tap(paragraph))
     }
     var extra=paragraph?.next
@@ -216,11 +189,36 @@ internal fun sourceOffset(body:String,start:Int,end:Int,rendered:CharSequence,of
   else -> MarkdownText(renderInline(current),machine,tap=links.tap(current))
  }
 }
+/** A paragraph may contain several leading checkbox lines, also inside quotes and lists. */
+@Composable private fun TaskParagraph(node:Node,text:AnnotatedString,tasks:Map<Int,TaskMarker>,machine:Boolean,
+ links:MarkdownLinks,onToggle:((Int)->Unit)?,bullet:String?=null) {
+ val starts=listOf(0)+text.indices.filter {text[it]=='\n'}.map {it+1}
+ val blocks=starts.indices.filter {it==0 || node.sourceSpans.getOrNull(it)?.lineIndex?.let(tasks::containsKey)==true}
+ for((index,line) in blocks.withIndex()) {
+  val marker=node.sourceSpans.getOrNull(line)?.let {tasks[it.lineIndex]}
+  val end=blocks.getOrNull(index+1)?.let {starts[it]-1} ?: text.length
+  val segment=text.subSequence(starts[line],end)
+  val prefix=Regex("""^\s*\[[ xX]]\s?""").find(segment)
+  if(marker==null || prefix==null) {
+   Row {
+    if(index==0 && bullet!=null) Text(bullet,Modifier.widthIn(min=24.dp),style=markdownBodyStyle(machine,SpuntoType.reading))
+    MarkdownText(segment,machine,modifier=Modifier.weight(1f),tap=links.tap(node,line))
+   }
+  } else {
+   val checked=marker.checked
+   val title=segment.subSequence(prefix.value.length,segment.length)
+   Row(Modifier.fillMaxWidth().heightIn(min=48.dp).toggleable(checked,enabled=onToggle!=null,role=Role.Checkbox) {onToggle?.invoke(marker.line)},horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s12),verticalAlignment=Alignment.CenterVertically) {
+    if(LocalCompactMarkdown.current) Box(Modifier.size(20.dp).border(1.dp,MaterialTheme.colorScheme.onSurfaceVariant,CircleShape).background(if(checked) MaterialTheme.colorScheme.primary else Color.Transparent,CircleShape).clearAndSetSemantics {},contentAlignment=Alignment.Center) {if(checked) Text("✓",color=MaterialTheme.colorScheme.onPrimary,style=MaterialTheme.typography.labelSmall)} else Checkbox(checked=checked,onCheckedChange=null)
+    MarkdownText(title,machine,if(checked) SpuntoColors.ink3 else MaterialTheme.colorScheme.onSurface,Modifier.weight(1f))
+   }
+  }
+ }
+}
 private fun plain(node: Node):String = when(node) { is org.commonmark.node.Text -> node.literal; is Code -> node.literal; is SoftLineBreak,is HardLineBreak -> "\n"; else -> buildString { var child=node.firstChild; while(child!=null) { append(plain(child)); child=child.next } } }
 /** Inline #labels, as the core tokenizer reads them outside code: a letter- or digit-led path of up to five segments after a space or bracket. */
 private val inlineLabel=Regex("(?<=^|[\\s(\\[])#([\\p{L}\\p{N}\\p{M}_-]+(?:/[\\p{L}\\p{N}\\p{M}_-]+){0,4})(?![\\p{L}\\p{N}\\p{M}_/-])")
 internal fun inlineLabels(text:String):List<IntRange> = inlineLabel.findAll(text).filterNot { match -> match.groupValues[1].substringBefore('/').all(Char::isDigit) }.map { it.range }.toList()
-private fun inline(node:Node,links:MarkdownLinks?,imageDescription:(String)->String):AnnotatedString {
+internal fun inline(node:Node,links:MarkdownLinks?,imageDescription:(String)->String):AnnotatedString {
  val code=mutableListOf<IntRange>()
  val builder=AnnotatedString.Builder()
  fun walk(n:Node) {
@@ -233,6 +231,7 @@ private fun inline(node:Node,links:MarkdownLinks?,imageDescription:(String)->Str
    is StrongEmphasis -> builder.withStyle(SpanStyle(fontWeight=FontWeight.SemiBold)) { children() }
    is Link -> {
     val style=TextLinkStyles(SpanStyle(textDecoration=TextDecoration.Underline,color=Color.Unspecified))
+    val linkStart=builder.length
     val target=n.destination
     val note=noteTarget.find(target)?.groupValues?.get(1)?.lowercase()
     if(links!=null && note!=null) {
@@ -246,6 +245,9 @@ private fun inline(node:Node,links:MarkdownLinks?,imageDescription:(String)->Str
     }
     else if(links!=null && (internalMarkdownTarget(target) || target.startsWith("https://") || target.startsWith("http://"))) builder.withLink(LinkAnnotation.Clickable(target,style) { links.open(target) }) { children() }
     else builder.withStyle(SpanStyle(textDecoration=TextDecoration.Underline)) { children() }
+    n.sourceSpans.lastOrNull()?.let {span ->
+     if(builder.length>linkStart) builder.addStringAnnotation(sourceLinkEnd,(span.inputIndex+span.length).toString(),linkStart,builder.length)
+    }
    }
    is HtmlBlock,is HtmlInline -> Unit
    is org.commonmark.node.Paragraph,is Heading -> {if(builder.length>0) builder.append("\n");children()}

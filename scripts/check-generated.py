@@ -2,7 +2,9 @@
 """Check generated contracts against the working tree without retaining rewrites."""
 
 from pathlib import Path
+import shutil
 import subprocess
+import tempfile
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,20 +21,32 @@ OUTPUTS = (
 
 
 def main() -> int:
-    original = {
-        name: (ROOT / name).read_bytes() if (ROOT / name).exists() else None
-        for name in OUTPUTS
-    }
-    try:
+    with tempfile.TemporaryDirectory(prefix="spunto-contracts-") as directory:
+        stage = Path(directory)
+        for name in OUTPUTS:
+            (stage / name).parent.mkdir(parents=True, exist_ok=True)
+        for name in ("web/package.json", "web/.prettierignore", "web/tokens.json",
+                     "android/core/design/generate-tokens.py"):
+            shutil.copyfile(ROOT / name, stage / name)
+        shutil.copytree(ROOT / "web/scripts", stage / "web/scripts")
+        for name in ("web/node_modules", "server/.venv"):
+            (stage / name).symlink_to(ROOT / name, target_is_directory=True)
+        # Import the real app while directing every generated file to the stage.
+        shutil.copytree(ROOT / "server/src", stage / "server/src",
+                        dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
         for command in (
-            ["pnpm", "generate:api"],
-            ["pnpm", "generate:tokens"],
+            ["npm", "run", "--offline", "generate:api"],
+            ["npm", "run", "--offline", "generate:tokens"],
             [sys.executable, "../android/core/design/generate-tokens.py"],
         ):
-            subprocess.run(command, cwd=ROOT / "web", check=True)
+            if "generate:tokens" in command:
+                for name in OUTPUTS:
+                    if name.startswith("server/"):
+                        (stage / name).unlink(missing_ok=True)
+            subprocess.run(command, cwd=stage / "web", check=True)
         changed = [
-            name for name, content in original.items()
-            if (ROOT / name).read_bytes() != content
+            name for name in OUTPUTS if not (ROOT / name).is_file()
+            or not (stage / name).is_file() or (ROOT / name).read_bytes() != (stage / name).read_bytes()
         ]
         if changed:
             print("Generated files are stale:\n" + "\n".join(changed), file=sys.stderr)
@@ -43,15 +57,6 @@ def main() -> int:
             )
             return 1
         return 0
-    finally:
-        # Keep preflight read-only even when generation fails midway. Comparing
-        # with these bytes also permits unrelated, uncommitted feature work.
-        for name, content in original.items():
-            path = ROOT / name
-            if content is None:
-                path.unlink(missing_ok=True)
-            elif not path.exists() or path.read_bytes() != content:
-                path.write_bytes(content)
 
 
 if __name__ == "__main__":

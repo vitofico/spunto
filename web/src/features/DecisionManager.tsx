@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
-import { Link, useLocation } from "wouter";
+import { useEffect } from "react";
+import { Link, useLocation, useSearch } from "wouter";
 import { api } from "../lib/api";
 import { NoteBody } from "../components/core/NoteCard";
 import { requestGeneration } from "../lib/identity";
@@ -318,7 +319,14 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("");
-  const [due, setDue] = useState(false);
+  const dueSearch = useSearch();
+  const [due, setDue] = useState(
+    () => !noteId && new URLSearchParams(dueSearch).get("due") === "1",
+  );
+  useEffect(() => {
+    setDue(!noteId && new URLSearchParams(dueSearch).get("due") === "1");
+    setCursor(undefined);
+  }, [dueSearch, noteId]);
   const [cursor, setCursor] = useState<string>();
   const [outcomeCursor, setOutcomeCursor] = useState<string>();
   const dialogOpener = useRef<HTMLElement | null>(null);
@@ -376,6 +384,9 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
     items.some((item) => item.type === "notes") &&
     !!original.data &&
     !original.data.trashed;
+  const watch = items.find(
+    (item) => record(item.args) && item.args.operation === "watch",
+  );
   const schedule = items.find(
     (item) => record(item.args) && item.args.operation === "schedule",
   );
@@ -550,6 +561,14 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
                   <Link href={`/n/${encodeURIComponent(noteId)}`}>
                     {t("decisions.open_original")}
                   </Link>
+                  {watch && typeof watch.title === "string" && (
+                    <DecisionCommand
+                      id="journal"
+                      label={watch.title}
+                      args={watch.args as Args}
+                      disabled={!online}
+                    />
+                  )}
                   {schedule && (
                     <DecisionCommand
                       id="journal"

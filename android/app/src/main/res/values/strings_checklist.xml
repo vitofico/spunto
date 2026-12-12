@@ -1,0 +1,15 @@
+<resources>
+    <string name="task_changed_retry">The task changed. Check the latest note and tap again.</string>
+    <string name="attachment_over_limit">This file exceeds the upload limit. The note and file remain on this phone.</string>
+    <string name="attachment_not_accepted">The server declined this file. The note and file remain on this phone.</string>
+    <string name="attachment_retry_upload">Retry upload</string>
+    <string name="daily_append_today">Append today</string>
+    <string name="daily_append_explain">Add a shortcut for a running note in this space. Entries sync when online.</string>
+    <string name="daily_boundary">Day starts at %1$02d:%2$02d</string>
+    <string name="daily_entry_hint">Add a thought to today’s note</string>
+    <string name="daily_not_synced">Still on this phone</string>
+    <string name="daily_retry">Retry</string>
+    <string name="daily_length">Up to 20,000 characters per entry</string>
+    <string name="shared_earlier">Earlier notes on this page (%1$d)</string>
+    <string name="plugin_totals_unavailable">Connect to refresh storage totals.</string>
+</resources>

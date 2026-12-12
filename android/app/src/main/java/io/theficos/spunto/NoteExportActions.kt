@@ -92,7 +92,7 @@ private data class SelectedDocument(val request:NoteExportSession.Request,val ur
    try {
     val fresh=readNoteForExport(model,note.id)
     if(fresh==null || !allowed(fresh.stamp) || approved!=null && approved!=fresh.stamp) {changed();return@launch}
-    if((fresh.note.privateNote || action==ExportAction.Share) && approved==null) {approval=ExportApproval(action,fresh.stamp);return@launch}
+    if(approved==null) {approval=ExportApproval(action,fresh.stamp);return@launch}
     approval=null
     if(action==ExportAction.Share) {
      context.startActivity(Intent.createChooser(shareNoteIntent(fresh.note),context.getString(R.string.core_share_note)))
@@ -108,39 +108,38 @@ private data class SelectedDocument(val request:NoteExportSession.Request,val ur
  }
  Column {content({begin(ExportAction.Share)},{begin(ExportAction.Save)},enabled && gate.unlocked && !busy && request==null)}
  if(gate.unlocked) approval?.let {pending ->
-  AlertDialog(onDismissRequest={approval=null},title={Text(context.getString(if(pending.action==ExportAction.Share) R.string.core_share_text_preview else R.string.core_save_private))},text={
+  AlertDialog(onDismissRequest={approval=null},title={Text(context.getString(if(pending.action==ExportAction.Share) R.string.core_share_text_preview else R.string.core_save_markdown))},text={
    if(pending.action==ExportAction.Share) Column(verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
     Text(context.getString(R.string.core_share_text_scope))
     if(note.privateNote) Text(context.getString(R.string.core_private_export_warning))
     androidx.compose.foundation.text.selection.SelectionContainer {
      Text(note.body,modifier=Modifier.heightIn(max=240.dp).verticalScroll(rememberScrollState()))
     }
-   } else Text(context.getString(R.string.core_private_export_warning))
+   } else Column(verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
+    Text(context.getString(R.string.core_save_selected_warning))
+    if(note.privateNote) Text(context.getString(R.string.core_private_export_warning))
+   }
   },confirmButton={TextButton(onClick={begin(pending.action,pending.stamp)},enabled=!busy) {Text(context.getString(R.string.core_continue))}},dismissButton={TextButton(onClick={approval=null}) {Text(context.getString(R.string.core_cancel))}})
  }
- if(gate.unlocked) selected?.let {destination ->
-  AlertDialog(onDismissRequest={cancel()},title={Text(context.getString(R.string.core_save_selected_question))},text={Text(context.getString(R.string.core_save_selected_warning))},confirmButton={TextButton(enabled=!busy,onClick={
-   if(busy) return@TextButton
-   busy=true
-   scope.launch {
-    try {
-     val fresh=readNoteForExport(model,note.id)
-     if(fresh==null || !allowed(fresh.stamp) || !session.owns(destination.request,fresh.stamp,model.container.appLock.state.value.unlocked)) {changed();return@launch}
-     withContext(Dispatchers.IO) {
-      check(allowed(fresh.stamp) && session.owns(destination.request,fresh.stamp,model.container.appLock.state.value.unlocked))
-      context.contentResolver.openOutputStream(destination.uri,"wt")?.use {output ->
-       // A document provider may block while the replica or account changes.
-       val afterOpen=readNoteForExport(model,note.id)
-       ensureActive()
-       check(afterOpen?.stamp==fresh.stamp && allowed(fresh.stamp) && session.owns(destination.request,fresh.stamp,model.container.appLock.state.value.unlocked))
-       writeNoteMarkdown(output,fresh.note.body) {ensureActive();allowed(fresh.stamp) && session.owns(destination.request,fresh.stamp,model.container.appLock.state.value.unlocked)}
-      } ?: error(context.getString(R.string.core_document_unavailable))
-     }
-     cancel();model.message.value=context.getString(R.string.core_markdown_saved)
-    } catch(cancelled:CancellationException) {throw cancelled}
-    catch(_:Exception) {cancel();model.message.value=context.getString(R.string.core_save_incomplete)}
-    finally {busy=false}
+ LaunchedEffect(selected,gate.unlocked) {
+  val destination=selected ?: return@LaunchedEffect
+  if(!gate.unlocked) return@LaunchedEffect
+  busy=true
+  try {
+   val fresh=readNoteForExport(model,note.id)
+   if(fresh==null || !allowed(fresh.stamp) || !session.owns(destination.request,fresh.stamp,model.container.appLock.state.value.unlocked)) {changed();return@LaunchedEffect}
+   withContext(Dispatchers.IO) {
+    check(allowed(fresh.stamp) && session.owns(destination.request,fresh.stamp,model.container.appLock.state.value.unlocked))
+    context.contentResolver.openOutputStream(destination.uri,"wt")?.use {output ->
+     val afterOpen=readNoteForExport(model,note.id)
+     ensureActive()
+     check(afterOpen?.stamp==fresh.stamp && allowed(fresh.stamp) && session.owns(destination.request,fresh.stamp,model.container.appLock.state.value.unlocked))
+     writeNoteMarkdown(output,fresh.note.body) {ensureActive();allowed(fresh.stamp) && session.owns(destination.request,fresh.stamp,model.container.appLock.state.value.unlocked)}
+    } ?: error(context.getString(R.string.core_document_unavailable))
    }
-  }) {Text(context.getString(R.string.core_save_selected))}},dismissButton={TextButton(onClick={cancel()},enabled=!busy) {Text(context.getString(R.string.core_cancel))}})
+   cancel();model.message.value=context.getString(R.string.core_markdown_saved)
+  } catch(cancelled:CancellationException) {throw cancelled}
+  catch(_:Exception) {cancel();model.message.value=context.getString(R.string.core_save_incomplete)}
+  finally {busy=false}
  }
 }

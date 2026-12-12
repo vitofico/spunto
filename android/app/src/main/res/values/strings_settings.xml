@@ -344,7 +344,7 @@
     <string name="settings_of_eligible_notes_indexed_private_and_machine">%1$d of %2$d eligible notes indexed. Private and machine-written notes are excluded.</string>
     <string name="settings_dismiss_message">Dismiss message</string>
     <string name="settings_not_signed_in_sign_in_to_sync">Not signed in · Sign in to sync</string>
-    <string name="settings_edited_on_two_devices_both_versions_are">Edited on two devices. Both versions are kept</string>
+    <string name="settings_edited_on_two_devices_both_versions_are">This note has two versions. Compare them to choose what to keep.</string>
     <string name="settings_offline_notes_stay_on_this_phone">Offline · notes stay on this phone</string>
     <string name="settings_not_encrypted_this_server_uses_plain_http">Not encrypted · This server uses plain HTTP.</string>
     <string name="settings_kept_as_a_new_note">Kept as a new note</string>
@@ -573,4 +573,6 @@
         <item quantity="one">%1$d note will change, including nested labels.</item>
         <item quantity="other">%1$d notes will change, including nested labels.</item>
     </plurals>
+    <string name="settings_bundled_mentions">Find mentions</string>
+    <string name="settings_bundled_snooze">Snooze resurfacing</string>
 </resources>

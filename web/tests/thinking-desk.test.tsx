@@ -1,3 +1,4 @@
+import { deskWorkspace } from "../src/features/thinkingDeskData";
 import { cleanup, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -131,4 +132,29 @@ it("hides old bundled desk commands from note tools", () => {
       { id: "synthetic-note" } as NoteDetail,
     ),
   ).toBe(false);
+});
+
+it("prefers typed desk identity when help precedes the heading and actions are reordered", () => {
+  const value = {
+    ui: 1,
+    desk_summary: { id: "correct", title: "Translated title" },
+    items: [
+      { type: "text", text: "Help first" },
+      {
+        type: "command",
+        id: "edit",
+        title: "Edit",
+        args: { action: "details", desk_id: "wrong-legacy" },
+      },
+      { type: "markdown", text: "# Decorative heading" },
+    ],
+  };
+  expect(deskWorkspace(value)).toMatchObject({
+    id: "correct",
+    title: "Translated title",
+  });
+  expect(deskWorkspace(value)?.items[0]).toMatchObject({
+    type: "text",
+    text: "Help first",
+  });
 });

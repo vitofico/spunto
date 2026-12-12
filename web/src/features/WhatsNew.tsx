@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useWorkspaceRole } from "../lib/query";
 import { Link } from "wouter";
 import { t } from "../lib/i18n";
 import styles from "./Feature.module.css";
@@ -38,6 +39,8 @@ export function useUnreadWhatsNew(isOpen: boolean) {
 }
 
 export function WhatsNew() {
+  const role = useWorkspaceRole();
+  const [preview, setPreview] = useState(false);
   return (
     <div className={styles.updates}>
       <h1>{t("whatsnew.title")}</h1>
@@ -51,14 +54,44 @@ export function WhatsNew() {
         <h2 className="overline">{t("whatsnew.earlier")}</h2>
         <h3>{t("whatsnew.note_tools_title")}</h3>
         <p>{t("whatsnew.note_tools_body")}</p>
+        <button
+          className="button"
+          aria-expanded={preview}
+          onClick={() => setPreview(!preview)}
+        >
+          {t("whatsnew.preview")}
+        </button>
+        {preview && (
+          <div className="card">
+            <p>
+              {t(
+                role === "owner"
+                  ? "whatsnew.owner_tools"
+                  : "whatsnew.read_only",
+              )}
+            </p>
+            <p>
+              <del>{t("whatsnew.before")}</del>
+            </p>
+            <p>
+              <ins>{t("whatsnew.after")}</ins>
+            </p>
+          </div>
+        )}
       </article>
       <article>
         <h3>{t("whatsnew.prugna_title")}</h3>
         <p>{t("whatsnew.prugna_body")}</p>
+        <Link href="/settings/appearance">
+          {t("appearancepanel.appearance")}
+        </Link>
       </article>
       <article>
         <h3>{t("whatsnew.plain_title")}</h3>
         <p>{t("whatsnew.plain_body")}</p>
+        <Link href="/settings/appearance">
+          {t("appearancepanel.appearance")}
+        </Link>
       </article>
     </div>
   );

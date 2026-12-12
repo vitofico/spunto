@@ -3,6 +3,7 @@ import {
   DraftController,
   createIdempotencyKey,
   draftStorageKey,
+  listDrafts,
   eraseOwnerDrafts,
   type DraftStorage,
 } from "../src/lib/drafts";
@@ -319,7 +320,12 @@ describe("durable saves", () => {
     draft.setBody("local");
     draft.syncNote(note("new remote", 3));
     await draft.save();
-    expect(update).toHaveBeenCalledWith("note-id", "local", 2);
+    expect(update).toHaveBeenCalledWith(
+      "note-id",
+      "local",
+      2,
+      expect.any(String),
+    );
   });
   it("survives unavailable storage and exposes the durability failure", () => {
     const draft = new DraftController(
@@ -370,7 +376,12 @@ it("keeps legacy queued submission intent through newer ACKs and reloads until t
   expect(JSON.parse(store.getItem("draft")!).submitted).toBe(true);
   const newer = new DraftController(store, "draft", transport);
   await newer.saveAutomatically();
-  expect(update).toHaveBeenCalledWith("note-id", "newer", 1);
+  expect(update).toHaveBeenCalledWith(
+    "note-id",
+    "newer",
+    1,
+    expect.any(String),
+  );
   expect(newer.getSnapshot().submitted).toBe(false);
   expect(store.getItem("draft")).toBeNull();
   newer.setBody("next untouched capture");
@@ -437,7 +448,12 @@ it("recovers submission intent from legacy captures whose create ACK left newer 
   );
   const restored = new DraftController(store, "draft", { create, update });
   await restored.saveAutomatically();
-  expect(update).toHaveBeenCalledWith("created", "newer typing", 1);
+  expect(update).toHaveBeenCalledWith(
+    "created",
+    "newer typing",
+    1,
+    expect.any(String),
+  );
   expect(create).not.toHaveBeenCalled();
   expect(restored.getSnapshot().submitted).toBe(false);
   expect(store.getItem("draft")).toBeNull();
@@ -549,5 +565,115 @@ describe("leaving a note before its save is acknowledged", () => {
       conflict: null,
     });
     expect(store.getItem("draft")).toBeNull();
+  });
+});
+
+describe("independent tab recovery", () => {
+  it.each([true, false])(
+    "keeps a still-open writer's unsent version when a recovered copy diverges (composer %s)",
+    (composer) => {
+      localStorage.clear();
+      const own = draftStorageKey("owner", "tab");
+      const foreign = own.replace(/:[^:]+$/, ":" + createIdempotencyKey());
+      const source = {
+        body: "prior text",
+        revision: 1,
+        ...(composer ? {} : { noteId: "note-id", version: 1 }),
+      };
+      localStorage.setItem(foreign, JSON.stringify(source));
+      const controller = new DraftController(
+        localStorage,
+        own,
+        { create: vi.fn(), update: vi.fn() },
+        composer ? undefined : note("base"),
+      );
+      expect(controller.getSnapshot().body).toBe("prior text");
+      controller.setBody("alternate text");
+      expect(
+        listDrafts(localStorage, "owner")
+          .map((row) => row.draft.body)
+          .sort(),
+      ).toEqual(["alternate text", "prior text"]);
+      localStorage.clear();
+    },
+  );
+  it.each([true, false])(
+    "retains another tab's keystrokes after acknowledgement (composer %s)",
+    async (composer) => {
+      localStorage.clear();
+      const key = draftStorageKey("owner", "tab");
+      const flight = deferred<Note>();
+      const transport = {
+        create: () => flight.promise,
+        update: () => flight.promise,
+      };
+      const open = () =>
+        new DraftController(
+          localStorage,
+          key,
+          transport,
+          composer ? undefined : note("base"),
+        );
+      const a = open(),
+        b = open();
+      a.setBody("first");
+      const saving = a.save();
+      b.setBody("independent second text");
+      flight.resolve(note("first", 2));
+      await saving;
+      expect(open().getSnapshot().body).toBe("independent second text");
+      localStorage.clear();
+    },
+  );
+  it("keeps queued private and ordinary creates separate on reload", async () => {
+    localStorage.clear();
+    const key = draftStorageKey("owner", "composer");
+    const first = deferred<Note>(),
+      second = deferred<Note>();
+    const create = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+      .mockResolvedValue(note("private"));
+    const open = () =>
+      new DraftController(localStorage, key, { create, update: vi.fn() });
+    const a = open(),
+      b = open();
+    a.setBody("ordinary");
+    const one = a.save();
+    b.setPrivate(true);
+    b.setBody("private");
+    const two = b.save();
+    first.resolve(note("ordinary"));
+    await one;
+    second.reject(new ApiError(0, "unreachable"));
+    await two;
+    const next = open();
+    expect(next.waiting()).toMatchObject([{ body: "private", private: true }]);
+    await next.saveAutomatically();
+    expect(create.mock.calls[2]).toEqual(create.mock.calls[1]);
+    expect(create.mock.calls[2][3]).toBe(true);
+    expect(next.getSnapshot().privateNote).toBeFalsy();
+    localStorage.clear();
+  });
+  it("replays the same operation on a lost PATCH response", async () => {
+    const store = memory();
+    const update = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError(0, "unreachable"))
+      .mockResolvedValue(note("mine", 2));
+    const open = () =>
+      new DraftController(
+        store,
+        "draft",
+        { create: vi.fn(), update },
+        note("old"),
+      );
+    const draft = open();
+    draft.setBody("mine");
+    await draft.save();
+    await open().saveAutomatically();
+    expect(update.mock.calls[0][3]).toMatch(/^[a-f0-9-]{36}$/);
+    expect(update.mock.calls[1]).toEqual(update.mock.calls[0]);
   });
 });

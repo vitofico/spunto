@@ -4,10 +4,13 @@ import re
 
 from spunto.api.errors import Problem
 from spunto.core.note_links import insert_link, link_text, targets
+from spunto.core.notes import _cursor, _next
+from spunto.core.text import title_of
 from spunto.host import Ctx, Plugin
 from spunto.host.language import tr
-from spunto.host.vocabulary import success_feedback
+from spunto.host.vocabulary import CommandResult, success_feedback
 from spunto.plugins._wave2 import text
+from spunto.plugins.context_packs import command, field, form, output
 
 plugin = Plugin("links")
 _DUPLICATE = "This note already links to the selected note."
@@ -98,7 +101,10 @@ async def link(
             ctx, note_id, target_id, base_version=base_version, target_version=target_version
         )
         # Both installed note pickers consume these receipts and show localized feedback.
-        return success_feedback("Link inserted.") if inserted else text(_DUPLICATE)
+        return CommandResult(
+            success_feedback("Link inserted.") if inserted else text(_DUPLICATE),
+            outcome="link_inserted" if inserted else "already_linked",
+        )
     source = await ctx.notes.get(note_id)
     if source is None:
         return text(tr("The note is unavailable."))
@@ -189,7 +195,7 @@ async def link(
     if note_id == target_id:
         raise ValueError("Choose another note.")
     if target_id in targets(source["body"]):
-        return text(tr(_DUPLICATE))
+        return CommandResult(text(tr(_DUPLICATE)), outcome="already_linked")
     proposal = await ctx.notes.suggest(
         note_id,
         "append_text",
@@ -203,3 +209,110 @@ async def link(
         "action": "accept",
         "suggestion_id": proposal["id"],
     }
+
+
+@plugin.command("mentions")
+async def mentions(ctx: Ctx, note_id: str, phrase=None, offset=0):
+    destination = await ctx.notes.get(note_id)
+    if not destination:
+        return text(tr("The note is unavailable."))
+    if phrase is None:
+        return form(
+            {
+                "phrase": field(
+                    tr("Phrase or title"),
+                    120,
+                    destination.get("title") or title_of(destination["body"]),
+                )
+            },
+            ["phrase"],
+        )
+    if (
+        not isinstance(phrase, str)
+        or not 1 <= len(phrase.strip()) <= 120
+        or type(offset) is not int
+        or not 0 <= offset < 50
+    ):
+        raise ValueError("invalid mention search")
+    phrase = phrase.strip()
+    matcher = re.compile(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", re.IGNORECASE)
+    hits = (await ctx.notes.search(phrase, limit=50, mode="keyword"))["hits"]
+    refs = []
+    actions = []
+    skipped = 0
+    for hit in hits:
+        if hit["id"] == note_id or (destination["private"] and not hit["private"]):
+            continue
+        body = hit["body"]
+        match = matcher.search(body)
+        if not match or note_id in targets(body):
+            continue
+        if skipped < offset:
+            skipped += 1
+            continue
+        if len(refs) == 8:
+            actions.append(
+                command(
+                    "mentions",
+                    tr("More matches"),
+                    note_id=note_id,
+                    phrase=phrase,
+                    offset=offset + 8,
+                )
+            )
+            break
+        n = len(refs) + 1
+        snippet = body[max(0, match.start() - 70) : match.end() + 70]
+        refs.append({"id": hit["id"], "reason": f"{n}. {snippet}"})
+        actions.append(
+            command(
+                "link",
+                tr("Link {n}", n=n),
+                note_id=hit["id"],
+                base_version=hit["version"],
+                target_id=note_id,
+                target_version=destination["version"],
+                insert=True,
+            )
+        )
+    if not refs:
+        return text(tr("No unlinked mentions found."))
+    return output({"type": "notes", "items": refs}, *actions)
+
+
+@plugin.command("backlinks")
+async def backlinks(ctx: Ctx, note_id: str, cursor: str | None = None):
+    target = await ctx.notes.get(note_id)
+    if target is None:
+        return text(tr("The note is unavailable."))
+    after = _cursor(cursor, "backlinks:" + note_id)
+    if after is not None and (len(after) != 1 or not isinstance(after[0], str)):
+        raise ValueError("Invalid backlink cursor")
+    references = []
+    last = after[0] if after else None
+    records = await ctx.storage.records.list("edges", key=note_id, after=last, limit=100)
+    consumed = 0
+    for record in records:
+        consumed += 1
+        last = record["id"]
+        source = await ctx.notes.get(record["note_id"])
+        if (
+            source
+            and note_id in targets(source["body"])
+            and not (source["private"] and not target["private"])
+        ):
+            references.append(source["id"])
+        if len(references) == 10:
+            break
+    more = consumed < len(records) or len(records) == 100
+    items = [{"type": "notes", "ids": references}]
+    if more:
+        items.append(
+            {
+                "type": "command",
+                "id": "backlinks",
+                "title": tr("More backlinks"),
+                "args": {"note_id": note_id, "cursor": _next([last], "backlinks:" + note_id)},
+            }
+        )
+    return {"ui": 1, "items": items}

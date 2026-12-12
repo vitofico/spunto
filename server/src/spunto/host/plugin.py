@@ -101,6 +101,8 @@ class Ctx:
         self.generation = host.generations[plugin_id]
         self.principal, self.unattended, self.migration = principal, unattended, migration
         self._borrowed_notes = {}
+        # Optional bundled command metadata for newer clients, never stored in annotations.
+        self._response_details = {}
         self.capture_note_id, self.operation = capture_note_id, operation
 
     def check(self, permission=None):

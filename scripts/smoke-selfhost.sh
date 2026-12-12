@@ -22,6 +22,8 @@ run_args=(--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileg
   -v "$name:/data" -e SPUNTO_PUBLIC_URL="$url")
 
 cleanup() {
+  docker rm -f "$name-upgrade" >/dev/null 2>&1 || true
+  docker volume rm "$name-upgrade" >/dev/null 2>&1 || true
   docker rm -f "$name" >/dev/null 2>&1 || true
   docker volume rm "$name" >/dev/null 2>&1 || true
   rm -rf "$jars"
@@ -209,4 +211,25 @@ echo "smoke: ok: restore brought back tasks switch, annotation, view and plugin 
 expect 401 "a session made after the snapshot" GET /api/v1/credentials -b "$jars/after-backup"
 [[ $(epoch) != "$epoch_before" ]] || fail "the restore kept the old sync epoch"
 echo "smoke: ok: the restore assigned a new sync epoch"
+# Exercise an isolated historical library using the exact candidate image.
+docker stop "$name" >/dev/null
+fixture="$(dirname "$0")/upgrade-fixture.py"
+upgrade_args=(--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges
+  -v "$name-upgrade:/data" -e SPUNTO_PUBLIC_URL="$url" -e SPUNTO_OWNER_PASSWORD="$password")
+docker run --rm -i "${upgrade_args[@]}" "$image" python - seed < "$fixture"
+docker run -d --name "$name-upgrade" -p "127.0.0.1:$port:8080" "${upgrade_args[@]}" "$image" >/dev/null
+for stage in upgrade recovery; do
+  wait_ready
+  sign_in first /api/v1/auth/login "$login"
+  [[ $(search_count 'fixture #upgrade') == 1 ]] || fail "$stage lost the indexed label"
+  docker exec -i "$name-upgrade" python - check < "$fixture"
+  if [[ "$stage" == upgrade ]]; then
+    upgraded_snapshot=$(docker exec "$name-upgrade" spunto backup)
+    docker exec "$name-upgrade" spunto verify "$upgraded_snapshot" --media
+    docker stop "$name-upgrade" >/dev/null
+    docker run --rm "${upgrade_args[@]}" "$image" spunto restore "$upgraded_snapshot"
+    docker start "$name-upgrade" >/dev/null
+  fi
+done
+echo "smoke: ok: schema-9 upgrade, media verification and recovery"
 echo "smoke: PASS"

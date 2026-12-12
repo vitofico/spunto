@@ -117,6 +117,19 @@ class Edit(Input):
     body: str = Field(max_length=100_000)
 
 
+class DailyEntry(Input):
+    entry_id: uuid.UUID
+    day: date
+    captured_at: datetime
+    text: str = Field(min_length=1, max_length=20_000)
+
+    @model_validator(mode="after")
+    def _time(self):
+        if self.captured_at.tzinfo is None:
+            raise ValueError("captured_at needs a time zone")
+        return self
+
+
 class Append(Input):
     text: str = Field(min_length=1, max_length=100_000)
     expected_version: int | None = Field(None, ge=1)
@@ -196,6 +209,14 @@ async def create_note(
     )
 
 
+@router.post("/notes/daily-entry")
+async def append_daily_entry(body: DailyEntry, principal: PrincipalDep, services: ServicesDep):
+    result = await Notes(services.store, principal).daily_entry(
+        str(body.entry_id), body.day, body.captured_at, body.text
+    )
+    return {**result, "entry_id": str(body.entry_id), "day": body.day.isoformat()}
+
+
 @router.get("/notes/{id}", response_model=NoteDetail, response_model_exclude_unset=True)
 async def get_note(
     id: str, principal: PrincipalDep, services: ServicesDep, render: Literal["html"] | None = None
@@ -227,12 +248,18 @@ async def edit_note(
     principal: PrincipalDep,
     services: ServicesDep,
     if_match: Annotated[str | None, Header()] = None,
+    idempotency_key: Annotated[uuid.UUID | None, Header()] = None,
 ):
     if if_match is None or not re.fullmatch(r'"[1-9][0-9]*"', if_match):
         raise Problem(
             428, "version_required", 'Send If-Match with the quoted version, such as "3".'
         )
-    result = await Notes(services.store, principal).edit(id, body.body, int(if_match[1:-1]))
+    result = await Notes(services.store, principal).edit(
+        id,
+        body.body,
+        int(if_match[1:-1]),
+        request_id=str(idempotency_key) if idempotency_key else None,
+    )
     if result.get("conflict"):
         response = problem_response(
             409,
@@ -255,7 +282,13 @@ async def append_note(id: str, body: Append, principal: PrincipalDep, services: 
 
 
 @router.post("/notes/{id}/flags", response_model=Note, response_model_exclude_unset=True)
-async def flag_note(id: str, body: Flags, principal: PrincipalDep, services: ServicesDep):
+async def flag_note(
+    id: str,
+    body: Flags,
+    principal: PrincipalDep,
+    services: ServicesDep,
+    expected_version: Annotated[int | None, Query(ge=1)] = None,
+):
     flags = {
         name: getattr(body, name)
         for name in ("pinned", "archived", "trashed", "private")
@@ -266,7 +299,9 @@ async def flag_note(id: str, body: Flags, principal: PrincipalDep, services: Ser
         for name in flags
         if (value := getattr(body, f"{name}_at")) is not None
     }
-    return await Notes(services.store, principal).flags(id, flags, clocks)
+    return await Notes(services.store, principal).flags(
+        id, flags, clocks, expected_version=expected_version
+    )
 
 
 @router.post(
@@ -285,9 +320,29 @@ async def delete_note(id: str, principal: PrincipalDep, session: SessionDep, ser
     return Response(status_code=204)
 
 
+class TrashSelection(Input):
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class RestoreSelection(Input):
+    expected_version: int = Field(ge=1, strict=True)
+
+
+@router.get("/trash/preview")
+async def trash_preview(principal: PrincipalDep, session: SessionDep, services: ServicesDep):
+    return await Notes(services.store, principal).trash_preview()
+
+
 @router.post("/trash/empty")
-async def empty_trash(principal: PrincipalDep, session: SessionDep, services: ServicesDep):
-    return {"deleted": await Notes(services.store, principal).empty_trash()}
+async def empty_trash(
+    principal: PrincipalDep,
+    session: SessionDep,
+    services: ServicesDep,
+    body: TrashSelection | None = None,
+):
+    if body is None:
+        raise Problem(428, "revision_required", "Review trash before deleting its contents.")
+    return {"deleted": await Notes(services.store, principal).empty_trash(body.revision)}
 
 
 @router.get("/notes/{id}/revisions")
@@ -301,9 +356,21 @@ async def revisions(id: str, principal: PrincipalDep, services: ServicesDep):
     response_model_exclude_unset=True,
 )
 async def restore_revision(
-    id: str, version: int, principal: PrincipalDep, session: SessionDep, services: ServicesDep
+    id: str,
+    version: int,
+    principal: PrincipalDep,
+    session: SessionDep,
+    services: ServicesDep,
+    body: RestoreSelection | None = None,
+    expected_version: Annotated[int | None, Query(ge=1)] = None,
 ):
-    return await Notes(services.store, principal).restore_revision(id, version)
+    if body is not None:
+        if expected_version is not None and body.expected_version != expected_version:
+            raise Problem(422, "validation_failed", "Conflicting expected versions.")
+        expected_version = body.expected_version
+    return await Notes(services.store, principal).restore_revision(
+        id, version, expected_version=expected_version
+    )
 
 
 @router.get("/search", response_model=SearchPage, response_model_exclude_unset=True)
@@ -345,12 +412,16 @@ async def list_labels(
     return await Notes(services.store, principal).labels(prefix, limit, include_archived=False)
 
 
-class Rename(Input):
+class LabelSelection(Input):
+    expected_revision: str | None = Field(None, pattern=r"^[a-f0-9]{64}$")
+
+
+class Rename(LabelSelection):
     old: str = Field(alias="from", max_length=128)
     new: str = Field(alias="to", max_length=128)
 
 
-class Remove(Input):
+class Remove(LabelSelection):
     path: str = Field(max_length=128)
 
 
@@ -364,7 +435,6 @@ class Impact(Input):
 async def label_impact(
     body: Impact, principal: PrincipalDep, session: SessionDep, services: ServicesDep
 ):
-    from spunto.core.text import label_key, rewrite_labels
 
     try:
         if body.note_ids is not None:
@@ -382,29 +452,31 @@ async def label_impact(
             return {"notes": len(rows)}
         if body.old is None:
             raise ValueError("A rename needs old.")
-        label_key(body.old)
-        if body.new is not None:
-            label_key(body.new)
-        async with services.store.read() as conn:
-            rows = await conn.execute_fetchall("SELECT body FROM note")
-            count = sum(rewrite_labels(row[0], body.old, body.new) != row[0] for row in rows)
+        return await Notes(services.store, principal).label_impact(body.old, body.new)
     except ValueError as error:
         raise Problem(422, "validation_failed", str(error)) from None
-    return {"notes": count}
 
 
 @router.post("/labels/rename")
 async def rename_label(
     body: Rename, principal: PrincipalDep, session: SessionDep, services: ServicesDep
 ):
-    return {"rewritten": await Notes(services.store, principal).rewrite_label(body.old, body.new)}
+    return {
+        "rewritten": await Notes(services.store, principal).rewrite_label(
+            body.old, body.new, expected_revision=body.expected_revision
+        )
+    }
 
 
 @router.post("/labels/remove")
 async def remove_label(
     body: Remove, principal: PrincipalDep, session: SessionDep, services: ServicesDep
 ):
-    return {"rewritten": await Notes(services.store, principal).rewrite_label(body.path, None)}
+    return {
+        "rewritten": await Notes(services.store, principal).rewrite_label(
+            body.path, None, expected_revision=body.expected_revision
+        )
+    }
 
 
 async def _chunks(path: Path):
@@ -417,19 +489,33 @@ async def _chunks(path: Path):
 
 
 @router.get("/export", response_class=StreamingResponse)
-async def export(principal: PrincipalDep, services: ServicesDep):
+async def export(principal: PrincipalDep, services: ServicesDep, exclude_private: bool = False):
     if principal.kind not in {"session", "pat"}:
         raise Problem(
             403, "session_required", "Export from an owner session or personal access token."
         )
+    summary = {}
     if getattr(services.store, "backend", None) == "postgres":
         from spunto.core.postgres_export import build_postgres_zip
 
-        path = await build_postgres_zip(services, principal)
+        path = await build_postgres_zip(
+            services, principal, exclude_private=exclude_private, summary=summary
+        )
     else:
-        path = await asyncio.to_thread(build_zip, services.settings, principal)
+        path = await asyncio.to_thread(
+            build_zip,
+            services.settings,
+            principal,
+            exclude_private=exclude_private,
+            summary=summary,
+        )
     return StreamingResponse(
         _chunks(path),
         media_type="application/zip",
-        headers={"Content-Disposition": 'attachment; filename="spunto-notes.zip"'},
+        headers={
+            "X-Spunto-Export-Partial": str(bool(summary["missing_attachments"])).lower(),
+            "X-Spunto-Missing-Attachments": str(summary["missing_attachments"]),
+            "X-Spunto-Excluded-Private": str(summary["excluded_private"]),
+            "Content-Disposition": 'attachment; filename="spunto-notes.zip"',
+        },
     )

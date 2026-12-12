@@ -1095,3 +1095,101 @@ async def test_assisted_decision_outcome_uses_only_later_public_evidence_and_req
     )
     assert f"/n/{later['id']}" in (await notes.get(confirmed["ids"][0]))["body"]
     assert (await notes.get(root["id"]))["body"] == root["body"]
+
+
+async def test_develop_reviews_and_omits_deselected_evidence(wave):
+    host, provider, notes = wave
+    seed = await notes.create("Seed #development")
+    dropped = await notes.create("DoNotInclude #development")
+
+    async def run(args):
+        return await host.invoke_command("develop", "develop", args, principal=OWNER)
+
+    review = await run({"note_id": seed["id"]})
+    toggle = next(item for item in review["items"] if item.get("title") == "Remove 2")
+    changed = await run(toggle["args"])
+    assert not provider.requests
+    result = await run(changed["items"][-1]["args"])
+    assert len(provider.requests) == 1
+    assert "DoNotInclude" not in str(provider.requests) and dropped["id"] not in str(
+        provider.requests
+    )
+    assert seed["id"] in (await notes.get(result["ids"][0]))["body"]
+
+
+async def test_unlinked_mentions_link_one_with_undo_and_zero_models(wave):
+    host, provider, notes = wave
+    target = await notes.create("Blue Rose")
+    for i in range(10):
+        suffix = f" [linked](/n/{target['id']})" if i < 2 else ""
+        await notes.create(f"Track {i} Blue Rose plan" + suffix)
+    result = await host.invoke_command(
+        "links", "mentions", {"note_id": target["id"], "phrase": "Blue Rose"}, principal=OWNER
+    )
+    refs = result["items"][0]["items"]
+    assert len({ref["id"] for ref in refs}) == len(refs) == 8
+    args = result["items"][1]["args"]
+    before = await notes.get(args["note_id"])
+    await host.invoke_command("links", "link", args, principal=OWNER)
+    edited = await notes.get(args["note_id"])
+    assert target["id"] in edited["body"]
+    await notes.restore_revision(
+        edited["id"], before["version"], expected_version=edited["version"]
+    )
+    assert (await notes.get(edited["id"]))["body"] == before["body"]
+    assert not provider.requests
+
+
+async def test_backlinks_can_page_beyond_panel_preview_and_recheck_visibility(wave):
+    host, _, notes = wave
+    target = await notes.create("Backlink target")
+    expected = set()
+    for i in range(13):
+        source = await notes.create(f"Backlink {i} [target](/n/{target['id']})")
+        expected.add(source["id"])
+        await links.index(ctx(host, "links"), source["id"])
+    first = await links.backlinks(ctx(host, "links"), target["id"])
+    assert len(first["items"][0]["ids"]) == 10
+    followup = first["items"][1]["args"]
+    second = await links.backlinks(ctx(host, "links"), **followup)
+    assert len(second["items"][0]["ids"]) == 3
+    assert set(first["items"][0]["ids"] + second["items"][0]["ids"]) == expected
+
+
+async def test_digest_balanced_days_keeps_earlier_sources_after_import_burst(wave):
+    from datetime import UTC, datetime
+
+    host, _, notes = wave
+    now = host.clock()
+    midnight = int(
+        datetime.fromtimestamp(now / 1000, UTC)
+        .replace(hour=0, minute=0, second=0, microsecond=0)
+        .timestamp()
+        * 1000
+    )
+    earlier = await notes.create("Earlier weekly decision", created_at=midnight - 2 * 86_400_000)
+    for i in range(55):
+        await notes.create(f"Import burst note {i}", created_at=midnight + i)
+    host.states["digest"]["settings"]["selection"] = "balanced_days"
+    result = await digest.make(ctx(host, "digest"))
+    # The published digest's source set must include the earlier decision.
+    generated = await notes.get(result["ids"][0])
+    assert earlier["id"] in generated["body"]
+
+
+async def test_link_command_returns_stable_transport_outcome(wave):
+    host, _, notes = wave
+    source = await notes.create("Source for explicit link")
+    target = await notes.create("Target for explicit link")
+    args = {
+        "note_id": source["id"],
+        "target_id": target["id"],
+        "base_version": source["version"],
+        "target_version": target["version"],
+        "insert": True,
+    }
+    first = await host.invoke_command("links", "link", args, principal=OWNER)
+    assert first["outcome"] == "link_inserted" and first["feedback"] == "success"
+    args["base_version"] = (await notes.get(source["id"]))["version"]
+    second = await host.invoke_command("links", "link", args, principal=OWNER)
+    assert second["outcome"] == "already_linked"

@@ -172,3 +172,33 @@ async def test_sample_relative_import_storage_disable_and_reset(tmp_path, settin
             assert not await conn.execute_fetchall(
                 "SELECT 1 FROM annotation WHERE plugin_id='word-count'"
             )
+
+
+def test_operator_content_digest_changes_in_place_and_pin_allows_exact_rollback(tmp_path, settings):
+    from spunto.host.loader import PIN_FILE, package_digest
+
+    folder = install(tmp_path)
+    original = (folder / "plugin.py").read_bytes()
+    first = package_digest(folder)
+    (folder / PIN_FILE).write_text(first + "\n")
+    assert package_digest(folder) == first
+    _, sources, failures = discover(settings.model_copy(update={"data_dir": tmp_path}))
+    assert not failures
+    assert sources["word-count"].digest == first
+    assert sources["word-count"].pinned_digest == first
+    (folder / "plugin.py").write_bytes(original + b"\n# Reviewed candidate change\n")
+    assert package_digest(folder) != first
+    _, _, failures = discover(settings.model_copy(update={"data_dir": tmp_path}))
+    assert failures  # A pin fails closed; changed code is never imported.
+    (folder / "plugin.py").write_bytes(original)
+    _, sources, failures = discover(settings.model_copy(update={"data_dir": tmp_path}))
+    assert not failures and sources["word-count"].digest == first
+
+
+def test_package_change_after_review_cannot_activate_old_review_identity(tmp_path, settings):
+    folder = install(tmp_path)
+    _, sources, failures = discover(settings.model_copy(update={"data_dir": tmp_path}))
+    assert not failures
+    (folder / "plugin.py").write_text("raise RuntimeError('must never import before review')\n")
+    with pytest.raises(ManifestError, match="changed since discovery"):
+        sources["word-count"].load("plugin:plugin")

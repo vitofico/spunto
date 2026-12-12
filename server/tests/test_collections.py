@@ -162,6 +162,10 @@ async def test_acknowledging_note_version_keeps_sourced_introduction_stale(
         json={"body": "The exhibition delivery is now on Monday"},
     )
     assert changed.status_code == 200, changed.text
+    live = (await request(client, action="read", id=collection_id)).json()["sources"][0]
+    assert live["baseline_version"] == note["version"]
+    assert live["version"] == changed.json()["version"]
+    assert live["change_reasons"] == ["version", "evidence"]
     if legacy:
         reviewed = await client.post(
             "/api/v1/plugins/context-packs/commands/sources",
@@ -305,3 +309,45 @@ async def test_collection_updates_uses_fresh_eligible_notes_and_rechecks_provide
         server.services.host = original
         await host.close()
         await gateway.close()
+
+
+async def test_reviewed_manual_intro_replacement_can_remove_one_source(collections_client):
+    client, _ = collections_client
+    note = await synthetic_note(client, "Original introduction source")
+    collection_id = str(uuid.uuid4())
+    proof = hashlib.sha256(
+        json.dumps(
+            [note["id"], note["body"], []], ensure_ascii=False, separators=(",", ":")
+        ).encode()
+    ).hexdigest()
+    first = await request(
+        client,
+        action="save",
+        id=collection_id,
+        title="Repair intro",
+        intro="Original sourced claim",
+        intro_citations={note["id"]: proof},
+        sources=[{"id": note["id"], "version": note["version"]}],
+    )
+    assert first.status_code == 200
+    blocked = await request(
+        client,
+        action="save",
+        id=collection_id,
+        revision=first.json()["revision"],
+        sources=[],
+        intro_citations={},
+    )
+    assert blocked.status_code == 422
+    repaired = await request(
+        client,
+        action="save",
+        id=collection_id,
+        revision=first.json()["revision"],
+        sources=[],
+        intro="Reviewed owner replacement",
+        intro_citations={},
+    )
+    assert repaired.status_code == 200, repaired.text
+    assert repaired.json()["intro"] == "Reviewed owner replacement"
+    assert repaired.json()["sources"] == [] and repaired.json()["intro_citations"] == {}

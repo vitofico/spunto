@@ -18,6 +18,12 @@ title = "Suggest labels"
 where = ["note-actions"]
 online = true
 
+[[contributes.commands]]
+id = "preview-labels"
+title = "Preview automatic labels"
+where = ["palette"]
+online = true
+
 [[contributes.views]]
 id = "unlabeled"
 title = "Unlabeled"

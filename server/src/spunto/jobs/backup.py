@@ -1,6 +1,7 @@
 """Snapshots on demand and every day, retention, and restore (02 §10.6)."""
 
 import asyncio
+import hashlib
 import logging
 import os
 import re
@@ -17,7 +18,7 @@ from spunto.errors import OperatorError
 from spunto.store.db import DB_NAME, connect
 from spunto.store.lock import DataLock
 from spunto.store.migrations import LATEST, schema_version
-from spunto.store.snapshot import checksum_path, taken_at, verify_checksum, write_snapshot
+from spunto.store.snapshot import checksum_path, inventory, verify_checksum, write_snapshot
 
 log = logging.getLogger(__name__)
 
@@ -122,6 +123,52 @@ def seconds_until(at: time, zone: ZoneInfo, now: datetime) -> float:
     return (target - now).total_seconds()
 
 
+def _inspect(settings, snapshot, *, media=False):
+    if not snapshot.is_file():
+        raise OperatorError(f"There is no snapshot at {snapshot}.")
+    verify_checksum(snapshot)
+    read_only = f"{snapshot.resolve().as_uri()}?mode=ro&immutable=1"
+    try:
+        with closing(sqlite3.connect(read_only, uri=True)) as conn:
+            from spunto.store.db import _load_vec
+
+            _load_vec(conn)
+            intact = conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+            schema = schema_version(conn)
+    except sqlite3.DatabaseError:
+        intact = False
+    if not intact:
+        raise OperatorError(f"{snapshot} fails SQLite's integrity check.")
+    if schema == 0:
+        raise OperatorError(f"{snapshot.name} is not a Spunto snapshot.")
+    if schema > LATEST:
+        raise OperatorError(
+            f"{snapshot.name} holds schema {schema}, newer than this release knows "
+            f"({LATEST}); restore it with the release that wrote it."
+        )
+    with closing(sqlite3.connect(read_only, uri=True)) as conn:
+        _load_vec(conn)
+        _validate_snapshot(conn, snapshot)
+        note_count, newest, missing, damaged = _restore_facts(
+            conn, settings, snapshot, schema, media=media
+        )
+
+    return schema, note_count, newest, missing, damaged
+
+
+def verify(settings: Settings, snapshot: Path, *, media: bool = False) -> dict:
+    """Check a standalone snapshot without touching the live DB or rotating epochs."""
+    schema, count, newest, missing, damaged = _inspect(settings, snapshot, media=media)
+    return {
+        "schema": schema,
+        "notes": count,
+        "newest": newest,
+        "media_checked": media,
+        "missing": len(missing),
+        "damaged": damaged if media else None,
+    }
+
+
 def restore(settings: Settings, snapshot: Path, now: datetime | None = None) -> str:
     """Replace the database with `snapshot` and return a summary for the operator.
 
@@ -134,30 +181,7 @@ def restore(settings: Settings, snapshot: Path, now: datetime | None = None) -> 
     if not snapshot.is_file():
         raise OperatorError(f"There is no snapshot at {snapshot}.")
     with DataLock(settings.data_dir):
-        verify_checksum(snapshot)
-        read_only = f"{snapshot.resolve().as_uri()}?mode=ro"
-        try:
-            with closing(sqlite3.connect(read_only, uri=True)) as conn:
-                from spunto.store.db import _load_vec
-
-                _load_vec(conn)
-                intact = conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-                schema = schema_version(conn)
-        except sqlite3.DatabaseError:
-            intact = False
-        if not intact:
-            raise OperatorError(f"{snapshot} fails SQLite's integrity check.")
-        if schema == 0:
-            raise OperatorError(f"{snapshot.name} is not a Spunto snapshot.")
-        if schema > LATEST:
-            raise OperatorError(
-                f"{snapshot.name} holds schema {schema}, newer than this release knows "
-                f"({LATEST}); restore it with the release that wrote it."
-            )
-        with closing(sqlite3.connect(read_only, uri=True)) as conn:
-            _load_vec(conn)
-            _validate_snapshot(conn, snapshot)
-            note_count, newest, missing = _restore_facts(conn, settings, snapshot, schema)
+        schema, note_count, newest, missing, _ = _inspect(settings, snapshot)
 
         db = settings.data_dir / DB_NAME
         incoming = db.with_name(f"{DB_NAME}.restoring")
@@ -227,6 +251,15 @@ def _validate_snapshot(conn: sqlite3.Connection, snapshot: Path) -> None:
             expected = _M1_COLUMNS | (_M2_COLUMNS if schema >= 3 else {})
             if schema >= 4:
                 expected |= _M4_COLUMNS
+            if schema >= 5:
+                expected["pairing"] = "code_hash,credential_id,created_at,expires_at"
+                expected["credential"] = "last_sync_at"
+            if schema >= 6:
+                expected["plugin"] += ",manifest_snapshot,origin,source_kind,source_identity"
+            if schema >= 7:
+                expected["job"] += ",run_receipt"
+            if schema >= 8:
+                expected["ai_stat"] += ",input_tokens,output_tokens"
             if schema >= 9:
                 expected["suggestion"] += (
                     ",applied_version,receipt_version,receipt_hidden,undone_at"
@@ -286,10 +319,10 @@ def _validate_snapshot(conn: sqlite3.Connection, snapshot: Path) -> None:
 
 
 def _restore_facts(
-    conn: sqlite3.Connection, settings: Settings, snapshot: Path, schema: int
-) -> tuple[int, str | None, list[Path]]:
+    conn: sqlite3.Connection, settings: Settings, snapshot: Path, schema: int, *, media=False
+) -> tuple[int, str | None, list[Path], int]:
     if schema < 2:
-        return 0, None, []
+        return 0, None, [], 0
     count, newest = conn.execute("SELECT count(*),max(created_at) FROM note").fetchone()
     try:
         newest_date = (
@@ -302,17 +335,32 @@ def _restore_facts(
     except ValueError, TypeError, OverflowError, OSError:
         raise OperatorError(f"{snapshot.name} is not a Spunto snapshot.") from None
     missing = []
+    damaged = 0
     attachments = conn.execute(
-        "SELECT DISTINCT a.sha256 FROM attachment a "
-        "JOIN note_attachment na ON na.attachment_id=a.id ORDER BY a.sha256"
+        "SELECT a.sha256,min(a.size),max(a.size) FROM attachment a "
+        "JOIN note_attachment na ON na.attachment_id=a.id GROUP BY a.sha256 ORDER BY a.sha256"
     )
-    for (digest,) in attachments:
+    for digest, minimum, maximum in attachments:
         if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise OperatorError(f"{snapshot.name} is not a Spunto snapshot.")
         path = settings.attachments_dir / digest[:2] / digest[2:4] / digest
         if not path.is_file():
             missing.append(path)
-    return count, newest_date, missing
+        elif media:
+            try:
+                if not path.resolve().is_relative_to(settings.attachments_dir.resolve()):
+                    damaged += 1
+                    continue
+                with path.open("rb") as handle:
+                    if (
+                        minimum != maximum
+                        or os.fstat(handle.fileno()).st_size != minimum
+                        or hashlib.file_digest(handle, "sha256").hexdigest() != digest
+                    ):
+                        damaged += 1
+            except OSError:
+                damaged += 1
+    return count, newest_date, missing, damaged
 
 
 def _sync_directory(directory: Path) -> None:
@@ -330,9 +378,7 @@ def _new_epoch(old: str | None) -> str:
 
 
 def _snapshots(directory: Path) -> list[tuple[datetime, Path]]:
-    if not directory.is_dir():
-        return []
-    return [(when, path) for path in directory.iterdir() if (when := taken_at(path))]
+    return inventory(directory)[0]
 
 
 def _remove(snapshot: Path) -> None:

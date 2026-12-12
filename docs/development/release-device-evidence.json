@@ -1,0 +1,17 @@
+{
+  "format": "spunto-device-evidence/1",
+  "source_revision": null,
+  "apk_sha256": null,
+  "server_image_digest": null,
+  "device": {"model": null, "android_version": null, "memory_mb": null, "language": null, "keyboard": null, "recognizer": null, "screen_reader": null, "font_scale": null},
+  "cases": [
+    {"id": "keyboard-composition", "result": "not_run", "evidence": null},
+    {"id": "biometric-cancel-return", "result": "not_run", "evidence": null},
+    {"id": "text-and-image-share", "result": "not_run", "evidence": null},
+    {"id": "microphone-denied", "result": "not_run", "evidence": null},
+    {"id": "recording-process-recreation", "result": "not_run", "evidence": null},
+    {"id": "offline-draft-low-memory", "result": "not_run", "evidence": null},
+    {"id": "talkback-save-conflict-photos", "result": "not_run", "evidence": null},
+    {"id": "font-200-percent-long-strings", "result": "not_run", "evidence": null}
+  ]
+}

@@ -251,3 +251,68 @@ async def test_tasks_ignore_multiline_inline_code_in_view_and_progress(plugin_ho
     assert changed["open_tasks"] == 1 and tasks.task_total(body) == 2
     await tasks.update(ctx, note["id"])
     assert (await domain.get(note["id"]))["annotations"][0]["payload"]["text"] == "1 of 2 done"
+
+
+async def test_snooze_and_excluded_labels_precede_anniversary_selection(plugin_host):
+    host = plugin_host
+    notes = Notes(host.store, OWNER)
+    created = int(datetime(2020, 10, 14, tzinfo=UTC).timestamp() * 1000)
+    note = await notes.create("Anniversary", created_at=created)
+    await notes.create("Other #Work/project", created_at=created)
+    await host.set_settings("resurface", {"leave_out": ["work"]}, partial=True)
+    context = Ctx(host, "resurface", principal=OWNER)
+    result = await resurface.snooze(context, note["id"], "snooze")
+    await resurface.daily(context)
+    assert (await context.storage.kv.get("daily"))["note_id"] is None
+    assert not await rows(host, "SELECT * FROM annotation WHERE plugin_id='resurface'")
+    record = await context.storage.records.get("snoozes", note["id"])
+    assert resurface.is_snoozed(record, NOW + 29 * resurface.DAY)
+    assert not resurface.is_snoozed(record, NOW + 30 * resurface.DAY)
+    await resurface.snooze(context, **result["items"][-1]["args"])
+    await context.storage.kv.delete("daily")
+    await resurface.daily(context)
+    assert (await context.storage.kv.get("daily"))["note_id"] == note["id"]
+
+
+async def test_resurface_reads_metadata_without_borrowing_candidate_bodies(plugin_host):
+    host = plugin_host
+    domain = Notes(host.store, OWNER)
+    for i in range(12):
+        await domain.create(
+            f"Old note {i} " + "body " * 200,
+            created_at=int(datetime(2020, 1, 1, tzinfo=UTC).timestamp() * 1000) + i,
+        )
+    context = Ctx(host, "resurface")
+    await resurface.daily(context)
+    assert context._borrowed_notes == {}
+    assert len(await rows(host, "SELECT * FROM annotation WHERE plugin_id='resurface'")) == 1
+
+
+async def test_schedule_receipts_are_cached_until_deadline_or_settings_change(
+    plugin_host, monkeypatch
+):
+    from contextlib import asynccontextmanager
+
+    host = plugin_host
+    reads = 0
+    original = host.store.read
+
+    @asynccontextmanager
+    async def counted():
+        nonlocal reads
+        reads += 1
+        async with original() as conn:
+            yield conn
+
+    monkeypatch.setattr(host.store, "read", counted)
+    first = await host._schedules()
+    count = reads
+    assert await host._schedules() == first
+    assert reads == count
+    host.states["resurface"]["settings"]["time"] = "12:00"
+    await host._schedules()
+    assert reads > count
+    before_deadline = reads
+    monkeypatch.setattr(host, "clock", lambda: first + 1)
+    await host._schedules()
+    assert reads > before_deadline

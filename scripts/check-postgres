@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# The container is unique to this run. Never use a developer database.
+set -euo pipefail
+cd "$(dirname "$0")/../server"
+uv sync --locked
+export POSTGRES_PASSWORD="$(openssl rand -hex 18)"
+container=$(docker run --rm -d -p 127.0.0.1::5432 -e POSTGRES_PASSWORD -e POSTGRES_USER=spunto_admin -e POSTGRES_DB=spunto_ci pgvector/pgvector:pg18@sha256:2358fcba361ed2233a5ed81b5fe4ca779ccb304120ce531a3bf51c0ed7e2bc11)
+trap 'docker stop "$container" >/dev/null' EXIT
+port=$(docker port "$container" 5432/tcp | cut -d: -f2)
+for n in {1..30}; do if docker exec "$container" pg_isready -h 127.0.0.1 -U spunto_admin -d spunto_ci >/dev/null; then break; fi; sleep 1; done
+export SPUNTO_TEST_POSTGRES_ADMIN_URL="postgresql://spunto_admin:$POSTGRES_PASSWORD@127.0.0.1:$port/spunto_ci"
+fixture=$(mktemp -d)
+trap 'docker stop "$container" >/dev/null; rm -f "$fixture/env"; rmdir "$fixture"' EXIT
+GITHUB_ENV="$fixture/env" .venv/bin/python ../scripts/postgres-fixture.py >/dev/null
+while IFS= read -r assignment; do export "$assignment"; done < "$fixture/env"
+SPUNTO_DATABASE_ADMIN_URL="$SPUNTO_TEST_POSTGRES_ADMIN_URL" SPUNTO_DATABASE_ROLE=spunto_runtime SPUNTO_IDENTITY_DATABASE_ROLE=spunto_identity .venv/bin/spunto database migrate
+report=$(mktemp -d)/postgres.xml
+echo "PostgreSQL JUnit report: $report"
+.venv/bin/pytest -m postgres -ra --junitxml="$report"
+.venv/bin/python ../scripts/check-postgres-results.py "$report"
+if [[ "${SPUNTO_HOSTED_BROWSER:-0}" == "1" ]]; then
+    bash ../scripts/hosted-browser.sh
+fi

@@ -1,7 +1,11 @@
+import { useOwner, useWorkspaceRole, useBrowserOnline } from "../lib/query";
+import { localPreferenceKey } from "../lib/localShortcuts";
+import { decisionsPath } from "./decisionJournalData";
+import type { AcceptedEdit } from "./SelectiveEdits";
 import { t, useLanguage } from "../lib/i18n";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocation } from "wouter";
+import { Link, useLocation } from "wouter";
 import { api } from "../lib/api";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
 import type { Suggestion } from "../lib/types";
@@ -11,7 +15,7 @@ import styles from "./Feature.module.css";
 import { SuggestionPreview, suggestionTitle } from "./SuggestionPreview";
 import { requiresSuggestionPreview, suggestionReason } from "./suggestionTitle";
 import { useSuggestionFeedback } from "./suggestionFeedback";
-import { labelChangeImpact } from "./labelChange";
+import { useLabelChangeImpact } from "./labelChange";
 import { activePlugins, supportsNotePicker, usePlugins } from "./Slots";
 export function ReviewPage() {
   useLanguage();
@@ -25,36 +29,30 @@ export function ReviewPage() {
   const plugins = activePlugins(manifest.data?.plugins).filter(
     (p) => p.id !== "links" || supportsNotePicker(p),
   );
+  const owner = useOwner();
+  const role = useWorkspaceRole();
   const client = useQueryClient();
   const { acknowledge } = useSuggestionFeedback();
   const [preview, setPreview] = useState<Suggestion | null>(null);
+  const [acceptedEdit, setAcceptedEdit] = useState<AcceptedEdit | null>(null);
   const opener = useRef<HTMLElement>(null);
   const [one, setOne] = useState(false);
   const [skip, setSkip] = useState<string[]>([]);
   const [expanded, setExpanded] = useState<string[]>([]);
-  const impact = useQuery({
-    queryKey: [
-      "label-impact",
-      preview?.payload.old,
-      preview?.payload.new,
-      preview?.payload.note_ids,
-    ],
-    queryFn: () =>
-      api.request<{ notes: number }>("/api/v1/labels/impact", {
-        method: "POST",
-        body: labelChangeImpact(preview?.payload),
-      }),
-    enabled: preview?.action === "label_change",
-    retry: false,
-  });
+  const impact = useLabelChangeImpact(preview);
   const decide = useMutation({
     mutationFn: ({
       s,
       action,
+      edit,
     }: {
       s: Suggestion;
       action: "accept" | "dismiss";
-    }) => api.decideSuggestion(s.id, action),
+      edit?: AcceptedEdit | null;
+    }) =>
+      edit && action === "accept" && edit.body !== String(s.payload.body ?? "")
+        ? api.decideSuggestion(s.id, action, edit.body, edit.version)
+        : api.decideSuggestion(s.id, action),
     onSuccess: (result, { s, action }) => {
       if (action === "accept") acknowledge(result, s);
       const open = (
@@ -91,6 +89,7 @@ export function ReviewPage() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (
+        e.isComposing ||
         !one ||
         preview ||
         e.target instanceof HTMLInputElement ||
@@ -131,6 +130,11 @@ export function ReviewPage() {
           </span>
         )}
       </div>
+      {role === "owner" &&
+        owner &&
+        plugins.some((p) => p.id === "decision-journal") && (
+          <DueReview owner={owner} key={owner} />
+        )}
       {query.isPending ? (
         <p>{t("review.loading_suggestions")}</p>
       ) : query.isError ? (
@@ -247,7 +251,13 @@ export function ReviewPage() {
                   decide.isPending ||
                   (preview.action === "label_change" && !impact.data)
                 }
-                onClick={() => decide.mutate({ s: preview, action: "accept" })}
+                onClick={() =>
+                  decide.mutate({
+                    s: preview,
+                    action: "accept",
+                    edit: acceptedEdit,
+                  })
+                }
               >
                 {preview.action === "merge_notes"
                   ? t("review.merge_notes")
@@ -256,8 +266,57 @@ export function ReviewPage() {
             </>
           }
         >
-          <SuggestionPreview suggestion={preview} />
+          <SuggestionPreview
+            key={preview.id}
+            suggestion={preview}
+            onEdit={setAcceptedEdit}
+          />
         </Dialog>
+      )}
+    </div>
+  );
+}
+
+function DueReview({ owner }: { owner: string }) {
+  const key = localPreferenceKey(owner, "review-due");
+  const online = useBrowserOnline();
+  const [enabled, setEnabled] = useState(() => {
+    try {
+      return localStorage.getItem(key) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const args = { manager: true, due: true };
+  const due = useQuery({
+    queryKey: ["notes", "decision-journal", args],
+    queryFn: () => api.command("decision-journal", "journal", args),
+    enabled: online && enabled,
+    retry: false,
+  });
+  const count = (due.data as { due_count?: number } | undefined)?.due_count;
+  return (
+    <div className="row">
+      <label>
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(e) => {
+            const next = e.target.checked;
+            setEnabled(next);
+            try {
+              localStorage.setItem(key, next ? "1" : "0");
+            } catch {
+              /* session only */
+            }
+          }}
+        />
+        {t("review.dueOption")}
+      </label>
+      {enabled && online && typeof count === "number" && (
+        <Link className="button" href={decisionsPath + "?due=1"}>
+          {t("review.dueCount", { count })}
+        </Link>
       )}
     </div>
   );

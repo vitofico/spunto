@@ -1,9 +1,12 @@
 """Shared hosted composition. SQLite self-hosting retains its original startup path."""
 
 import asyncio
+import hashlib
+import json
 import logging
 import math
 import secrets
+import time
 from contextlib import asynccontextmanager
 from dataclasses import replace
 
@@ -12,6 +15,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from spunto import __version__
+from spunto.ai.gateway import StartupProbes
 from spunto.api import (
     access,
     ai,
@@ -34,6 +38,7 @@ from spunto.api.network import SecurityHeadersMiddleware, WrongHostMiddleware, c
 from spunto.auth import devices, passwords, sessions, tokens
 from spunto.auth.accounts import Accounts, OIDCTransactions, digest
 from spunto.auth.oidc import OIDCClient, OIDCError, OIDCSettings
+from spunto.host.deadlines import HostedDeadlines
 from spunto.store.db import now_ms
 from spunto.store.postgres import PostgresStore
 
@@ -44,6 +49,9 @@ class Hosted:
         self._runtimes = {}
         self._lock = asyncio.Lock()
         self._ai_checks = set()
+        self._startup_probes = StartupProbes()
+        self._deadlines = HostedDeadlines()
+        self._startup_health = {}
         self.ai_policy = None
         self.account_policy = None
         if settings.ai_policy_url:
@@ -80,10 +88,40 @@ class Hosted:
             after = rows[-1]["id"]
 
     async def _check_ai(self, runtime):
+        # Same owner only: probes can debit an embedding allowance. Never share
+        # account authorization or usage decisions across unrelated owners.
+        owner = runtime.ai.quota.user_id
+        profiles = [
+            (
+                name,
+                profile.model_dump(),
+                hashlib.sha256(profile.api_key.get_secret_value().encode()).hexdigest(),
+            )
+            for name, profile in sorted(runtime.ai.settings.ai_profiles.items())
+        ]
+        key = (
+            owner,
+            int(time.monotonic() // 120),
+            hashlib.sha256(
+                json.dumps([profiles, runtime.ai.settings.ai_bindings], sort_keys=True).encode()
+            ).hexdigest(),
+        )
+        generation = runtime.ai.generation
         try:
-            await runtime.ai.health_check()
-            await runtime.host.refresh_ai()
+            if len(self._startup_health) >= 256:
+                for old_key, old_task in list(self._startup_health.items()):
+                    if old_task.done():
+                        self._startup_health.pop(old_key, None)
+            task = self._startup_health.get(key)
+            if task is None:
+                task = asyncio.create_task(self._startup_probes.check(runtime.ai))
+                self._startup_health[key] = task
+            health = await asyncio.shield(task)
+            if generation == runtime.ai.generation:
+                runtime.ai.health = [dict(row) for row in health]
+                await runtime.host.refresh_ai()
         except Exception:
+            self._startup_health.pop(key, None)
             logging.getLogger("spunto").warning("code=ai_startup_check_unavailable")
 
     async def services(self, workspace, user_id):
@@ -93,10 +131,7 @@ class Hosted:
             if workspace_id not in self._runtimes:
                 from spunto.ai.gateway import Gateway
                 from spunto.ai.quota import AccountQuota
-                from spunto.ai.vectors import VectorIndex
-                from spunto.core.attachments import Attachments
-                from spunto.core.plugin_notes import PluginNotes
-                from spunto.host import Host
+                from spunto.host.bootstrap import plugin_host, workspace_settings
 
                 owner = await self.accounts.one(
                     "SELECT m.user_id FROM public.spunto_membership m "
@@ -108,32 +143,17 @@ class Hosted:
                     raise Problem(404, "workspace_unavailable", "That space is unavailable.")
                 store = self.store.for_workspace(workspace_id, owner["user_id"], "owner")
                 await store.initialize_workspace()
-                data_dir = self.settings.data_dir / "workspaces" / workspace_id
-                attachment_dir = self.settings.attachments_dir / workspace_id
-                data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-                attachment_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-                settings = self.settings.model_copy(
-                    update={
-                        "data_dir": data_dir,
-                        "attachments_dir": attachment_dir,
-                        "backup_dir": self.settings.backup_dir / workspace_id,
-                    }
-                )
+                settings = workspace_settings(self.settings, workspace_id)
                 # Every space an account owns draws from that account's one allowance.
                 quota = AccountQuota(
                     self.accounts, owner["user_id"], settings.ai_quota, policy=self.ai_policy
                 )
                 gateway = Gateway(store, settings, quota=quota)
                 await gateway.selection.load()
-                vectors = VectorIndex(store, gateway)
-                host = Host(
-                    store,
-                    settings,
-                    notes_factory=PluginNotes,
-                    attachments_factory=Attachments,
-                    gateway=gateway,
-                    vectors=vectors,
-                )
+                host = plugin_host(store, settings, gateway)
+                vectors = host.vectors
+                if gateway.settings.ai_bindings:
+                    vectors.startup_probes = self._startup_probes
                 await host.discover()
                 store.plugin_host, store.event_sink = host, host.emit
                 from spunto.jobs import maintenance
@@ -142,6 +162,7 @@ class Hosted:
                     await maintenance.prune(store, settings)
 
                 host.register_core("purge", daily_retention, at="04:00")
+                host.deadlines = self._deadlines
                 await host.start()
                 self._runtimes[workspace_id] = Services(
                     settings,
@@ -202,11 +223,18 @@ class Hosted:
         for task in self._ai_checks:
             task.cancel()
         await asyncio.gather(*self._ai_checks, return_exceptions=True)
+        await self._startup_probes.close()
+        health = list(self._startup_health.values())
+        for task in health:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*health, return_exceptions=True)
         for runtime in self._runtimes.values():
             await runtime.store.drain_events()
             runtime.store.event_sink = None
             await runtime.host.close()
             await runtime.ai.close()
+        await self._deadlines.close()
         if self.ai_policy:
             await self.ai_policy.close()
         await self.accounts.close()
@@ -534,7 +562,7 @@ def create_hosted_app(services):
             "registration_enabled": services.settings.local_registration_enabled,
             "oidc_enabled": manager.oidc is not None,
             "login_url": "/api/v1/auth/oidc/start" if manager.oidc else None,
-            "label": manager.settings.oidc_label,
+            "label": manager.settings.oidc_label if manager.oidc else None,
         }
 
     @app.post("/api/v1/auth/login", status_code=204)
@@ -628,6 +656,14 @@ def create_hosted_app(services):
                         "SELECT key,value FROM meta WHERE key IN ('sync_epoch','plugins_rev')"
                     )
                 )
+            if services.hosted.account_policy:
+                limits = await services.hosted.account_policy.workspace(
+                    request.state.hosted_principal.workspace_id
+                )
+                if limits.get("file_bytes") is not None:
+                    result["max_upload_bytes"] = min(
+                        result["max_upload_bytes"], limits["file_bytes"]
+                    )
             result.update(
                 sync_epoch=values["sync_epoch"],
                 plugins_rev=int(values["plugins_rev"]),

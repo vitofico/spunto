@@ -1,7 +1,7 @@
 """What request handlers share: the running services, the session, the Origin rule."""
 
 from dataclasses import dataclass, field
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import Depends, Request
 
@@ -10,6 +10,9 @@ from spunto.auth import sessions, tokens
 from spunto.auth.backoff import Backoff
 from spunto.config import Settings
 from spunto.store.db import Store, now_ms
+
+if TYPE_CHECKING:
+    from spunto.ai.gateway import Gateway
 
 
 @dataclass
@@ -23,7 +26,7 @@ class Services:
     started_at: int = field(default_factory=now_ms)
     mcp: object | None = None
     host: object | None = None
-    ai: object | None = None
+    ai: Gateway | None = None
     vectors: object | None = None
     hosted: object | None = None
 

@@ -1180,3 +1180,85 @@ async def test_enrichment_prioritizes_title_and_ranks_pending_labels(capture, mo
     )
     await link_enrichment.enrich(ctx(host, IDS[0], current), current["id"], current["version"])
     assert len(http.calls) == 1
+
+
+async def test_plugin_search_folds_text_on_toggle_and_repair(capture):
+    host, _, _, notes = capture
+    note = await notes.create("Synthetic OCR fixture")
+    await ctx(host, IDS[1], note).capture.set_search_text(
+        note["id"], note["version"], "Straße ﬁnestra"
+    )
+
+    async def verify(visible):
+        for query in ("strasse", "finestra"):
+            hits = (await notes.search(query, mode="keyword"))["hits"]
+            assert [hit["id"] for hit in hits] == ([note["id"]] if visible else [])
+
+    await verify(True)
+    await host.disable(IDS[1])
+    await host._core_reindex(note["id"])
+    await verify(False)
+    await host.enable(IDS[1], host.manifests[IDS[1]]["permissions"])
+    await verify(True)
+    async with host.store.write() as conn:
+        await conn.execute("DELETE FROM meta WHERE key='plugin_search_fold_v1'")
+        await conn.execute("UPDATE note_fts SET extra='Straße ﬁnestra'")
+    await verify(False)
+    await host.discover()
+    await verify(True)
+
+
+@pytest.mark.parametrize("language", ["en", "it", "fr", "de", "es"])
+async def test_recording_marker_supplies_transcription_language(capture, language):
+    host, ai, _, notes = capture
+    note = await notes.create("Recording")
+    attachment = await write_attachment(
+        host.store,
+        host.settings,
+        wav(),
+        filename="voice.wav",
+        mime="audio/wav",
+        capture_note=note["id"],
+        capture_language=language,
+    )
+    note = await notes.edit(note["id"], attachment["snippet"], note["version"])
+    await voice_memos.process(ctx(host, IDS[2], note), note["id"])
+    assert ai.calls[0][2]["language"] == language
+
+
+async def test_webhook_final_failure_can_be_reviewed_and_replayed_once(capture):
+    host, _, http, notes = capture
+    await host.set_settings(IDS[3], {"urls": ["https://receiver.test/hook"]})
+    note = await notes.create("Synthetic failed webhook phrase")
+    context = ctx(host, IDS[3], note)
+    http.responses = [FetchResponse(400, httpx.Headers(), b"private downstream response")]
+    await webhooks.saved(context, note["id"], note["version"])
+    outcomes = await context.storage.records.list("delivery-outcomes")
+    assert len(outcomes) == 1
+    event = outcomes[0]
+    assert event["data"]["status"] == "failed"
+    assert event["data"]["status_family"] == "4xx"
+    assert "private downstream" not in json.dumps(event)
+    assert note["body"] not in json.dumps(event)
+    assert await webhooks.replay(context, event["id"])
+    assert len(http.calls) == 2
+    assert (
+        http.calls[0][1]["headers"]["Idempotency-Key"]
+        == http.calls[1][1]["headers"]["Idempotency-Key"]
+    )
+    assert not await webhooks.replay(context, event["id"])
+    assert len(http.calls) == 2
+
+
+async def test_webhook_replay_rechecks_current_destination_and_private_source(capture):
+    host, _, http, notes = capture
+    await host.set_settings(IDS[3], {"urls": ["https://receiver.test/hook"]})
+    note = await notes.create("Synthetic changed webhook")
+    context = ctx(host, IDS[3], note)
+    http.responses = [FetchResponse(400, httpx.Headers(), b"")]
+    await webhooks.saved(context, note["id"], note["version"])
+    event = (await context.storage.records.list("delivery-outcomes"))[0]
+    await notes.flags(note["id"], {"private": True})
+    with pytest.raises(ValueError, match="delivery_no_longer_eligible"):
+        await webhooks.replay(context, event["id"])
+    assert len(http.calls) == 1

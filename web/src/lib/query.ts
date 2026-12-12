@@ -590,11 +590,14 @@ export function useApiMutation<T, R>(
   });
 }
 export const useRenameLabel = () =>
-  useApiMutation(({ from, to }: { from: string; to: string }) =>
-    api.renameLabel(from, to),
+  useApiMutation(
+    ({ from, to, revision }: { from: string; to: string; revision?: string }) =>
+      api.renameLabel(from, to, revision),
   );
 export const useDeleteLabel = () =>
-  useApiMutation((path: string) => api.deleteLabel(path));
+  useApiMutation(({ path, revision }: { path: string; revision?: string }) =>
+    api.deleteLabel(path, revision),
+  );
 let feedFailing = false;
 const syncListeners = new Set<() => void>();
 function setFeedFailing(value: boolean) {
@@ -605,12 +608,12 @@ function setFeedFailing(value: boolean) {
 function subscribeSync(listener: () => void) {
   syncListeners.add(listener);
   const stop = onRequestSettled(listener);
-  for (const event of ["online", "offline", "storage"])
+  for (const event of ["online", "offline", "storage", "spunto:drafts"])
     window.addEventListener(event, listener);
   return () => {
     syncListeners.delete(listener);
     stop();
-    for (const event of ["online", "offline", "storage"])
+    for (const event of ["online", "offline", "storage", "spunto:drafts"])
       window.removeEventListener(event, listener);
   };
 }

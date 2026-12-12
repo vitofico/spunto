@@ -4,13 +4,10 @@ import uuid
 from contextlib import AsyncExitStack, asynccontextmanager
 
 from spunto.ai.gateway import Gateway
-from spunto.ai.vectors import VectorIndex
 from spunto.api.deps import Services
 from spunto.auth.accounts import Accounts
-from spunto.core.attachments import Attachments
-from spunto.core.plugin_notes import PluginNotes
 from spunto.errors import OperatorError
-from spunto.host import Host
+from spunto.host.bootstrap import plugin_host, workspace_settings
 from spunto.store.postgres import PostgresStore
 
 
@@ -45,29 +42,12 @@ async def scoped_operator_services(settings, user_id, workspace_id):
             raise OperatorError("Workspace operator commands require its existing owner.")
         store = root.for_workspace(workspace_id, user_id, "owner")
         await store.initialize_workspace()
-        data_dir = settings.data_dir / "workspaces" / workspace_id
-        attachments_dir = settings.attachments_dir / workspace_id
-        data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        attachments_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        scoped = settings.model_copy(
-            update={
-                "data_dir": data_dir,
-                "attachments_dir": attachments_dir,
-                "backup_dir": settings.backup_dir / workspace_id,
-            }
-        )
+        scoped = workspace_settings(settings, workspace_id)
         gateway = Gateway(store, scoped)
         await gateway.selection.load()
         resources.push_async_callback(gateway.close)
-        vectors = VectorIndex(store, gateway)
-        host = Host(
-            store,
-            scoped,
-            notes_factory=PluginNotes,
-            attachments_factory=Attachments,
-            gateway=gateway,
-            vectors=vectors,
-        )
+        host = plugin_host(store, scoped, gateway)
+        vectors = host.vectors
         resources.push_async_callback(host.close)
 
         async def finish_events():

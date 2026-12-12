@@ -83,7 +83,10 @@ def test_a_fresh_database_is_created_without_a_snapshot(tmp_path):
 def test_pending_migrations_run_after_a_snapshot(tmp_path, monkeypatch):
     migrate(tmp_path / DB_NAME, tmp_path / "pre")
     with closing(connect(tmp_path / DB_NAME)) as conn:
-        conn.execute("INSERT INTO owner VALUES (1, 'hash', 'setup', 0)")
+        conn.execute(
+            "INSERT INTO owner(id,password_hash,password_source,created_at) "
+            "VALUES (1, 'hash', 'setup', 0)"
+        )
     monkeypatch.setattr(
         migrations, "MIGRATIONS", [*migrations.MIGRATIONS, "CREATE TABLE extra (v);"]
     )

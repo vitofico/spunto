@@ -17,6 +17,26 @@ import org.junit.Test
 /** Rendering translates UI image labels while preserving the owner’s Markdown and alt text. */
 class MarkdownLocalizationTest {
  @get:Rule val compose=createComposeRule()
+ @Test fun plainQuotedAndListTasksKeepTheirSourceLineAndOrderedNumbering() {
+  val body=mutableStateOf("[ ] Plain\r\n\r\n> [ ] Quoted\r\n\r\n7. Prep\r\n8. [x] Verify [ ]\r\n9. Publish\r\n\r\n~~~\r\n- [ ] Raw\r\n~~~")
+  val original=body.value
+  compose.setContent {
+   SpuntoTheme { SelectableNoteText(false) {
+    Markdown(body.value,onToggle={line ->
+     val marker=io.theficos.spunto.core.model.taskMarkers(body.value).single {it.line==line}
+     body.value=body.value.replaceRange(marker.offset,marker.offset+1,if(marker.checked) " " else "x")
+    })
+   } }
+  }
+  compose.onAllNodes(isToggleable()).assertCountEquals(3)
+  compose.onNodeWithText("7.").assertExists()
+  compose.onNodeWithText("9.").assertExists()
+  compose.onNodeWithText("Verify [ ]").assertIsOn().performClick()
+  compose.onNodeWithText("9.").assertExists()
+  compose.runOnIdle {org.junit.Assert.assertEquals(original.replace("[x]","[ ]"),body.value)}
+  compose.onNodeWithText("Verify [ ]").assertIsOff().performClick()
+  compose.runOnIdle {org.junit.Assert.assertEquals(original,body.value)}
+ }
  @Test fun imagePlaceholderUsesEveryResourceLocaleAndKeepsAltText() {
   val language=mutableStateOf("en")
   val base=InstrumentationRegistry.getInstrumentation().targetContext

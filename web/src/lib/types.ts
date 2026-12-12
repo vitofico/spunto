@@ -59,6 +59,8 @@ export interface CollaborationNotification {
   read: boolean;
 }
 export interface NotificationFeed {
+  unread_count?: number;
+  next_cursor?: string | null;
   notifications: CollaborationNotification[];
   following: boolean;
   followable: boolean;
@@ -177,14 +179,12 @@ export interface Command {
   args?: Schema;
   route?: string;
 }
-export interface Plugin {
-  id: string;
-  name: string;
-  version: string;
-  description: string;
-  category: string;
-  kind: string;
-  permissions: string[];
+export type ServerStatus = components["schemas"]["ServerStatus"];
+export type PluginCatalog = Omit<
+  components["schemas"]["PluginCatalog"],
+  "plugins"
+> & { plugins: Plugin[] };
+export type Plugin = components["schemas"]["CatalogEntry"] & {
   /** What the plugin's own new notes are; plugins that create notes save their own results. */
   creates?: "machine" | "import" | "external" | "owner";
   ai_route?: Partial<Record<AICapability, string>> | null;
@@ -202,7 +202,6 @@ export interface Plugin {
   settings?: Schema | Args;
   has_settings?: boolean;
   settings_values?: Args;
-  position: number;
   switch?: string;
   state?: string;
   pinned_by_env?: boolean | 0 | 1;
@@ -230,7 +229,7 @@ export interface Plugin {
     mcp_tools?: { name: string; description: string }[];
     [key: string]: unknown;
   };
-}
+};
 export type AICapability = "chat" | "embed" | "transcribe" | "vision";
 export interface AIProfile {
   name: string;
@@ -312,13 +311,13 @@ export interface AIStatus {
     n: number;
   }[];
 }
-export interface Manifest {
-  ui: number;
-  plugins_rev: number;
+export type Manifest = Pick<
+  components["schemas"]["PluginManifestEnvelope"],
+  "ui" | "plugins_rev" | "hidden_views" | "features" | "theme"
+> & {
   plugins: Plugin[];
-  features?: string[];
   theme_catalog?: ThemeCard[];
-}
+};
 export type ThemeCard = {
   id: string;
   name: string;
@@ -395,6 +394,7 @@ export interface Workspace {
   personal: boolean;
 }
 export interface AccessGrant {
+  expires_at?: string | null;
   user_id: string;
   email: string | null;
   username?: string | null;

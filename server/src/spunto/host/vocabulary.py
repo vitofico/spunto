@@ -130,3 +130,11 @@ def render_output(value, *, joined_markdown=False):
                 result["preview_html"] = render_markdown("".join(fragments))
         return result
     return value
+
+
+class CommandResult(dict):
+    """Bundled command transport metadata, separate from the closed UI vocabulary."""
+
+    def __init__(self, value, **metadata):
+        super().__init__(value)
+        self.api_metadata = metadata

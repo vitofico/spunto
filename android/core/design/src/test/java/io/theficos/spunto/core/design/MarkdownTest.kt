@@ -5,6 +5,16 @@ import org.junit.Rule
 import org.junit.Test
 class MarkdownTest {
  @get:Rule val timeout=org.junit.rules.Timeout(10,java.util.concurrent.TimeUnit.MINUTES)
+ @Test fun hiddenUrlsCannotCaptureAProseTap() {
+  val parser=org.commonmark.parser.Parser.builder().includeSourceSpans(org.commonmark.parser.IncludeSourceSpans.BLOCKS_AND_INLINES).build()
+  val body="🌱 [go](https://example.org)[go](https://example.org)example"
+  val paragraph=parser.parse(body).firstChild
+  var caret:Int?=null
+  val links=MarkdownLinks(androidx.compose.ui.graphics.Color.Black,androidx.compose.ui.graphics.Color.Black,{},null,{caret=it},body)
+  val text=inline(paragraph,links) {it}
+  requireNotNull(links.tap(paragraph)).invoke(text,text.text.lastIndexOf("example")+4)
+  assertEquals(body.lastIndexOf("example")+4,caret)
+ }
  @Test fun checklistLinesExcludeCodeAndKeepSourceOrder() {
   val body="Before\n\n```text\n- [ ] Code example\n```\n\n- [ ] First actual task\n- Ordinary item\n- [x] Second actual task\n\nAfter\n\n    - [ ] Indented code"
   assertEquals(listOf(6,8),checklistLines(body))

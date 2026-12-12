@@ -13,9 +13,15 @@ class PluginVocabularyTest {
  @get:Rule val compose=createComposeRule()
  @Test fun sharedVocabularyGoldensRenderNativelyWithFallback() {
   val assets=InstrumentationRegistry.getInstrumentation().context.assets
-  val fixtures=listOf("text","markdown","notes","pill","command","form","diff").map { name -> Json.parseToJsonElement(assets.open("vocabulary/$name.json").bufferedReader().use { it.readText() }).jsonObject }
+  val expected=setOf("text","markdown","notes","pill","command","form","diff")
+  org.junit.Assert.assertEquals(expected.map { "$it.json" }.toSet(),assets.list("vocabulary")!!.toSet())
+  val fixtures=expected.map { name -> Json.parseToJsonElement(assets.open("vocabulary/$name.json").bufferedReader().use { it.readText() }).jsonObject }
   val future=Json.parseToJsonElement("""{"type":"future","fallback":{"type":"text","text":"Native fallback survives offline"}}""").jsonObject
-  compose.setContent { SpuntoTheme { Column { fixtures.forEach { Vocabulary(it) }; Vocabulary(future,online=false) } } }
+  compose.setContent { SpuntoTheme { Column { fixtures.forEach { Vocabulary(it,onForm={}) }; Vocabulary(future,online=false) } } }
+  compose.onNodeWithText("A thought",substring=true,useUnmergedTree=true).assertExists()
+  compose.onNodeWithText("08:00",substring=true,useUnmergedTree=true).assertExists()
+  compose.onAllNodesWithText("Before",substring=true,useUnmergedTree=true).assertAny(hasText("Before",substring=true))
+  compose.onAllNodesWithText("After",substring=true,useUnmergedTree=true).assertAny(hasText("After",substring=true))
   compose.onNodeWithText("Three open tasks").assertExists()
   compose.onNodeWithText("From last month").assertExists()
   compose.onNodeWithText("#project").assertExists()

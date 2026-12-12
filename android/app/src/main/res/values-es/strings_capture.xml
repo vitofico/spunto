@@ -1,0 +1,16 @@
+<resources>
+    <string name="capture_restored">Borrador recuperado</string>
+    <string name="capture_outside_range">Guardada fuera de este intervalo de fechas</string>
+    <string name="capture_voice_unavailable">El dictado no está disponible. Puedes seguir escribiendo.</string>
+    <string name="capture_pack_unavailable">%1$s no está disponible sin conexión en este teléfono.</string>
+    <string name="capture_plain_text">Texto sin formato</string>
+    <string name="capture_changes">Cambios</string>
+    <string name="capture_section">%1$s · %2$d caracteres</string>
+    <string name="capture_templates">Plantillas</string>
+    <string name="capture_template_save">Guardar selección como plantilla</string>
+    <string name="capture_template_hint">Selecciona hasta 2500 caracteres. Las plantillas se guardan en este teléfono en este espacio.</string>
+    <string name="capture_template_date">Sustituir {{date}} por la fecha de hoy</string>
+    <string name="capture_template_full">Elimina una plantilla para guardar otra.</string>
+    <string name="capture_template_applied">Plantilla insertada</string>
+    <string name="capture_edit_applied">Cambio aplicado</string>
+</resources>

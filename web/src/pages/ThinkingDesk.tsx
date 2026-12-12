@@ -11,13 +11,19 @@ import {
   deskListing,
   deskWorkspace,
 } from "../features/thinkingDeskData";
-import { outputText } from "../features/vocabularyData";
+import { DecisionCommand } from "../features/DecisionJournal";
+import { outputText, record, validComponent } from "../features/vocabularyData";
 import type { CommandOrigin } from "../features/Slots";
 import { api } from "../lib/api";
 import { t, useLanguage } from "../lib/i18n";
 import { isBundledPlugin } from "../lib/localizePlugins";
-import { useManifest, useOwner, useWorkspaceRole } from "../lib/query";
-import type { Args } from "../lib/types";
+import {
+  useManifest,
+  useOwner,
+  useWorkspaceRole,
+  useBrowserOnline,
+} from "../lib/query";
+import type { Args, Schema } from "../lib/types";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
 import styles from "./ThinkingDesk.module.css";
 
@@ -149,9 +155,64 @@ function OpenDesk({ desk, modern }: { desk: string; modern: boolean }) {
   return <DeskContent value={deskData.data} desk={desk} />;
 }
 
+export function SnapshotDecision({ seed }: { seed: unknown }) {
+  const manifest = useManifest();
+  const role = useWorkspaceRole();
+  const online = useBrowserOnline();
+  const journal = manifest.data?.plugins.find(
+    (item) =>
+      item.id === "decision-journal" &&
+      isBundledPlugin(item) &&
+      (item.state === undefined || item.state === "enabled"),
+  );
+  if (
+    role !== "owner" ||
+    !journal?.contributes?.commands?.some(
+      (item) => item.id === "record-decision",
+    ) ||
+    !record(seed) ||
+    typeof seed.note_id !== "string" ||
+    typeof seed.rationale !== "string"
+  )
+    return null;
+  const args = { note_id: seed.note_id };
+  const rationale = [...seed.rationale].slice(0, 700).join("");
+  return (
+    <DecisionCommand
+      id="record-decision"
+      args={args}
+      disabled={!online}
+      label={t("plugin.decision-journal.commands.record-decision.title")}
+      load={async () => {
+        const result = await api.command(
+          "decision-journal",
+          "record-decision",
+          args,
+        );
+        if (!validComponent(result) || result.type !== "form") return result;
+        const schema = result.schema as Schema;
+        const fields = schema.properties;
+        if (!fields?.rationale || fields.note_id?.default !== args.note_id)
+          return result;
+        return {
+          ...result,
+          schema: {
+            ...schema,
+            properties: {
+              ...fields,
+              rationale: { ...fields.rationale, default: rationale },
+            },
+          },
+        };
+      }}
+    />
+  );
+}
+
 function DeskContent({ value, desk }: { value: unknown; desk?: string }) {
   const [, navigate] = useLocation();
   const toast = useToast();
+  const [seed, setSeed] = useState<unknown>();
   const initial = deskWorkspace(value);
   const [choiceVersion, setChoiceVersion] = useState(0);
   const [title, setTitle] = useState(initial?.title);
@@ -174,6 +235,11 @@ function DeskContent({ value, desk }: { value: unknown; desk?: string }) {
       return true;
     },
     changed(next: unknown, command: string, args?: Args) {
+      setSeed(
+        command === "edit" && args?.action === "snapshot" && record(next)
+          ? next.decision_seed
+          : undefined,
+      );
       const current = deskWorkspace(next);
       if (current) {
         setTitle(current.title);
@@ -199,6 +265,7 @@ function DeskContent({ value, desk }: { value: unknown; desk?: string }) {
   return (
     <DeskFrame title={title ?? t("thinkingdesk.new")} back>
       {content}
+      {seed != null && <SnapshotDecision seed={seed} />}
     </DeskFrame>
   );
 }

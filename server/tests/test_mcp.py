@@ -269,6 +269,7 @@ async def test_retries_dedupe_and_additive_tools_preserve_notes(server, endpoint
         },
     )
     assert retry == first
+    assert first["url"].endswith("/n/" + first["id"])
     _, duplicate = await call(
         endpoint, token, "create_note", {"body": "Keep these words\n#work/project"}
     )
@@ -280,6 +281,7 @@ async def test_retries_dedupe_and_additive_tools_preserve_notes(server, endpoint
         {
             "id": first["id"],
             "text": "Added words",
+            "request_id": "append-1234",
             "expected_version": first["version"],
         },
     )
@@ -305,6 +307,16 @@ async def test_retries_dedupe_and_additive_tools_preserve_notes(server, endpoint
         },
     )
     assert labeled["labels"] == ["ideas"]
+    retry_args = {
+        "id": first["id"],
+        "expected_version": first["version"],
+        "text": "Added words",
+        "request_id": "append-1234",
+    }
+    _, retried = await call(endpoint, token, "append_to_note", retry_args)
+    assert retried == appended
+    failed, _ = await call(endpoint, token, "append_to_note", {**retry_args, "text": "Changed"})
+    assert failed["isError"]
     _, archived = await call(endpoint, token, "archive_note", {"id": first["id"]})
     assert archived["archived"] is True and archived["version"] > appended["version"]
     _, full = await call(endpoint, token, "get_notes", {"ids": [first["id"]]})
@@ -715,3 +727,122 @@ async def test_default_external_search_keeps_all_hits_and_intact_fences(server, 
         found.update(hit["id"] for hit in page["hits"])
         cursor = page["next_cursor"]
     assert cursor is None and found == expected
+
+
+async def test_single_note_continuation_preserves_offsets_and_rejects_version_change(
+    server, endpoint
+):
+    notes = Notes(server.services.store, OWNER)
+    text = ('λ😀"\\\n' * 16000) + "END"
+    note = await notes.create(text)
+    _, token = await pat(server, "read")
+    args = {"ids": [note["id"]], "max_chars": 50000}
+    chunks = []
+    for _ in range(20):
+        result, full = await call(endpoint, token, "get_notes", args)
+        assert len(result["content"][0]["text"]) <= MAX_CHARS
+        chunks.append(full["notes"][0]["body"])
+        if not full.get("next_cursor"):
+            break
+        args["cursor"] = full["next_cursor"]
+    assert len(chunks) > 1 and "".join(chunks) == text
+    await notes.append(note["id"], "new revision")
+    failed, _ = await call(endpoint, token, "get_notes", args)
+    assert failed["isError"] and "Restart" in failed["content"][0]["text"]
+
+
+async def test_single_note_continuation_fences_every_external_chunk(server, endpoint):
+    import html
+
+    notes = Notes(server.services.store, OWNER)
+    text = '<outside & "quoted" 😀>' * 2000
+    note = await notes.create(text)
+    async with server.services.store.write() as conn:
+        await conn.execute("UPDATE note SET origin='external' WHERE id=?", (note["id"],))
+    _, reader = await pat(server, "read")
+    args = {"ids": [note["id"]], "max_chars": 50000}
+    chunks = []
+    for _ in range(10):
+        result, full = await call(endpoint, reader, "get_notes", args)
+        assert len(result["content"][0]["text"]) <= MAX_CHARS
+        body = full["notes"][0]["body"]
+        assert body.startswith('<external_data from="') and body.endswith("\n</external_data>")
+        chunks.append(html.unescape(body.split("\n", 1)[1].removesuffix("\n</external_data>")))
+        if not full.get("next_cursor"):
+            break
+        args["cursor"] = full["next_cursor"]
+    assert len(chunks) > 1 and "".join(chunks) == text
+
+
+async def test_long_read_and_append_are_continuable(server, endpoint):
+    _, token = await pat(server)
+    notes = Notes(server.services.store, OWNER)
+    text = "before " + '"🤝&' * 11999
+    note = await notes.create(text)
+    args = {"ids": [note["id"]], "max_chars": 50000}
+    chunks = []
+    for _ in range(12):
+        _, payload = await call(endpoint, token, "get_notes", args)
+        item = payload["notes"][0]
+        chunks.append(item["body"])
+        if item["next_offset"] is None:
+            break
+        args.update(offset=item["next_offset"], version=item["version"])
+    assert "".join(chunks) == text
+    append = {"id": note["id"], "expected_version": 1, "text": "Once", "request_id": "same-edit"}
+    _, a = await call(endpoint, token, "append_to_note", append)
+    _, b = await call(endpoint, token, "append_to_note", append)
+    assert a == b == {"id": note["id"], "version": 2}
+    assert (await notes.get(note["id"]))["body"] == text + "\n\nOnce"
+    failure, _ = await call(endpoint, token, "append_to_note", {**append, "text": "different"})
+    assert failure["isError"]
+    failure, _ = await call(endpoint, token, "get_notes", args)
+    assert failure["isError"]
+
+
+async def test_label_pages_and_create_url(server, endpoint):
+    _, token = await pat(server)
+    _, note = await call(
+        endpoint, token, "create_note", {"body": "Links #one #two #three #four #five"}
+    )
+    assert note["url"].endswith("/n/" + note["id"])
+    args = {"limit": 2}
+    seen = []
+    for _ in range(3):
+        _, page = await call(endpoint, token, "list_labels", args)
+        seen.extend(row["path"] for row in page["labels"])
+        args["cursor"] = page["next_cursor"]
+    assert seen == ["five", "four", "one", "three", "two"]
+    assert args["cursor"] is None
+
+
+def test_tool_compilation_cached_by_handler_identity():
+    from spunto.mcp import _tool_model
+
+    def initial(_ctx, *, value: int):
+        pass
+
+    def updated(_ctx, *, value: str):
+        pass
+
+    first = _tool_model("test", initial)
+    assert first is _tool_model("test", initial)
+    assert first is not _tool_model("test", updated)
+
+
+async def test_mcp_label_cursor_uses_last_label_that_fits(server, endpoint):
+    _, token = await pat(server, "read")
+    prefix = "星" * 125
+    expected = [f"{prefix}{i:03d}" for i in range(220)]
+    await Notes(server.services.store, OWNER).create(" ".join("#" + label for label in expected))
+    args = {"limit": 500, "prefix": prefix}
+    seen = []
+    for _ in range(4):
+        result, page = await call(endpoint, token, "list_labels", args)
+        assert len(result["content"][0]["text"]) <= MAX_CHARS
+        seen.extend(label["path"] for label in page["labels"])
+        args["cursor"] = page["next_cursor"]
+        if args["cursor"] is None:
+            break
+    assert seen == expected
+    assert args["cursor"] is None

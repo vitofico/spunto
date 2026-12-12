@@ -7,6 +7,7 @@ import {
   renderHook,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -802,7 +803,17 @@ it.each(["note", "workspace"])(
         target: { value: "bob.local" },
       },
     );
-    fireEvent.click(screen.getByRole("button", { name: "Give access" }));
+    if (kind === "workspace")
+      expect(
+        screen
+          .getByText(/bob.local can read all notes in Team/)
+          .getAttribute("role"),
+      ).toBe("status");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: kind === "note" ? "Give access" : "Add to space",
+      }),
+    );
     await waitFor(() =>
       expect(add).toHaveBeenCalledWith(
         kind === "note" ? note.id : "team",
@@ -857,15 +868,17 @@ it("uses only the dedicated shared-note API and shows conflict review for editor
     </IdentityHarness>,
     { wrapper: Wrapper },
   );
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
   const textbox = await screen.findByRole("textbox", { name: "Note text" });
   fireEvent.change(textbox, { target: { value: "my edit" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
   await screen.findByRole("heading", { name: "Review conflicting edits" });
   expect(update).toHaveBeenCalledWith(
     note.id,
     "my edit",
     1,
     "someone-elses-space",
+    expect.any(String),
   );
   expect(regular).not.toHaveBeenCalled();
   expect((textbox as HTMLTextAreaElement).value).toBe("my edit");
@@ -1073,9 +1086,15 @@ it("keeps duplicate shared note IDs separate in links, cache, drafts and writes"
   fireEvent.change(screen.getByLabelText("Note text"), {
     target: { value: "Alpha edit" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
   await waitFor(() =>
-    expect(update).toHaveBeenCalledWith(note.id, "Alpha edit", 1, "alpha"),
+    expect(update).toHaveBeenCalledWith(
+      note.id,
+      "Alpha edit",
+      1,
+      "alpha",
+      expect.any(String),
+    ),
   );
   act(() =>
     window.history.replaceState(
@@ -1092,9 +1111,15 @@ it("keeps duplicate shared note IDs separate in links, cache, drafts and writes"
   fireEvent.change(screen.getByLabelText("Note text"), {
     target: { value: "Beta edit" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
   await waitFor(() =>
-    expect(update).toHaveBeenCalledWith(note.id, "Beta edit", 1, "beta"),
+    expect(update).toHaveBeenCalledWith(
+      note.id,
+      "Beta edit",
+      1,
+      "beta",
+      expect.any(String),
+    ),
   );
   expect(get).toHaveBeenCalledWith(note.id, "alpha");
   expect(get).toHaveBeenCalledWith(note.id, "beta");
@@ -1226,4 +1251,197 @@ it("persists a viewer's subscription to the current shared space", async () => {
   fireEvent.click(control);
   await waitFor(() => expect(control.checked).toBe(false));
   expect(follow.mock.calls.map(([value]) => value)).toEqual([true, false]);
+});
+
+it("pages shared summaries without rendering all shared bodies", async () => {
+  seed();
+  const first = {
+    ...note,
+    title: "First shared",
+    body: "Do not render this full body",
+    workspace_id: "alpha",
+    shared_by: "Alice",
+    share_role: "viewer",
+  } as SharedNote;
+  const list = vi
+    .spyOn(api, "sharedNotes")
+    .mockImplementation(async (cursor) =>
+      cursor
+        ? {
+            notes: [{ ...first, id: "second", title: "Older shared" }],
+            next_cursor: null,
+          }
+        : { notes: [first], next_cursor: "older" },
+    );
+  render(
+    <IdentityHarness>
+      <SharedNotesPage />
+    </IdentityHarness>,
+    { wrapper: Wrapper },
+  );
+  await screen.findByRole("link", { name: "First shared" });
+  expect(screen.queryByText(first.body)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Load more results" }));
+  await screen.findByRole("link", { name: "Older shared" });
+  expect(list).toHaveBeenLastCalledWith("older");
+});
+it("uses the complete unread count and discovers older notifications", async () => {
+  seed();
+  const event = {
+    id: "older",
+    kind: "note_shared",
+    workspace_id: "alpha",
+    workspace_name: "Alpha",
+    note_id: note.id,
+    created_at: Date.now(),
+    read: false,
+  };
+  vi.mocked(api.notifications).mockImplementation(
+    async (cursor) =>
+      ({
+        notifications: cursor ? [event] : [],
+        unread_count: 52,
+        next_cursor: cursor ? null : "older",
+        followable: false,
+        following: false,
+      }) as never,
+  );
+  render(
+    <IdentityHarness>
+      <NotificationLink close={() => {}} />
+      <NotificationsPage />
+    </IdentityHarness>,
+    { wrapper: Wrapper },
+  );
+  await screen.findByText("52");
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Load more results" }),
+  );
+  await screen.findByText("Unread");
+  expect(api.notifications).toHaveBeenCalledWith("older");
+});
+it("grants a chosen local expiry as an explicit UTC instant", async () => {
+  seed();
+  vi.spyOn(api, "noteShares").mockResolvedValue({ shares: [] });
+  const share = vi.spyOn(api, "shareNote").mockResolvedValue({});
+  render(
+    <IdentityHarness>
+      <ShareNote id={note.id} />
+    </IdentityHarness>,
+    { wrapper: Wrapper },
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Share" }));
+  fireEvent.change(screen.getByLabelText("Username or verified email"), {
+    target: { value: "bob" },
+  });
+  fireEvent.change(screen.getByLabelText(/Access expires/), {
+    target: { value: "2099-01-02T10:30" },
+  });
+  await waitFor(() =>
+    expect(
+      (screen.getByRole("button", { name: "Give access" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false),
+  );
+  await waitFor(() =>
+    expect(
+      (screen.getByRole("button", { name: "Give access" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Give access" }));
+  await waitFor(() =>
+    expect(share).toHaveBeenCalledWith(
+      note.id,
+      "bob",
+      "viewer",
+      new Date("2099-01-02T10:30").toISOString(),
+    ),
+  );
+});
+
+it("reviews direct outgoing grants separately from space membership before revocation", async () => {
+  seed();
+  const { OutgoingShares } = await import("../src/features/OutgoingShares");
+  vi.spyOn(api, "request").mockResolvedValue({
+    grants: [
+      {
+        note_id: note.id,
+        title: "Shared plan",
+        user_id: "bob",
+        username: "bob",
+        role: "viewer",
+      },
+    ],
+    next_cursor: null,
+  });
+  const revoke = vi.spyOn(api, "unshareNote").mockResolvedValue({});
+  render(
+    <IdentityHarness>
+      <OutgoingShares />
+    </IdentityHarness>,
+    { wrapper: Wrapper },
+  );
+  await screen.findByRole("link", { name: "Shared plan" });
+  expect(
+    screen.getByText(/does not remove access through space membership/),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Remove access" }));
+  expect(revoke).not.toHaveBeenCalled();
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Remove access" }),
+  );
+  await waitFor(() => expect(revoke).toHaveBeenCalledWith(note.id, "bob"));
+});
+
+it("keeps a second recipient while the first grant completes and retains failed input", async () => {
+  seed();
+  vi.spyOn(api, "noteShares").mockResolvedValue({ shares: [] });
+  let finish!: () => void;
+  const add = vi
+    .spyOn(api, "shareNote")
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockRejectedValueOnce(new Error("Unavailable"))
+    .mockResolvedValue(undefined);
+  render(
+    <IdentityHarness>
+      <ShareNote id={note.id} />
+    </IdentityHarness>,
+    { wrapper: Wrapper },
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Share" }));
+  const recipient = screen.getByLabelText<HTMLInputElement>(
+    "Username or verified email",
+  );
+  const role = screen.getByLabelText<HTMLSelectElement>("Access");
+  const give = async () => {
+    const button = await screen.findByRole<HTMLButtonElement>("button", {
+      name: "Give access",
+    });
+    await waitFor(() => expect(button.disabled).toBe(false));
+    fireEvent.click(button);
+  };
+  fireEvent.change(recipient, { target: { value: "first@example.test" } });
+  fireEvent.change(role, { target: { value: "editor" } });
+  await give();
+  await waitFor(() => expect(add).toHaveBeenCalledTimes(1));
+  fireEvent.change(recipient, { target: { value: "next@example.test" } });
+  await act(async () => finish());
+  await screen.findByRole("button", { name: "Give access" });
+  expect(recipient.value).toBe("next@example.test");
+  await give();
+  await waitFor(() => expect(add).toHaveBeenCalledTimes(2));
+  await screen.findByRole("button", { name: "Give access" });
+  expect(recipient.value).toBe("next@example.test");
+  expect(role.value).toBe("editor");
+  await give();
+  await waitFor(() => expect(recipient.value).toBe(""));
+  expect(role.value).toBe("viewer");
+  expect(screen.getByRole("status").textContent).toContain("next@example.test");
 });

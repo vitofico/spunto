@@ -46,6 +46,7 @@ import kotlinx.serialization.json.*
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun NoteScreen(model:SpuntoViewModel,id:String,onClose:()->Unit,onNote:(String)->Unit,onBackReady:((()->Unit)?)->Unit={},startEditing:Boolean=false) {
  val context=LocalContext.current
+ val finishFeedback=LocalFeedback.current
  val locale=androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
  val manifest=model.manifest.collectAsState().value
  val catalog by model.catalog.collectAsState()
@@ -107,7 +108,7 @@ import kotlinx.serialization.json.*
   val finish=finishEditor ?: return
   finishing=true
   editorScope.launch {
-   try {finish();editing=false}
+   try {finish();editing=false;resultFromShortcut=false;restoreActionFocus=true;finishFeedback.show(context.getString(R.string.core_saved))}
    catch(error:kotlinx.coroutines.CancellationException) {throw error}
    catch(error:Exception) {model.message.value=if(error is LocalOperationException) localOperationMessage(context.resources,error) else if(error is IllegalArgumentException || error is IllegalStateException) error.message?.takeIf(String::isNotBlank) ?: context.getString(R.string.core_save_failed) else context.getString(R.string.core_save_failed)}
    finally {finishing=false}
@@ -152,12 +153,14 @@ import kotlinx.serialization.json.*
   refused[id]?.let {code -> item {RefusedChangeNotice(model,id,code,decision=isJournalNote(value,outputs),onEdit=if(!editing && !restoring && !value.trashed) ({caret=null;editing=true}) else null)}}
   item {
    if(editing && writable) Composer(model,id,value.body,caret=caret,onFinishReady={finishEditor=it},onRecordingSaved={editing=false},showSaveAction=false,
-    allowNoteWriting=!finishing && !restoring && value.canUseDraftWriting(),
+    existingPrivate=value.privateNote,allowNoteWriting=!finishing && !restoring && value.canUseDraftWriting(),
     trailing=if(doneInTopBar) null else ({NoteDoneAction(finishing,!finishing && !restoring && finishEditor!=null,::finishEditing)}),onSave={editing=false})
    // Tapping the text edits it in place with the caret where the finger landed (A5); links, labels and checkboxes keep their own taps.
    // Each touch first forgets the last place, so a tap beside the text opens the editor at the end.
    else Box(Modifier.fillMaxWidth().pointerInput(Unit) {awaitEachGesture {awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial);caret=null}}.clickable(enabled=writable && !value.trashed && !restoring,onClickLabel=context.getString(R.string.core_edit_note),interactionSource=remember {MutableInteractionSource()},indication=null) {editing=true}) {
-    Markdown(value.body,value.machine,onLink={if(it.startsWith("/n/")) onNote(it.substringAfter("/n/")) else if(recordingAttachmentLinks(value.body).any {link ->link.second==it}) recordingTarget=it},onLabel={nav.filter("label:$it")},onText={caret=it},onToggle=if(writable) ({model.toggleTask(value,it)}) else null,noteNames=linkedById.mapValues {it.value.title.ifBlank {context.getString(R.string.core_untitled)}})
+    SelectableNoteText(value.privateNote) {
+     Markdown(value.body,value.machine,onLink={if(it.startsWith("/n/")) onNote(it.substringAfter("/n/")) else if(recordingAttachmentLinks(value.body).any {link ->link.second==it}) recordingTarget=it},onLabel={nav.filter("label:$it")},onText={caret=it},onToggle=if(writable && !value.trashed && !restoring) ({model.toggleTask(value,it)}) else null,noteNames=linkedById.mapValues {it.value.title.ifBlank {context.getString(R.string.core_untitled)}})
+    }
    }
   }
   if(!editing && writable) item {Suggestions(model,value,onNote,commandResult?.takeIf {online}?.let(::commandSuggestionId).orEmpty())}
@@ -368,10 +371,17 @@ internal fun LazyListScope.revisionHistoryItems(context:Context,revisions:List<R
  val linked=links.associate {it.second.substringAfterLast('/') to it.first}
  val localRecordings=attachments.filter {it.kind=="recording" && (it.marker.isNotEmpty() && it.marker in body || it.remoteId in linked)}
  Column(verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s12)) {
-  remember(body,attachments) {noteImages(body,attachments)}.forEach { image ->
+  remember(body,attachments) {noteImages(body,attachments)}.forEachIndexed { index,image ->
    val local=image.local?.let {java.io.File(it.localPath)}?.takeIf {it.isFile}
    val url=local ?: image.target?.let {target ->auth?.let {it.serverUrl+target}}
-   if(url!=null) coil.compose.AsyncImage(model=coil.request.ImageRequest.Builder(model.container.context).data(url).memoryCacheKey(model.container.replicaId+":"+url.toString()).diskCacheKey(model.container.replicaId+":"+url.toString()).apply {if(url is String) auth?.let {addHeader("Authorization","Bearer ${it.token}")}}.build(),contentDescription=context.getString(R.string.core_note_image),modifier=Modifier.fillMaxWidth().heightIn(max=360.dp))
+   if(url!=null) InspectableImage(model=coil.request.ImageRequest.Builder(model.container.context).data(url).memoryCacheKey(model.container.replicaId+":"+url.toString()).diskCacheKey(model.container.replicaId+":"+url.toString()).apply {if(url is String) auth?.let {addHeader("Authorization","Bearer ${it.token}")}}.build(),label=image.label ?: context.getString(R.string.image_number,index+1))
+  }
+  val writable by model.workspaceCanWrite.collectAsState()
+  attachments.filter {it.status=="refused" && it.marker.isNotEmpty() && it.marker in body}.forEach {item ->
+   Text(context.getString(if(item.error=="attachment_too_large") R.string.attachment_over_limit else R.string.attachment_not_accepted))
+   if(writable) TextButton(onClick={model.task {model.requireWorkspaceWrite();model.repository.retryAttachment(item.id)}}) {
+    Text(context.getString(R.string.attachment_retry_upload))
+   }
   }
   localRecordings.forEach {item ->AttachmentPlayer(model,item.remoteId?:item.id,linked[item.remoteId]?:context.getString(R.string.core_recording_time,recordingTime(item.durationMs)),item)}
   links.filter {(_,target) ->localRecordings.none {it.remoteId==target.substringAfterLast('/')}}.forEach {(label,target) ->AttachmentPlayer(model,target.substringAfterLast('/'),label)}

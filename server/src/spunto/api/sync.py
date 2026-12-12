@@ -1,6 +1,7 @@
 """Device-only ordered sync, durable operation receipts and restore reconciliation."""
 
 import gzip
+import hashlib
 import json
 import re
 import uuid
@@ -145,6 +146,9 @@ class ReconcileNote(BaseModel):
     id: str = Field(max_length=36)
     body_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
     updated_at: datetime
+    # Optional for older phones. A restore may reuse a revision number on a different branch.
+    base_version: int | None = Field(None, ge=1)
+    base_hash: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
 
     @model_validator(mode="after")
     def valid(self):
@@ -162,6 +166,7 @@ class Reconcile(BaseModel):
 class ReconcileResponse(BaseModel):
     epoch: str
     restore_ids: list[str]
+    unverified_ids: list[str] | None = None
     workspace_role: Literal["owner", "editor", "viewer"] | None = None
 
 
@@ -357,7 +362,8 @@ async def push(body: Push, principal: DeviceDep, services: ServicesDep):
                 else:
                     result = await apply(conn, domain, op)
                     await conn.execute(
-                        "INSERT INTO applied_op VALUES(?,?,?,?)",
+                        "INSERT INTO applied_op(credential_id,op_id,result,applied_at) "
+                        "VALUES(?,?,?,?)",
                         (principal.id, op.op_id, json.dumps(result), now_ms()),
                     )
                 await conn.execute(
@@ -405,21 +411,39 @@ async def pull(
             seq = int(match[2])
             if seq > int(meta["change_seq"]):
                 raise Problem(422, "invalid_cursor", "The cursor is ahead of the server.")
-        changes = await conn.execute_fetchall(
-            "SELECT 'note' kind,id,change_seq FROM note WHERE change_seq>? UNION ALL "
-            "SELECT 'suggestion',id,change_seq FROM suggestion WHERE change_seq>? UNION ALL "
-            "SELECT 'annotation',plugin_id||'/'||note_id||'/'||kind,change_seq "
-            "FROM annotation WHERE change_seq>? UNION ALL "
-            "SELECT 'tombstone',kind||'/'||id,change_seq FROM tombstone WHERE change_seq>? "
-            "ORDER BY change_seq LIMIT ?",
-            (seq, seq, seq, seq, limit + 1),
+        changes = list(
+            await conn.execute_fetchall(
+                "SELECT 'note' kind,id,change_seq FROM note WHERE change_seq>? UNION ALL "
+                "SELECT 'suggestion',id,change_seq FROM suggestion WHERE change_seq>? UNION ALL "
+                "SELECT 'annotation',plugin_id||'/'||note_id||'/'||kind,change_seq "
+                "FROM annotation WHERE change_seq>? UNION ALL "
+                "SELECT 'tombstone',kind||'/'||id,change_seq FROM tombstone WHERE change_seq>? "
+                "ORDER BY change_seq LIMIT ?",
+                (seq, seq, seq, seq, limit + 1),
+            )
         )
         items, size = [], 0
+        # Bound prefetched bodies and stop at the exact same item boundary as a single-row pull.
+        note_ids = [change["id"] for change in changes[:limit] if change["kind"] == "note"]
+        ready = {}
+        next_note = 0
         for change in changes[:limit]:
             kind, item_id = change["kind"], change["id"]
             if kind == "note":
-                row = (await conn.execute_fetchall("SELECT * FROM note WHERE id=?", (item_id,)))[0]
-                data = await domain._serialize(conn, row, include_plugins=False)
+                if not ready:
+                    ids = note_ids[next_note : next_note + 100]
+                    next_note += len(ids)
+                    placeholders = ",".join("?" for _ in ids)
+                    rows = await conn.execute_fetchall(
+                        f"SELECT * FROM note WHERE id IN ({placeholders})",  # noqa: S608
+                        ids,
+                    )
+                    ready = {
+                        note["id"]: note
+                        for note in await domain._serialize_many(conn, rows, include_plugins=False)
+                    }
+                    del rows
+                data = ready.pop(item_id)
             elif kind == "suggestion":
                 row = (
                     await conn.execute_fetchall("SELECT * FROM suggestion WHERE id=?", (item_id,))
@@ -497,26 +521,75 @@ async def pull(
 @router.post("/reconcile", response_model=ReconcileResponse, response_model_exclude_none=True)
 async def reconcile(body: Reconcile, principal: DeviceDep, services: ServicesDep):
     restore = []
+    unverified = []
     async with services.store.read() as conn:
         meta = await metadata(conn)
         check_epoch(body.epoch, meta)
-        for note in body.notes:
+        # At most 1,000 identifiers arrive; batching avoids one or two SQL round trips per note.
+        rows_by_id, purged = {}, set()
+        for offset in range(0, len(body.notes), 400):
+            ids = [note.id for note in body.notes[offset : offset + 400]]
+            placeholders = ",".join("?" for _ in ids)
             rows = await conn.execute_fetchall(
-                "SELECT body_hash,updated_at FROM note WHERE id=?", (note.id,)
+                f"SELECT id,body_hash,updated_at,version FROM note WHERE id IN ({placeholders})",  # noqa: S608
+                ids,
             )
+            rows_by_id.update((row["id"], row) for row in rows)
+            deleted = await conn.execute_fetchall(
+                f"SELECT id FROM tombstone WHERE kind='note' AND id IN ({placeholders})",  # noqa: S608
+                ids,
+            )
+            purged.update(row["id"] for row in deleted)
+        # Compare actual ancestor bytes when a restored branch reuses a version.
+        # Read the requested revisions only, keeping at most one batch of bodies.
+        required = [
+            (note.id, note.base_version)
+            for note in body.notes
+            if (row := rows_by_id.get(note.id)) is not None
+            and note.base_hash is not None
+            and note.base_version is not None
+            and note.base_version < row["version"]
+            and note.body_hash != row["body_hash"]
+        ]
+        ancestors = {}
+        for offset in range(0, len(required), 100):
+            pairs = required[offset : offset + 100]
+            placeholders = ",".join("(?,?)" for _ in pairs)
+            revisions = await conn.execute_fetchall(
+                "SELECT note_id,version,body FROM note_revision "  # noqa: S608
+                f"WHERE (note_id,version) IN (VALUES {placeholders})",
+                [value for pair in pairs for value in pair],
+            )
+            for revision in revisions:
+                ancestors[revision["note_id"], revision["version"]] = hashlib.sha256(
+                    revision["body"].encode()
+                ).hexdigest()
+            del revisions
+        for note in body.notes:
+            row = rows_by_id.get(note.id)
             local_time = int(note.updated_at.timestamp() * 1000)
-            if not rows:
-                purged = await conn.execute_fetchall(
-                    "SELECT id FROM tombstone WHERE kind='note' AND id=?", (note.id,)
-                )
-                if not purged:
+            if row is None:
+                if note.id not in purged:
                     restore.append(note.id)
-            elif rows[0]["updated_at"] < local_time or (
-                rows[0]["body_hash"] != note.body_hash and rows[0]["updated_at"] == local_time
-            ):
+                continue
+            divergent = row["body_hash"] != note.body_hash
+            if note.base_version is not None and (note.base_version > row["version"] or divergent):
+                # A newer wall clock is not evidence that the restored branch contains this edit.
+                expected = (
+                    row["body_hash"]
+                    if note.base_version == row["version"]
+                    else ancestors.get((note.id, note.base_version))
+                )
+                if expected is None or expected != note.base_hash:
+                    # Omitting the restore base invokes the existing conflict-copy path.
+                    unverified.append(note.id)
+                    restore.append(note.id)
+                    continue
+            if row["updated_at"] < local_time or (divergent and row["updated_at"] == local_time):
                 restore.append(note.id)
     return ReconcileResponse(
         epoch=meta["sync_epoch"],
         restore_ids=restore,
+        unverified_ids=unverified or None,
         workspace_role=principal.workspace_role if principal.user_id is not None else None,
     )

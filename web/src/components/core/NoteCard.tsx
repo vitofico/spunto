@@ -1,6 +1,8 @@
 import { getLanguage, t, useLanguage } from "../../lib/i18n";
 import DOMPurify from "dompurify";
 import {
+  createContext,
+  useContext,
   lazy,
   memo,
   Suspense,
@@ -55,6 +57,7 @@ export type NoteLinks = Record<string, { name: string; excerpt: string }>;
  * Rendered Markdown. `body` (default: the note's own) decides which task boxes show ticked, so a
  * tick appears before the server answers; a toggle never shifts the offsets the server rendered.
  */
+export const ExpandedPreviews = createContext<Set<string> | null>(null);
 export function NoteBody({
   note,
   body,
@@ -75,7 +78,13 @@ export function NoteBody({
 }) {
   useLanguage();
   const content = useRef<HTMLDivElement>(null);
-  const [expanded, setExpanded] = useState(false);
+  const remembered = useContext(ExpandedPreviews);
+  const [expanded, setOpen] = useState(() => remembered?.has(note.id) ?? false);
+  function setExpanded(open: boolean) {
+    if (open) remembered?.add(note.id);
+    else remembered?.delete(note.id);
+    setOpen(open);
+  }
   const [overflows, setOverflows] = useState(false);
   const ticks = body ?? note.body;
   const linked = useMemo(() => noteLinkIds(note.html), [note.html]);
@@ -133,6 +142,7 @@ export function NoteBody({
     return { html: content.innerHTML, title };
   }, [note.html, note.title, note.labels, preview, linked, names]);
   useLayoutEffect(() => {
+    let number = 0;
     for (const box of content.current?.querySelectorAll<HTMLInputElement>(
       "input[data-checkbox-offset]",
     ) ?? []) {
@@ -140,6 +150,15 @@ export function NoteBody({
         ticks[Number(box.dataset.checkboxOffset)] ?? "",
       );
       box.disabled = !onCheckbox;
+      number++;
+      box.closest("li")?.classList.add("task-row");
+      const task = box.closest("li")?.cloneNode(true) as
+        HTMLElement | undefined;
+      task?.querySelectorAll("ul,ol").forEach((list) => list.remove());
+      box.setAttribute(
+        "aria-label",
+        task?.textContent?.trim() || t("notecard.task", { number }),
+      );
     }
   });
   useLayoutEffect(() => {
@@ -147,7 +166,14 @@ export function NoteBody({
     const frame = el?.parentElement;
     if (!clamp || !el || !frame) return;
     const check = () =>
-      setOverflows(el.offsetHeight > frame.clientHeight + 1 || expanded);
+      setOverflows(
+        expanded ||
+          el.offsetHeight > frame.clientHeight + 1 ||
+          [...el.querySelectorAll(":scope > p")].some(
+            (p) => p.scrollHeight > p.clientHeight + 1,
+          ),
+      );
+
     check();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(check);
@@ -202,6 +228,15 @@ export function NoteBody({
       {renderTitle?.(title)}
       <div
         className="clamp"
+        onFocus={(event) => {
+          if (!expanded && overflows) {
+            const target = event.target;
+            setExpanded(true);
+            requestAnimationFrame(() =>
+              target.scrollIntoView?.({ block: "nearest" }),
+            );
+          }
+        }}
         data-clamped={!expanded || undefined}
         data-overflow={(overflows && !expanded) || undefined}
       >
@@ -403,6 +438,7 @@ export const NoteCard = memo(function NoteCard({
     <article
       ref={article}
       className={"entry" + (queued ? " queued" : "")}
+      data-machine={note.machine || undefined}
       data-note-id={queued ? undefined : note.id}
       aria-busy={queued || undefined}
     >

@@ -144,6 +144,15 @@ internal fun DecisionManager(model: SpuntoViewModel, noteId: String?, onDetail: 
                 }
                 more?.let { TextButton(onClick = { outcomeCursor = it }) { Text(stringResource(R.string.decision_more_outcomes)) } }
                 TextButton(onClick = { onEdit(noteId) }) { Text(stringResource(R.string.decision_edit_original)) }
+                val watch = components.firstOrNull {
+                    (it["args"] as? JsonObject)?.string("operation") == "watch"
+                }
+                watch?.let { action ->
+                    val args = action["args"] as? JsonObject ?: return@let
+                    TextButton(enabled = !running, onClick = { openDetailAction("journal", args) }) {
+                        Text(action.string("title"))
+                    }
+                }
                 val schedule = components.mapNotNull { it["args"] as? JsonObject }.firstOrNull { it.string("operation") == "schedule" }
                 schedule?.let {
                     TextButton(enabled = !running, onClick = { openDetailAction("journal", it) }) {

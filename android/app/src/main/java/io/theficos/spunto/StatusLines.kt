@@ -35,8 +35,8 @@ import kotlinx.coroutines.delay
     Text(resources.getString(if(pending>0) R.string.workspace_queued_edits else R.string.workspace_read_only),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
     if(nav.route=="timeline") TextButton(onClick={context.startActivity(localCaptureIntent(context))},modifier=Modifier.heightIn(min=48.dp)) {Text(resources.getString(R.string.workspace_write_on_phone))}
    }
-   conflict!=null -> StatusLine(resources.getString(R.string.settings_edited_on_two_devices_both_versions_are),resources.getString(R.string.settings_compare),warn=true) {nav.open("note:${conflict.id}")}
-   review!=null -> StatusLine(resources.getQuantityString(R.plurals.settings_refused_notes,refused.size,refused.size),resources.getString(R.string.settings_review),warn=true) {nav.open("note:$review")}
+   conflict!=null -> StatusLine(resources.getString(R.string.settings_edited_on_two_devices_both_versions_are),resources.getString(R.string.settings_compare),warn=true) {nav.open("repairs")}
+   review!=null -> StatusLine(resources.getQuantityString(R.plurals.settings_refused_notes,refused.size,refused.size),resources.getString(R.string.settings_review),warn=true) {nav.open("repairs")}
    auth!=null && !connected -> StatusLine(resources.getString(R.string.settings_offline_notes_stay_on_this_phone))
    auth!=null && sync is SyncStatus.Waiting && pending==0 -> StatusLine(syncSummary(resources,sync,0,connected,null),resources.getString(R.string.settings_sync)) {model.synchronize()}
    auth!=null && (backlog || sync is SyncStatus.Waiting) && pending>0 -> SyncStatusNotice(pending,sync is SyncStatus.Waiting) {model.synchronize()}

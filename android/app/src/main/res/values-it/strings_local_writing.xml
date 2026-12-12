@@ -1,0 +1,20 @@
+<resources>
+    <string name="local_save_query">Salva ricerca</string>
+    <string name="local_saved_queries">Ricerche salvate</string>
+    <string name="local_query_name">Dai un nome alla ricerca</string>
+    <string name="local_open_note">Queste impostazioni si applicano alle note aperte. Le anteprime restano compatte.</string>
+    <string name="local_words">Suggerisci la parola successiva sul telefono</string>
+    <string name="local_words_detail">Sperimentale. Impara frasi ricorrenti dalle note personali recenti nella lingua scelta. Esclude le note private. Non invia nulla.</string>
+    <string name="local_reset">Disattiva e dimentica gli esempi precedenti</string>
+    <string name="local_plugin_find">Cerca un plugin per nome o funzione</string>
+    <string name="local_no_plugin">Nessun plugin corrispondente</string>
+    <string name="local_viewer">Accesso in sola lettura in questo spazio</string>
+    <string name="local_desk">Modifica la scrivania online. Salva e sincronizza una copia privata per leggerla offline.</string>
+    <string name="local_commands">Questi comandi richiedono una connessione. Le note sincronizzate sono disponibili offline.</string>
+    <string name="local_shared">Condivise con me</string>
+    <string name="local_shared_hint">Apri online nel browser. Accedi per vedere le singole note.</string>
+    <string name="local_temporary">Ricerca temporanea</string>
+    <string name="local_temporary_hint">Non salvare nelle ricerche recenti. Le ricerche online arrivano comunque al server.</string>
+    <string name="local_source">Codice sorgente</string>
+    <string name="local_license">Licenza e avvisi</string>
+</resources>

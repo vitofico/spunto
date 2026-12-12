@@ -7,6 +7,8 @@ import io.theficos.spunto.data.sync.*
 import io.theficos.spunto.core.plugins.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
@@ -77,18 +79,29 @@ class ReplicaContainer internal constructor(val context:Context,val replicaId:St
  val manifest=if(publishesPlugins) ManifestCache(context,namespace=if(replicaId=="legacy") "" else replicaId)
   else ManifestCache(context,publications=PluginPublicationFence(),namespace="device-capture")
  val preferences=context.getSharedPreferences(if(replicaId=="legacy") "appearance" else "appearance-$replicaId",Context.MODE_PRIVATE)
+ internal val hiddenSlipKey=MutableStateFlow(preferences.getString("slip-hidden","").orEmpty())
+ internal fun dismissSlip(id:String) {
+  hiddenSlipKey.value="${java.time.LocalDate.now()}/$id"
+  preferences.edit().putString("slip-hidden",hiddenSlipKey.value).apply()
+ }
+ internal val slips by lazy {repository.observeSlips().stateIn(scope,SharingStarted.WhileSubscribed(5000),SlipSnapshot(emptyList(),emptyList()))}
  init {
   if(publishesPlugins) scope.launch {
+   launch {
+    io.theficos.spunto.plugins.dictation.DeviceSpeechPreferences(context).settings.collect {settings ->
+     manifest.withCurrentPublication {publishCaptureShortcuts(settings)}
+    }
+   }
    var previous:String?="initial"
-   combine(repository.notes,repository.outputs(),database.dao().observeState(),auth.config,appLock.state) {notes,outputs,state,config,_ -> Pair(Triple(notes,outputs,state),config)}.collect {(replica,config) ->
-    val (notes,outputs,_)=replica
+   combine(slips,hiddenSlipKey,database.dao().observeState(),auth.config,appLock.state) {snapshot,hidden,_,config,_ -> Triple(snapshot,hidden,config)}.collect {(snapshot,hidden,config) ->
+    val (outputs,notes)=snapshot
     val committed=readCommittedPluginPublication(repository,config) {auth.config.first()}
     manifest.withCaptureSurfacePublication(notes,outputs,updateManifest={
      if(committed!=null) {
       val raw=manifest.value.toString()
-      if(raw!=previous) {io.theficos.spunto.plugins.quickcapture.CaptureSurfaces.apply(context,manifest.enabled("quick-capture"),manifest.enabled("dictation"));if(!manifest.enabled("dictation")) context.getSystemService(android.content.pm.ShortcutManager::class.java).removeDynamicShortcuts(listOf("dictate"));previous=raw}
+      if(raw!=previous) {refreshCaptureShortcuts();previous=raw}
      }
-    },cacheSlip={id,text,writtenAt ->io.theficos.spunto.plugins.quickcapture.CaptureSurfaces.cacheSlip(context,id,text,writtenAt)})
+    },cacheSlip={id,text,writtenAt ->io.theficos.spunto.plugins.quickcapture.CaptureSurfaces.cacheSlip(context,id,text,writtenAt)},hidden=hidden)
    }
   }
  }

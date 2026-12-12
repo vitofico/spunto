@@ -194,6 +194,8 @@ provider's separate policy.
 
 ### Monthly AI allowances
 
+The table gives the server defaults. The [optional account resolver](account-policy-and-lifecycle.md#optional-allowance-resolver) can replace them and add daily limits. For example, if the default Ask limit is 20 and a shared space owner has a valid limit of 5, a member’s question counts toward the owner’s 5. Once that policy expires, a failed refresh falls back to 20 with existing usage still counted. A configured daily cap can stop calls sooner.
+
 Every AI call in a space counts against the space owner's account before it joins
 a provider queue, so creating more spaces never adds allowance, and members of a
 shared space use its owner's allowance. Each action has its own counter, renewed
@@ -208,7 +210,7 @@ on the first of each month in UTC:
 | `transcribe` | One transcription | 10 | 100 |
 | `embed` | One embedding request for search | unlimited | unlimited |
 
-`SPUNTO_AI_QUOTA_PLAN` picks the tier every account gets: `free` when unset,
+`SPUNTO_AI_QUOTA_PLAN` picks the default tier: `free` when unset,
 `paid`, or `unlimited`, which still counts. `SPUNTO_AI_QUOTA_LIMITS` overrides
 single actions with a JSON object, where `null` means unlimited:
 
@@ -282,6 +284,9 @@ merge workspaces or perform an automatic production rollback.
 
 ## Verification and limits
 
+Run `scripts/check-ci postgres` with Docker and uv for a fresh loopback PostgreSQL 18 instance, operator migration, restricted roles and the full hosted server suite. The command prints the retained JUnit path and stops its disposable container on exit. To exercise a real two-session share as well, install the pinned web dependencies and Chromium, then use `SPUNTO_HOSTED_BROWSER=1 scripts/check-ci postgres`. The accounts and notes exist only in the temporary fixture.
+
+
 Server CI runs SQLite regressions plus real PostgreSQL/pgvector 18 contracts,
 signed synthetic OIDC cases, hosted HTTP authorization, lossless import and scoped
 snapshot restore. The PostgreSQL job creates separate least-privileged fixture
@@ -297,7 +302,7 @@ server authorization. Cloud CI checks HTTP contracts, lint, locked dependencies,
 secrets, the hardened image and known image vulnerabilities. A CI definition is
 not a receipt of a successful hosted run, deployment or physical-device check.
 
-Billing, per-account plans (one allowance tier applies to the whole server),
+Built-in billing,
 anonymous publishing, CRDTs, SCIM and back-channel logout are absent. An IdP logout/deletion alone does not revoke an existing
 application session. Operators must revoke application credentials separately;
 full application-account suspension/deletion and retention policies need an

@@ -92,7 +92,12 @@ class NativeNavigationTest {
   val revised="$draft\n\nExpanded edit"
   val yesterday=LocalDate.now().minusDays(1).atTime(12,0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
   val now=System.currentTimeMillis()
-  val notes=List(20) {index ->
+  val retained=androidx.test.platform.app.InstrumentationRegistry.getArguments()
+   .getString("spuntoRetainedDates")=="true"
+  val prior=if(retained) List(25) {index ->
+   Note(uuidV7(),"Retained date row $index",createdAt=(if(index<13) now else yesterday)-100-index)
+  } else emptyList()
+  val notes=prior+List(20) {index ->
    Note(uuidV7(),"# $fixture $index\n\nNotebook excerpt",createdAt=(if(index<10) now else yesterday)-index)
   }
   val inserted=mutableListOf<String>()
@@ -111,7 +116,17 @@ class NativeNavigationTest {
    }
    waitForCapture()
    homeTitle()
-   compose.waitUntil(10_000) {compose.onAllNodesWithText("Notebook excerpt",substring=true).fetchSemanticsNodes().isNotEmpty()}
+   fun scrollToFixture(index:Int) {
+    val target=hasContentDescription("$fixture $index",substring=true)
+    feed.performScrollToNode(target)
+    compose.waitForIdle()
+    compose.onNode(target).assertIsDisplayed()
+   }
+   // Wait for Room's first page before measuring the initially open dock. Scrolling
+   // while this first page is still loading could minimize it before the test starts.
+   compose.waitUntil(10_000) {
+    compose.onAllNodesWithContentDescription("$fixture 0",substring=true).fetchSemanticsNodes().isNotEmpty()
+   }
    val feedBounds=feed.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
    val dockBounds=dock.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
    val gutter=with(compose.density) {SpuntoSpacing.s12.roundToPx()}
@@ -121,7 +136,7 @@ class NativeNavigationTest {
    editor.performTextReplacement(draft)
    closeSoftKeyboard()
    waitForKeyboard(false)
-   feed.performScrollToIndex(4)
+   scrollToFixture(9)
    waitForPencil()
    pencil.assert(
     SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,"Draft available"),
@@ -159,11 +174,19 @@ class NativeNavigationTest {
    waitForCapture(revised)
    editor.assertTextEquals(revised)
    assertDraft(revised)
-   feed.performScrollToIndex(19)
+   scrollToFixture(18)
    waitForPencil()
+   compose.waitForIdle()
    val yesterdayDate=compose.onNode(hasTestTag("notebook-date-header") and hasContentDescription("Yesterday"))
     .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-   assertEquals("The next date takes the same pinned position",visibleDate.top,yesterdayDate.top,1f)
+   val fixtureIndex=Regex(Regex.escape(fixture)+" ([0-9]+)")
+   val visible=compose.onAllNodesWithContentDescription(fixture,substring=true).fetchSemanticsNodes().mapNotNull {node ->
+    fixtureIndex.find(node.config[SemanticsProperties.ContentDescription].joinToString())?.groupValues?.get(1)
+   }
+   val dates=compose.onAllNodesWithTag("notebook-date-header").fetchSemanticsNodes().map {
+    it.config[SemanticsProperties.ContentDescription] to it.boundsInRoot
+   }
+   assertEquals("Expected a pinned date. Entries $visible, headers $dates, today $visibleDate, yesterday $yesterdayDate",visibleDate.top,yesterdayDate.top,1f)
   } finally {
    try {authority.restoreCaptureDraft(original) {compose.activityRule.scenario.close()}}
    finally {

@@ -20,7 +20,7 @@ import kotlinx.serialization.json.*
  val locale=LocalConfiguration.current.locales[0]
  fun label(choice:JsonElement):String {
   val value=choice.jsonPrimitive.content
-  return choiceLabel?.invoke(choice) ?: if(language && value in setOf("en","it")) Locale.forLanguageTag(value).getDisplayLanguage(locale).replaceFirstChar {it.titlecase(locale)} else value
+  return choiceLabel?.invoke(choice) ?: if(language && value in setOf("en","it","fr","de","es")) Locale.forLanguageTag(value).getDisplayLanguage(locale).replaceFirstChar {it.titlecase(locale)} else value
  }
  if(choices.size<=5 && choices.all {it.jsonPrimitive.content.length<=32}) {
   Column {Text(title);FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {

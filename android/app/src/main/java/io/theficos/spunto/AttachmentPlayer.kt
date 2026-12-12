@@ -147,7 +147,7 @@ internal class RecordingPlayback(context:Context,focusFactory:((()->Unit)->Audio
   Column(Modifier.fillMaxWidth().padding(SpuntoSpacing.s12),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s4)) {
    Text(label ?: context.getString(R.string.core_recording),style=MaterialTheme.typography.labelLarge)
    RecordingPlaybackControls(playing,load.loading || preparing,elapsed,duration,{play()},{loader.stop()})
-   attachment?.let {item ->Text(when(item.status) {"local-only"->context.getString(R.string.core_recording_kept);"uploaded"->context.getString(R.string.core_recording_saved);"paused"->context.getString(R.string.core_recording_paused);"failed"->context.getString(R.string.core_recording_upload_failed);"uploading"->context.getString(R.string.core_recording_uploading);else->context.getString(R.string.core_recording_waiting)},style=MaterialTheme.typography.bodySmall)}
+   attachment?.let {item ->Text(when(item.status) {"local-only"->context.getString(R.string.core_recording_kept);"uploaded"->context.getString(R.string.core_recording_saved);"paused"->context.getString(R.string.core_recording_paused);"failed","refused"->context.getString(R.string.core_recording_upload_failed);"uploading"->context.getString(R.string.core_recording_uploading);else->context.getString(R.string.core_recording_waiting)},style=MaterialTheme.typography.bodySmall)}
    if(error.isNotEmpty()) Text(error,style=MaterialTheme.typography.bodySmall)
   }
  }

@@ -13,6 +13,10 @@ export function caseFold(text: string) {
         ]!,
     );
 }
+export function labelKey(path: string) {
+  return caseFold(path.normalize("NFC"));
+}
+
 export function fold(text: string) {
   return caseFold(text.normalize("NFKD").replace(/\p{M}/gu, ""));
 }

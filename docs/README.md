@@ -10,6 +10,11 @@ Completed milestones and remaining delivery/physical-phone gates are recorded in
 
 | File | What it is |
 |---|---|
+| [Android local transfer](android-local-library.md) | Export and restore a phone library without a server |
+| [Portable transfer parts](development/2026-12-11-transfer-parts.md) | Split a complete server export for resumable import |
+| [Recovery checks](development/recovery-acceptance.md) | Run synthetic recovery, Android rollback and hosted browser checks |
+| [Sync retention](development/sync-retention.md) | Understand long-offline device operation and deletion records |
+| [Type checks](development/type-checking.md) | Reproduce the server sync and store diagnostic check |
 | `api.md` | REST, device sync, attachments, plugin management and MCP access |
 | `hosted.md` | Multi-account/password/optional SSO behavior, spaces and note grants, PostgreSQL operation and current limits |
 | `decisions/2026-10-18-multi-user.md` | Approved revision to the original single-owner/SQLite-only design |

@@ -1,4 +1,5 @@
-import { useRef, type RefObject } from "react";
+import { record } from "./vocabularyData";
+import { useMemo, useRef, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, safeError, useBrowserOnline } from "../lib";
 import { t } from "../lib/i18n";
@@ -8,7 +9,16 @@ import CommandResult from "./CommandResult";
 
 const statsOrigin = { plugin: "library-stats", command: "summary" };
 
-function LibraryStats({ owner }: { owner: string }) {
+type Destination = "active-pinned" | "active-unlabeled";
+type OpenView = (view: Destination) => void;
+
+function LibraryStats({
+  owner,
+  openView,
+}: {
+  owner: string;
+  openView?: OpenView;
+}) {
   const online = useBrowserOnline();
   const summary = useQuery({
     queryKey: ["library-stats", owner, "summary"],
@@ -19,6 +29,31 @@ function LibraryStats({ owner }: { owner: string }) {
     retry: false,
     refetchOnWindowFocus: false,
   });
+  const data = summary.data;
+  const destinations =
+    record(data) && record(data.destinations) ? data.destinations : undefined;
+  const items =
+    record(data) && destinations && Array.isArray(data.items)
+      ? data.items
+      : undefined;
+  const value = useMemo(
+    () => (items && record(data) ? { ui: data.ui, items } : data),
+    [data, items],
+  );
+  const renderText = (item: unknown) => {
+    if (!openView || !items || !destinations || !record(item)) return;
+    const index = items.indexOf(item);
+    const destination = destinations[index];
+    if (
+      (index === 2 && destination === "active-unlabeled") ||
+      (index === 3 && destination === "active-pinned")
+    )
+      return (
+        <button className="link-button" onClick={() => openView(destination)}>
+          {String(item.text)}
+        </button>
+      );
+  };
   return (
     <div className="palette-group">
       {!online ? (
@@ -35,7 +70,11 @@ function LibraryStats({ owner }: { owner: string }) {
       ) : summary.isPending ? (
         <p role="status">{t("plugins.running")}</p>
       ) : (
-        <CommandResult value={summary.data} origin={statsOrigin} />
+        <CommandResult
+          value={value}
+          origin={statsOrigin}
+          renderText={renderText}
+        />
       )}
     </div>
   );
@@ -43,10 +82,12 @@ function LibraryStats({ owner }: { owner: string }) {
 
 export default function LibraryDialog({
   owner,
+  openView,
   onClose,
   restoreFocus,
 }: {
   owner: string;
+  openView?: OpenView;
   onClose: () => void;
   restoreFocus: RefObject<HTMLElement | null>;
 }) {
@@ -78,7 +119,7 @@ export default function LibraryDialog({
             <Icon name="close" />
           </button>
         </header>
-        <LibraryStats owner={owner} />
+        <LibraryStats owner={owner} openView={openView} />
       </section>
     </div>
   );

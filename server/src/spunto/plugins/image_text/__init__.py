@@ -3,13 +3,13 @@
 from pydantic import Field
 
 from spunto.ai.output import Output
+from spunto.core.tool_inputs import IMAGE_MIMES as MIMES
 from spunto.host import Ctx, Plugin
 from spunto.host.language import tr
 from spunto.host.vocabulary import success_feedback
 from spunto.plugins._capture import bounded, current, identity, markdown, markdown_output, text
 
 plugin = Plugin("image-text")
-MIMES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 
 
 class ImageText(Output):

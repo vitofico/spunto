@@ -349,6 +349,9 @@ export function AppearancePanel() {
       <p className={styles.facts}>
         {t("appearancepanel.mode_reading_face_and_text_size_apply_to")}
       </p>
+      <p className="note-body">
+        {t("appearancepanel.leave_room_for_the_next_thought")}
+      </p>
       {(save.error ?? query.error) && (
         <p className="error" role="alert">
           {(save.error ?? query.error)?.message}

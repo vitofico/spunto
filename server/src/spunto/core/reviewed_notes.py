@@ -175,7 +175,7 @@ async def transact(ctx, action_id, action, *, stage, check):
                 }
             result["applied_at"] = ctx.clock()
             await conn.execute(
-                "INSERT INTO applied_op VALUES (?,?,?,?)",
+                "INSERT INTO applied_op(credential_id,op_id,result,applied_at) VALUES (?,?,?,?)",
                 (ctx.principal.id, keys[int(undo)], json.dumps(result), ctx.clock()),
             )
         authorize(ctx)

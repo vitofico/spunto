@@ -26,8 +26,8 @@ def text(value):
     return {"type": "text", "text": value}
 
 
-def command(name, title, **args):
-    return {"type": "command", "id": name, "title": title, "args": args}
+def command(name, label, **args):
+    return {"type": "command", "id": name, "title": label, "args": args}
 
 
 def output(*items):
@@ -81,7 +81,7 @@ def source(note):
     }
 
 
-async def provenance(ctx, pack, *, owner_labels=False):
+async def provenance(ctx, pack, *, owner_labels=False, reads=None):
     principal = ctx.principal
     restricted = principal is not None and not principal.owner
     if restricted and pack["private"] and not principal.private_ok:
@@ -96,19 +96,38 @@ async def provenance(ctx, pack, *, owner_labels=False):
         ):
             return None
         proof = pack.get("intro_citations", {}).get(baseline["id"])
-        note = (
-            await ctx.notes.evidence(baseline["id"])
-            if proof
-            else await ctx.notes.get(baseline["id"])
-        )
+        lookup = (baseline["id"], bool(proof))
+        if reads is not None and lookup in reads:
+            note = reads[lookup]
+        else:
+            note = await (ctx.notes.evidence if proof else ctx.notes.get)(baseline["id"])
+            if reads is not None:
+                # The list only needs metadata, never hold an entire page of note bodies.
+                reads[lookup] = (
+                    {
+                        **source(note),
+                        "origin": note["origin"],
+                        "evidence_fingerprint": note.get("evidence_fingerprint"),
+                    }
+                    if note
+                    else None
+                )
         if note is None:
             if restricted:
                 return None
             result.append({**baseline, "current_version": None, "status": "unavailable"})
         else:
-            changed = source(note) != baseline or (
-                proof is not None and note["evidence_fingerprint"] != proof
-            )
+            reasons = []
+            if note["version"] != baseline["version"]:
+                reasons.append("version")
+            if (
+                bool(note["private"]) != baseline["private"]
+                or (note["origin"] == "external") != baseline["external"]
+            ):
+                reasons.append("eligibility")
+            if proof is not None and note["evidence_fingerprint"] != proof:
+                reasons.append("evidence")
+            changed = bool(reasons)
             result.append(
                 {
                     **baseline,
@@ -123,6 +142,7 @@ async def provenance(ctx, pack, *, owner_labels=False):
                 # never include live source titles or excerpts.
                 title = re.sub(r"[\[\]\\`*_<>&]", "", re.sub(r"\s+", " ", note.get("title") or ""))
                 result[-1]["display_title"] = title.strip()[:60]
+                result[-1]["change_reasons"] = reasons
                 result[-1]["ai_eligible"] = (
                     not note["private"]
                     and note["origin"] != "external"
@@ -726,6 +746,7 @@ async def sources(
     pack_id: str,
     expected_revision: int,
     query: str = "",
+    cursor: str | None = None,
     add: str = NONE,
     remove: str = NONE,
     refresh: bool = False,
@@ -839,10 +860,10 @@ async def sources(
         if picker:
             return await render_sources(ctx, pack_id, new, picker=True)
         return await render(ctx, pack_id)
-    return await render_sources(ctx, pack_id, old, query=query, picker=picker)
+    return await render_sources(ctx, pack_id, old, query=query, picker=picker, cursor=cursor)
 
 
-async def render_sources(ctx, pack_id, data, *, query="", picker=False):
+async def render_sources(ctx, pack_id, data, *, query="", picker=False, cursor=None):
     selected = data["sources"]
     states = await provenance(ctx, data)
     removal_captions = []
@@ -901,17 +922,32 @@ async def render_sources(ctx, pack_id, data, *, query="", picker=False):
             *continue_action,
             back,
         )
-    hits = (
-        (await ctx.notes.search(query, limit=5, mode="keyword"))["hits"]
+    page = (
+        await ctx.notes.search(query, limit=5, mode="keyword", cursor=cursor)
         if query
-        else (await ctx.notes.query(limit=5, machine=True))["notes"]
+        else await ctx.notes.query(limit=5, machine=True, cursor=cursor)
+    )
+    hits = page["hits"] if query else page["notes"]
+    next_matches = (
+        [
+            command(
+                "sources",
+                tr("Next source matches"),
+                pack_id=pack_id,
+                expected_revision=data["revision"],
+                query=query,
+                cursor=page["next_cursor"],
+            )
+        ]
+        if page["next_cursor"]
+        else []
     )
     candidates = [note for note in hits if note["id"] not in {item["id"] for item in selected}]
     return output(
         text(
             tr(
                 "Search or browse notes, then choose one source action. "
-                "Up to five matches are shown; refine the search for more. "
+                "Browse the next matches or refine the search. "
                 "Refresh acknowledges revisions without rewriting your brief "
                 "or clearing classifications."
             )
@@ -945,6 +981,7 @@ async def render_sources(ctx, pack_id, data, *, query="", picker=False):
             }
         ),
         *continue_action,
+        *next_matches,
         back,
     )
 
@@ -958,10 +995,11 @@ async def list_packs(ctx: Ctx, cursor: str | None = None) -> dict:
     async with asyncio.timeout(5):
         while len(result) < 11:
             page = await ctx.storage.records.list(COLLECTION, limit=50, after=after)
+            reads = {}
             for row in page:
                 if row["data"].get("deleted") or row["data"].get("draft"):
                     continue
-                states = await provenance(ctx, row["data"])
+                states = await provenance(ctx, row["data"], reads=reads)
                 if states is not None:
                     result.append(
                         {

@@ -83,3 +83,41 @@ it("loads library stats only on request and renders them through the existing re
   expect(note).not.toHaveBeenCalled();
   client.clear();
 });
+
+it("links only the recognized active counts in a server summary", async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  client.setQueryData(["manifest"], { plugins: [] });
+  vi.spyOn(api, "command").mockResolvedValue({
+    ui: 1,
+    items: ["Saved", "Recent", "Without labels", "Pinned", "Tasks"].map(
+      (text) => ({ type: "text", text }),
+    ),
+    destinations: {
+      0: "active-pinned",
+      2: "active-unlabeled",
+      3: "active-pinned",
+      4: "other",
+    },
+  });
+  const openView = vi.fn();
+  render(
+    <QueryClientProvider client={client}>
+      <LibraryDialog
+        owner="test-owner"
+        openView={openView}
+        onClose={() => {}}
+        restoreFocus={{ current: null }}
+      />
+    </QueryClientProvider>,
+  );
+  (await screen.findByRole("button", { name: "Without labels" })).click();
+  screen.getByRole("button", { name: "Pinned" }).click();
+  expect(openView.mock.calls).toEqual([
+    ["active-unlabeled"],
+    ["active-pinned"],
+  ]);
+  expect(screen.queryByRole("button", { name: /^Saved$|^Tasks$/ })).toBeNull();
+  client.clear();
+});

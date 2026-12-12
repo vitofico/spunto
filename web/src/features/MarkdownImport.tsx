@@ -15,7 +15,15 @@ type SourceFormat = "markdown" | keyof typeof namedSources;
 
 type Preview = {
   archive_id: string;
+  report_url?: string;
   report: {
+    files?: {
+      file: string;
+      note_id: string;
+      outcome: string;
+      problems: { reason: string; target?: string }[];
+    }[];
+    files_truncated?: boolean;
     notes: number;
     attachments: number;
     attachment_bytes: number;
@@ -170,6 +178,42 @@ export function MarkdownImport() {
                 count: preview.report.missing_links,
               })}
             </p>
+          )}
+          {preview.report.files && (
+            <details>
+              <summary>{t("import.file_report")}</summary>
+              {preview.report.files_truncated && <p>{t("import.truncated")}</p>}
+              <ul>
+                {preview.report.files.map((file, index) => (
+                  <li key={index}>
+                    <strong>{file.file}</strong> · {t(`import.${file.outcome}`)}
+                    {file.problems.map((problem, at) => (
+                      <p key={at}>
+                        {t(`import.${problem.reason}`)}
+                        {problem.target ? `: ${problem.target}` : ""}
+                      </p>
+                    ))}
+                  </li>
+                ))}
+              </ul>
+              <button
+                className="button"
+                onClick={() => {
+                  const blob = new Blob(
+                    [JSON.stringify(preview.report, null, 2)],
+                    { type: "application/json" },
+                  );
+                  const url = URL.createObjectURL(blob);
+                  const link = document.createElement("a");
+                  link.href = url;
+                  link.download = "spunto-import-preview.json";
+                  link.click();
+                  setTimeout(() => URL.revokeObjectURL(url), 1000);
+                }}
+              >
+                {t("import.download_report")}
+              </button>
+            </details>
           )}
           <button
             className="primary"

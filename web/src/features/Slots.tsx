@@ -13,6 +13,9 @@ import {
   useRef,
   useState,
   type ReactNode,
+  useId,
+  useLayoutEffect,
+  type RefObject,
 } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
@@ -226,15 +229,28 @@ export type NoteToolView = {
 };
 
 export const noteToolKey = (tool: CommandChoice) => `${tool.plugin}/${tool.id}`;
+interface SlashOwner {
+  editor: RefObject<HTMLTextAreaElement | null>;
+  dismiss: () => void;
+}
 export function SlashCommands({
   query = "",
   onChoose,
+  owner,
 }: {
+  owner?: SlashOwner;
   query: string;
   onChoose: (choice: CommandChoice) => void;
 }) {
   useLanguage();
-  return <PluginCommands query={query} where="slash" onChoose={onChoose} />;
+  return (
+    <PluginCommands
+      query={query}
+      where="slash"
+      slashOwner={owner}
+      onChoose={onChoose}
+    />
+  );
 }
 export function PaletteCommands({
   query = "",
@@ -419,6 +435,7 @@ export function PluginCommands({
   note,
   pluginId,
   settingsCommand,
+  slashOwner,
   onChoose,
   onResult,
   onOpenNote,
@@ -433,6 +450,7 @@ export function PluginCommands({
   note?: NoteDetail;
   pluginId?: string;
   settingsCommand?: string;
+  slashOwner?: SlashOwner;
   onChoose?: (choice: CommandChoice) => void;
   onResult?: (value: unknown, origin: CommandOrigin) => void;
   onOpenNote?: () => void;
@@ -655,31 +673,42 @@ export function PluginCommands({
     } else command.mutate(c);
   };
   useEffect(() => setActive(0), [query]);
-  // The slash menu is driven from the editor: arrows move, Enter runs the highlighted command.
-  useEffect(() => {
-    if (!slash || !commands.length) return;
+  const slashId = useId();
+  // Only the owning editor can move or invoke a slash command.
+  useLayoutEffect(() => {
+    const field = slashOwner?.editor.current;
+    if (!slash || !commands.length || !field || !slashOwner) return;
+    field.setAttribute("aria-controls", slashId);
+    field.setAttribute("aria-activedescendant", slashId + "-" + highlighted);
     const key = (e: KeyboardEvent) => {
       if (
-        !(e.target instanceof HTMLTextAreaElement) ||
         e.isComposing ||
+        e.keyCode === 229 ||
         e.metaKey ||
         e.ctrlKey ||
         e.altKey ||
         e.shiftKey ||
-        !["ArrowDown", "ArrowUp", "Enter"].includes(e.key)
+        !["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(e.key)
       )
         return;
       e.preventDefault();
       e.stopPropagation();
-      if (e.key === "Enter") choose(commands[highlighted]);
+      if (e.key === "Escape") slashOwner.dismiss();
+      else if (e.key === "Enter") choose(commands[highlighted]);
       else
         setActive(
           (highlighted + (e.key === "ArrowDown" ? 1 : commands.length - 1)) %
             commands.length,
         );
     };
-    document.addEventListener("keydown", key, true);
-    return () => document.removeEventListener("keydown", key, true);
+    field.addEventListener("keydown", key);
+    return () => {
+      field.removeEventListener("keydown", key);
+      if (field.getAttribute("aria-controls") === slashId) {
+        field.removeAttribute("aria-controls");
+        field.removeAttribute("aria-activedescendant");
+      }
+    };
   });
   const openNote = () => {
     setResult(null);
@@ -718,6 +747,7 @@ export function PluginCommands({
                 ? styles.noteCommandGrid
                 : undefined
         }
+        id={slash ? slashId : undefined}
         role={slash ? "listbox" : undefined}
         aria-label={slash ? t("slots.commands") : undefined}
       >
@@ -732,6 +762,8 @@ export function PluginCommands({
             }
             key={noteToolKey(c)}
             data-command-key={noteToolKey(c)}
+            id={slash ? slashId + "-" + index : undefined}
+            tabIndex={slash ? -1 : undefined}
             role={slash ? "option" : undefined}
             aria-selected={slash ? index === highlighted : undefined}
             disabled={command.isPending}

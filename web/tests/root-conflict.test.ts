@@ -47,12 +47,22 @@ it("reviewing a conflict preserves later typing and resumes saves with the revie
   expect(recovered.resumeReviewed(note("remote", 4))).toBe(true);
   expect(recovered.getSnapshot().body).toBe("later local typing");
   await recovered.save();
-  expect(update).toHaveBeenLastCalledWith("original", "later local typing", 4);
+  expect(update).toHaveBeenLastCalledWith(
+    "original",
+    "later local typing",
+    4,
+    expect.any(String),
+  );
   expect(recovered.getSnapshot().conflict).toBeNull();
   expect(store.getItem("draft")).toBeNull();
   recovered.setBody("another edit");
   await recovered.save();
-  expect(update).toHaveBeenLastCalledWith("original", "another edit", 5);
+  expect(update).toHaveBeenLastCalledWith(
+    "original",
+    "another edit",
+    5,
+    expect.any(String),
+  );
 });
 
 it("a merged acknowledgement preserves newer text until it has been explicitly reviewed", async () => {

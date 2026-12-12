@@ -571,3 +571,25 @@ it("opens Review from a manual label check with a legacy enabled manifest", asyn
   ).toBe("/review");
   expect(api.command).toHaveBeenCalledWith("label-gardener", "review-now", {});
 });
+
+it("filters disabled plugins by description without changing any switch", async () => {
+  const examples = Array.from({ length: 25 }, (_, i) => ({
+    ...installed,
+    id: "synthetic-" + i,
+    name: "Tool " + i,
+    description: i === 13 ? "Combine your thoughts" : "Review a note",
+    origin: "operator" as const,
+  }));
+  vi.mocked(api.catalog).mockResolvedValue(catalog(examples));
+  renderPage("plugins");
+  const find = await screen.findByRole("searchbox", {
+    name: "Find plugins by name or description",
+  });
+  await screen.findByText("Tool 13");
+  fireEvent.change(find, { target: { value: "  COMBINE " } });
+  expect(screen.getByText("Tool 13")).toBeTruthy();
+  expect(screen.queryByText("Tool 14")).toBeNull();
+  fireEvent.change(find, { target: { value: "" } });
+  expect(screen.getByText("Tool 14")).toBeTruthy();
+  expect(api.enablePlugin).not.toHaveBeenCalled();
+});

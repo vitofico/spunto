@@ -140,23 +140,6 @@ def verify_prepared_commit(root, base, android_tag, env):
                 "A server-only release must preserve the identical tested tree."
             )
         return head
-    changed = output(
-        root, "diff-tree", "--no-commit-id", "--name-only", "-r", head, env=env
-    ).splitlines()
-    if set(changed) != {PROPERTIES, RECIPE}:
-        raise PromotionError("Only the Android and F-Droid version files may change.")
-    for line in output(
-        root, "diff", "--raw", "--no-abbrev", base, head, "--", env=env
-    ).splitlines():
-        fields = line.split("\t", 1)[0].split()
-        if (
-            fields[0] != ":" + fields[1]
-            or fields[1] not in ("100644", "100755")
-            or fields[-1] != "M"
-        ):
-            raise PromotionError(
-                "Release preparation must preserve regular file modes."
-            )
     before = git(root, "show", f"{base}:{PROPERTIES}", env=env).stdout.decode()
     after = git(root, "show", f"{head}:{PROPERTIES}", env=env).stdout.decode()
     old_name = re.findall(r"(?m)^spuntoVersionName=([^\r\n]+)\r?$", before)
@@ -169,6 +152,33 @@ def verify_prepared_commit(root, base, android_tag, env):
     code = str(int(old_code[0]) + 1)
     if int(code) > 2_100_000_000:
         raise PromotionError("The Android version code exceeds its supported range.")
+    # Permit exactly the two version edits and optional byte-identical store note moves.
+    expected = {PROPERTIES, RECIPE}
+    notes = [f"fastlane/metadata/android/{lang}/changelogs" for lang in ("en-US", "it-IT")]
+    if output(root, "ls-tree", "-r", "--name-only", base, "--",
+              *(f"{folder}/pending.txt" for folder in notes), env=env):
+        for folder in notes:
+            source, target = f"{folder}/pending.txt", f"{folder}/{code}.txt"
+            old = output(root, "ls-tree", base, "--", source, env=env).split("\t")[0]
+            new = output(root, "ls-tree", head, "--", target, env=env).split("\t")[0]
+            if (not old.startswith("100644 blob ") or old != new
+                    or output(root, "ls-tree", base, "--", target, env=env)
+                    or output(root, "ls-tree", head, "--", source, env=env)):
+                raise PromotionError("Store notes must be exact moves to a new version code.")
+            expected.update((source, target))
+    changed = output(root, "diff", "--no-renames", "--name-only", base, head, env=env)
+    if set(changed.splitlines()) != expected:
+        raise PromotionError("Only the Android and F-Droid version files may change.")
+    for line in output(
+        root, "diff", "--raw", "--no-abbrev", base, head, "--", PROPERTIES, RECIPE, env=env
+    ).splitlines():
+        fields = line.split("\t", 1)[0].split()
+        if (
+            fields[0] != ":" + fields[1]
+            or fields[1] not in ("100644", "100755")
+            or fields[-1] != "M"
+        ):
+            raise PromotionError("Release preparation must preserve regular file modes.")
     old_fields = [
         ("spuntoVersionName=", old_name[0]),
         ("spuntoVersionCode=", old_code[0]),

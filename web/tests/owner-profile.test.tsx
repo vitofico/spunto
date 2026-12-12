@@ -245,6 +245,9 @@ it("signs out at once without drafts and warns before erasing unsent notes", asy
   expect(dialog.textContent).toContain(
     "2 unsent notes on this browser will be erased.",
   );
+  await user.click(screen.getByRole("button", { name: "Review unsent notes" }));
+  expect(screen.getByText("Half a thought")).toBeTruthy();
+  expect(screen.getByText("Saved offline")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Cancel" }));
   expect(logout).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "Sign out" }));

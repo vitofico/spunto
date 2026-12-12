@@ -76,15 +76,14 @@ internal fun timelineRows(context:Context,notes:List<Note>,grouped:Boolean,today
   listOfNotNull(TimelineRow(group,index,group).takeIf {group!=previous},TimelineRow(null,index,group)).also {previous=group}
  }
 }
-private val taskLine=Regex("^\\s*(?:[-*+]|[0-9]+[.)]) \\[([ xX])] ")
 /** What TalkBack reads for an entry (03 §10): time, title, labels, state and checklist progress. */
 internal fun entryDescription(context:Context,note:Note,time:String):String {
- val tasks=note.body.lines().mapNotNull { taskLine.find(it)?.groupValues?.get(1) }
+ val tasks=taskMarkers(note.body)
  return buildList {
   add(context.getString(R.string.core_entry_description,time,note.title.ifBlank { context.getString(R.string.core_untitled) }))
   labels(note.body).map { it.path.replace('/',' ') }.distinct().takeIf { it.isNotEmpty() }?.let { add(context.getString(R.string.core_entry_labels,it.joinToString(", "))) }
   if(note.pinned) add(context.getString(R.string.core_pinned))
-  if(tasks.isNotEmpty()) add(context.getString(R.string.core_tasks_done,tasks.count { it!=" " },tasks.size))
+  if(tasks.isNotEmpty()) add(context.getString(R.string.core_tasks_done,tasks.count { it.checked },tasks.size))
   if(note.privateNote) add(context.getString(R.string.core_private))
   if(note.conflictOf!=null) add(context.getString(R.string.core_conflicted_copy))
   if(note.pending) add(context.getString(R.string.core_not_synced))
@@ -102,7 +101,7 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
  val spec=remember(range.getOrNull(),range.isSuccess) { TimelineSpec(created=range.getOrDefault(CreatedRange()),valid=range.isSuccess) }
  val page=model.paging(spec).collectAsLazyPagingItems()
  val outputs by model.outputs.collectAsState()
- val notes by model.notes.collectAsState()
+ val snapshot by model.container.slips.collectAsState()
  val writable by model.workspaceCanWrite.collectAsState()
  val owner by model.workspaceIsOwner.collectAsState()
  val online by model.online.collectAsState()
@@ -110,8 +109,8 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
  val listState=rememberLazyListState()
  val feedback=LocalFeedback.current
  var savedId by remember { mutableStateOf<String?>(null) }
- val slipHidden=remember { mutableStateOf(model.container.preferences.getString("slip-hidden","").orEmpty()) }
- val slip=dailySlip(outputs,notes,model.container.manifest::enabled) { slipHidden.value=="${LocalDate.now()}/${it.id}" }
+ val slipHidden by model.container.hiddenSlipKey.collectAsState()
+ val slip=dailySlip(snapshot.candidates,snapshot.notes,model.container.manifest::enabled) {hiddenSlip(slipHidden,it)}
  val manifest by model.manifest.collectAsState()
  val legacyDecision=writable && !supportsDecisionCapture(manifest) && "record-decision" in decisionActionIds(manifest,owner,online)
  val lead=(if(legacyDecision) 1 else 0)+(if(writable && proposals>=3) 1 else 0)+(if(slip!=null) 1 else 0)
@@ -145,6 +144,12 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
  // After Save the new entry, with its day header, is scrolled into view, with a brief context.getString(R.string.core_saved).
  LaunchedEffect(savedId) {
   val id=savedId ?: return@LaunchedEffect
+  val createdAt=model.repository.dao.get(id)?.createdAt ?: System.currentTimeMillis()
+  if(!spec.valid || spec.created.fromInclusive?.let {createdAt<it}==true || spec.created.beforeExclusive?.let {createdAt>=it}==true) {
+   feedback.show(context.getString(R.string.capture_outside_range),context.getString(R.string.core_open)) {onNote(id)}
+   savedId=null
+   return@LaunchedEffect
+  }
   feedback.show(context.getString(R.string.core_saved))
   withTimeoutOrNull(3_000) { snapshotFlow { page.itemSnapshotList.items }.first { notes -> notes.any {it.id==id} } }?.let { snapshot ->
    // The first row for an entry is its group's header when it opens one.
@@ -170,7 +175,7 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
    }) {
     if(legacyDecision) item(key="record-decision") { DecisionRecordAction(model) }
     if(writable && proposals>=3) item(key="review") { TextButton(onClick=onReview,modifier=Modifier.heightIn(min=48.dp)) { Text(context.resources.getQuantityString(R.plurals.core_suggestions_review,proposals,proposals)) } }
-    slip?.let { (output,note) -> item(key="slip") { DailySlip(model,output,note,onNote) { slipHidden.value="${LocalDate.now()}/${output.id}";model.container.preferences.edit().putString("slip-hidden",slipHidden.value).apply() } } }
+    slip?.let { (output,note) -> item(key="slip") { DailySlip(model,output,note,onNote) { model.container.dismissSlip(output.id) } } }
    }
   }
   if(writable) Composer(model,autoFocus=false,onPlainCaptureSaved=::captured,onRecordingSaved={captured(it)},
@@ -289,11 +294,11 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
     if(!notebook && onActions!=null) IconButton(onClick=onActions,modifier=Modifier.size(40.dp)) {Icon(painterResource(R.drawable.ic_more),contentDescription=context.getString(R.string.core_more_actions),modifier=Modifier.size(18.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
    }
    val previewType=SpuntoType.copy(reading=SpuntoType.reading.copy(fontFamily=readingFont(),fontSize=17.sp,lineHeight=26.sp),readingSmall=SpuntoType.readingSmall.copy(fontSize=15.sp,lineHeight=22.sp))
-   val hasPreviewTasks=remember(preview.body) {preview.body.lines().any {taskLine.containsMatchIn(it)}}
+   val hasPreviewTasks=remember(preview.body) {taskMarkers(preview.body).isNotEmpty()}
    val previewBody=@Composable {
     if(preview.body.isNotBlank()) CompositionLocalProvider(LocalSpuntoType provides previewType,LocalCompactMarkdown provides true) {
      val openPreviewLink:(String)->Unit={if(it.startsWith("/n/")) onNote(it.substringAfter("/n/")) else if(it.startsWith("/a/")) onNote(note.id)}
-     if(hasPreviewTasks) FoldedBody(preview.body) {text -> Markdown(text,note.machine,onLink=openPreviewLink,onLabel={nav.filter("label:$it")},hideLabels=true,onToggle=if(writable) ({model.toggleTask(note,it+preview.bodyStartLine)}) else null)}
+     if(hasPreviewTasks) FoldedBody(preview.body) {text -> Markdown(text,note.machine,onLink=openPreviewLink,onLabel={nav.filter("label:$it")},hideLabels=true,onToggle=if(writable && !note.trashed) ({model.toggleTask(note,it+preview.bodyStartLine)}) else null)}
      else Markdown(preview.body.take(1200),note.machine,onLink=openPreviewLink,onLabel={nav.filter("label:$it")},maxLines=if(notebook && preview.title!=null) 1 else 2,hideLabels=true)
     }
    }

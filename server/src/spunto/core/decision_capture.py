@@ -94,6 +94,7 @@ async def register_capture(conn, row, fields, domain):
         except ManifestError as exc:
             raise Problem(422, "validation_failed", str(exc)) from exc
         await conn.execute(
-            "INSERT INTO annotation VALUES (?,?,?,?,?,?)",
+            "INSERT INTO annotation(plugin_id,note_id,kind,payload,change_seq,updated_at) "
+            "VALUES (?,?,?,?,?,?)",
             (JOURNAL, note_id, kind, json.dumps(payload), await sequence(conn), row["updated_at"]),
         )

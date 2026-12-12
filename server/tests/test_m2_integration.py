@@ -124,7 +124,7 @@ async def test_plugin_tools_scope_hints_hiding_disabled_and_output_budget(toy):
     assert len(large["content"][0]["text"]) <= MAX_CHARS
     async with host.store.write() as conn:
         await conn.execute(
-            "INSERT INTO setting VALUES ('hidden_mcp_tools',?)", ('["boundary_raw"]',)
+            "INSERT INTO setting(key,value) VALUES ('hidden_mcp_tools',?)", ('["boundary_raw"]',)
         )
     assert "boundary_raw" not in {
         t["name"] for t in (await rpc(server, read, "tools/list"))["tools"]
@@ -284,13 +284,13 @@ async def test_postcommit_events_are_absent_on_rollback_and_visible_after_commit
     store.event_sink = sink
     with pytest.raises(RuntimeError, match="rollback"):
         async with store.write() as conn:
-            await conn.execute("INSERT INTO setting VALUES ('fixture-event','1')")
+            await conn.execute("INSERT INTO setting(key,value) VALUES ('fixture-event','1')")
             store.emit("note.saved")
             raise RuntimeError("rollback")
     await store.drain_events()
     assert not events
     async with store.write() as conn:
-        await conn.execute("INSERT INTO setting VALUES ('fixture-event','1')")
+        await conn.execute("INSERT INTO setting(key,value) VALUES ('fixture-event','1')")
         store.emit("note.saved")
     await store.drain_events()
     assert events == ["note.saved"]

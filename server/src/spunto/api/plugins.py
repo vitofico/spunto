@@ -219,45 +219,87 @@ def _secret_status(manifest):
     return result
 
 
-@router.get("/plugins")
-async def catalog(principal: PrincipalDep, services: ServicesDep):
+class CatalogEntry(BaseModel):
+    """The stable fields are typed. Plugins can supply further vocabulary."""
+
+    model_config = ConfigDict(extra="allow")
+    id: str
+    name: str
+    version: str
+    description: str
+    category: str
+    kind: str
+    permissions: list[str]
+    position: int
+    package_digest: str | None = None
+    pinned_digest: str | None = None
+
+
+class PluginCatalog(BaseModel):
+    plugins: list[CatalogEntry]
+    plugins_rev: int
+
+
+@router.get("/plugins", response_model=PluginCatalog, response_model_exclude_unset=True)
+async def catalog(principal: PrincipalDep, services: ServicesDep, stats: bool = True):
     _owner(principal)
     host = _host(services)
     # Capture the lifecycle revision with its rows before loading storage statistics.
     await host.wait_for_lifecycle()
     result = host.catalog()
     revision = host.plugins_rev
+    for item in result:
+        item.setdefault("category", "data")
+        item["permission_sentences"] = _permission_sentences(item)
+        item["secrets"] = _secret_status(host.manifests.get(item["id"], {}))
+    if not stats:
+        return {"plugins": result, "plugins_rev": revision}
     async with services.store.read() as conn:
-        for item in result:
+        # Group once per table instead of issuing six queries per plugin.
+        columns = {
+            "plugin_kv": "value",
+            "plugin_record": "data",
+            "annotation": "payload",
+            "suggestion": "payload",
+            "note_text": "text",
+        }
+        by_table = {}
+        for table, column in columns.items():
             rows = await conn.execute_fetchall(
-                "SELECT coalesce(sum(length(CAST(value AS BLOB))),0) AS n FROM plugin_kv "
-                "WHERE plugin_id=? "
-                "UNION ALL SELECT coalesce(sum(length(CAST(data AS BLOB))),0) FROM plugin_record "
-                "WHERE plugin_id=? "
-                "UNION ALL SELECT coalesce(sum(length(CAST(payload AS BLOB))),0) FROM annotation "
-                "WHERE plugin_id=? "
-                "UNION ALL SELECT coalesce(sum(length(CAST(payload AS BLOB))),0) FROM suggestion "
-                "WHERE plugin_id=? "
-                "UNION ALL SELECT coalesce(sum(length(CAST(text AS BLOB))),0) FROM note_text "
-                "WHERE plugin_id=?",
-                [item["id"]] * 5,
+                f"SELECT plugin_id,count(*) AS n,sum(length(CAST({column} AS BLOB))) AS size "  # noqa: S608
+                f"FROM {table} GROUP BY plugin_id"
             )
-            item["data_size_bytes"] = sum(row[0] for row in rows)
-            counts = {}
-            for table in ("plugin_kv", "plugin_record", "annotation", "suggestion", "note_text"):
-                counted = await conn.execute_fetchall(
-                    f"SELECT count(*) FROM {table} WHERE plugin_id=?",  # noqa: S608
-                    (item["id"],),
-                )
-                counts[table] = counted[0][0]
-            item["data_counts"] = counts
-            item["data_count"] = sum(counts.values())
-            item["permission_sentences"] = _permission_sentences(item)
-            item["secrets"] = _secret_status(host.manifests.get(item["id"], {}))
+            by_table[table] = {row["plugin_id"]: (row["n"], row["size"] or 0) for row in rows}
+        for item in result:
+            totals = {table: values.get(item["id"], (0, 0)) for table, values in by_table.items()}
+            item["data_counts"] = {table: value[0] for table, value in totals.items()}
+            item["data_size_bytes"] = sum(value[1] for value in totals.values())
+            item["data_count"] = sum(item["data_counts"].values())
     return {"plugins": result, "plugins_rev": revision}
 
 
-@router.get("/plugins/manifest")
+class PluginManifestEnvelope(BaseModel):
+    model_config = ConfigDict(extra="allow", strict=True)
+    ui: int
+    plugins_rev: int
+    plugins: list[dict[str, object]]
+    features: list[str] = Field(default_factory=list)
+    theme: dict[str, object] = Field(default_factory=dict)
+    theme_catalog: list[dict[str, object]] = Field(default_factory=list)
+    hidden_views: list[str] = Field(default_factory=list)
+
+
+@router.get(
+    "/plugins/manifest",
+    response_model=PluginManifestEnvelope,
+    responses={
+        200: {"headers": {"ETag": {"schema": {"type": "string"}}}},
+        304: {
+            "description": "Unchanged manifest",
+            "headers": {"ETag": {"schema": {"type": "string"}}},
+        },
+    },
+)
 async def manifest(request: Request, principal: PrincipalDep, services: ServicesDep):
     _owner(principal)
     host = _host(services)
@@ -271,6 +313,7 @@ async def manifest(request: Request, principal: PrincipalDep, services: Services
         "theme_catalog": host.themes.catalog(),
         "hidden_views": preferences["hidden_views"],
     }
+    PluginManifestEnvelope.model_validate(payload)
     response = JSONResponse(payload)
     # Theme preferences are read asynchronously; hash the exact response so a
     # concurrent preference change cannot retain an older body under a new rev.
@@ -392,6 +435,23 @@ async def panel(
         return await _call(host.invoke_panel(plugin_id, note_id, principal=principal))
 
 
+@router.get("/plugins/related/passage")
+async def related_passage(
+    note_id: str, target_id: str, principal: PrincipalDep, services: ServicesDep
+):
+    from spunto.host.vectors import related_passage as resolve_passage
+
+    _owner(principal)
+    host = _host(services, "related", enabled=True)
+    if host.catalog_metadata["related"]["origin"] != "bundled":
+        raise Problem(404, "not_found", tr("That plugin is unavailable."))
+    context = Ctx(host, "related", principal=principal, operation="panel:passage")
+    value = await _call(resolve_passage(context, note_id, target_id))
+    if value is None:
+        raise Problem(404, "not_found", tr("That source is unavailable."))
+    return value
+
+
 @router.post("/collections")
 async def collections(
     body: CollectionRequest,
@@ -471,7 +531,9 @@ async def command(
         _owner(principal)
         host = _host(services, plugin_id, enabled=True)
         _arguments(body or {})
-        return await _call(host.invoke_command(plugin_id, command, body or {}, principal=principal))
+        return await _call(
+            host.invoke_command(plugin_id, command, body or {}, principal=principal, details=True)
+        )
 
 
 async def _preferences(services):
@@ -550,6 +612,14 @@ async def put_preferences(body: Preferences, session: SessionDep, services: Serv
         for position, plugin_id in enumerate(values.get("plugin_order", [])):
             await conn.execute("UPDATE plugin SET position=? WHERE id=?", (position, plugin_id))
             host.states[plugin_id]["position"] = position
+        if "plugin_order" in values and values["plugin_order"] != current["plugin_order"]:
+            # Only notes with multiple enabled contributions can change ordering.
+            rows = await conn.execute_fetchall(
+                "SELECT t.note_id FROM note_text t JOIN plugin p ON t.plugin_id=p.id "
+                "WHERE p.state='enabled' AND p.switch='on' GROUP BY t.note_id HAVING count(*)>1"
+            )
+            for row in rows:
+                await host._reindex(conn, row["note_id"])
         await host._bump(conn)
     return await _preferences(services)
 
@@ -616,6 +686,96 @@ async def changes(
                 await event.wait()
         except TimeoutError:
             continue
+
+
+class CaptureReviewBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    action: Literal["skip", "retry"]
+
+
+@router.get("/plugins/{plugin_id}/operations")
+async def plugin_operations(
+    plugin_id: str, session: SessionDep, services: ServicesDep, principal: PrincipalDep
+):
+    if principal.workspace_role != "owner":
+        raise Problem(403, "owner_required", "Only the space owner can inspect capture operations.")
+    _host(services, plugin_id)
+    if plugin_id not in {"email-in", "telegram", "webhooks"}:
+        raise Problem(404, "not_found", "That plugin has no capture operations.")
+    async with services.store.read() as conn:
+        rows = await conn.execute_fetchall(
+            "SELECT key,value FROM plugin_kv WHERE plugin_id=? AND key IN "
+            "('capture_review','capture_progress')",
+            (plugin_id,),
+        )
+        outcomes = await conn.execute_fetchall(
+            "SELECT id,data FROM plugin_record WHERE plugin_id=? "
+            "AND collection='delivery-outcomes' ORDER BY updated_at DESC,id LIMIT 100",
+            (plugin_id,),
+        )
+    return {
+        **{row["key"]: json.loads(row["value"]) for row in rows},
+        "deliveries": [
+            {
+                "id": row["id"],
+                **{
+                    key: value
+                    for key, value in json.loads(row["data"]).items()
+                    if key not in {"args", "target"}
+                },
+            }
+            for row in outcomes
+        ],
+    }
+
+
+@router.post("/plugins/{plugin_id}/capture-review", status_code=204)
+async def review_capture(
+    plugin_id: str, body: CaptureReviewBody, session: SessionDep, services: ServicesDep
+):
+    if plugin_id not in {"email-in", "telegram"}:
+        raise Problem(404, "not_found", "That plugin has no inbound capture queue.")
+    host = _host(services, plugin_id, enabled=True)
+    # Compare and decide atomically: a stale screen cannot skip a different source item.
+    async with services.store.write() as conn:
+        rows = await conn.execute_fetchall(
+            "SELECT value FROM plugin_kv WHERE plugin_id=? AND key='capture_review'",
+            (plugin_id,),
+        )
+        value = json.loads(rows[0][0]) if rows else None
+        if not value or value.get("id") != body.id:
+            raise Problem(
+                409, "capture_review_changed", "Reload the capture queue before deciding."
+            )
+        value["decision"] = body.action
+        await conn.execute(
+            "UPDATE plugin_kv SET value=? WHERE plugin_id=? AND key='capture_review'",
+            (json.dumps(value), plugin_id),
+        )
+    await host.enqueue(plugin_id, "poll", priority=5)
+    return Response(status_code=204)
+
+
+class ReplayDeliveryBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    event_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@router.post("/plugins/webhooks/replay")
+async def replay_delivery(body: ReplayDeliveryBody, session: SessionDep, services: ServicesDep):
+    from spunto.plugins.webhooks import replay
+
+    host = _host(services, "webhooks", enabled=True)
+    try:
+        sent = await replay(Ctx(host, "webhooks", operation="command:replay"), body.event_id)
+    except ValueError:
+        raise Problem(
+            409,
+            "delivery_no_longer_eligible",
+            "That delivery is unavailable or its source/destination changed.",
+        ) from None
+    return {"replayed": sent}
 
 
 @router.api_route(

@@ -1,0 +1,15 @@
+<resources>
+    <string name="task_changed_retry">La voce è cambiata. Controlla la nota aggiornata e tocca di nuovo.</string>
+    <string name="attachment_over_limit">Questo file supera il limite di caricamento. La nota e il file restano sul telefono.</string>
+    <string name="attachment_not_accepted">Il server ha rifiutato il file. La nota e il file restano sul telefono.</string>
+    <string name="attachment_retry_upload">Riprova il caricamento</string>
+    <string name="daily_append_today">Aggiungi a oggi</string>
+    <string name="daily_append_explain">Aggiungi una scorciatoia per una nota giornaliera in questo spazio. Le voci si sincronizzano online.</string>
+    <string name="daily_boundary">Il giorno inizia alle %1$02d:%2$02d</string>
+    <string name="daily_entry_hint">Aggiungi un pensiero alla nota di oggi</string>
+    <string name="daily_not_synced">Ancora sul telefono</string>
+    <string name="daily_retry">Riprova</string>
+    <string name="daily_length">Massimo 20.000 caratteri per voce</string>
+    <string name="shared_earlier">Note precedenti su questa pagina (%1$d)</string>
+    <string name="plugin_totals_unavailable">Connettiti per aggiornare i dati sullo spazio utilizzato.</string>
+</resources>

@@ -60,7 +60,9 @@ async def populate(host):
     await plugin_notes.set_search_text(note["id"], "Synthetic searchable supplement")
     await host.enqueue(PLUGIN, "follow", delay_ms=3_600_000)
     async with host.store.write() as conn:
-        await conn.execute("INSERT INTO plugin_kv VALUES('unowned-id','retained','true')")
+        await conn.execute(
+            "INSERT INTO plugin_kv(plugin_id,key,value) VALUES('unowned-id','retained','true')"
+        )
     return note, suggestion
 
 
@@ -822,3 +824,29 @@ async def test_changed_pinned_source_requires_fresh_consent_without_overriding_o
                 PLUGIN, PERMISSIONS, reviewed=True, review_token=current["review_token"]
             )
             assert card(host)["switch"] == "on" and not card(host)["can_review_pinned"]
+
+
+async def test_second_discovery_retains_removed_catalog_without_reindex(
+    tmp_path, settings, monkeypatch
+):
+    folder = install(tmp_path)
+    config = settings.model_copy(update={"data_dir": tmp_path})
+    async with harness(tmp_path, config) as host:
+        await host.enable(PLUGIN, PERMISSIONS)
+        plugin_notes = PluginNotes(Ctx(host, PLUGIN))
+        for i in range(100):
+            note = await plugin_notes.create(f"Synthetic {i}")
+            await plugin_notes.set_search_text(note["id"], "searchable")
+    shutil.rmtree(folder)
+    calls = []
+    original = type(host)._reindex
+
+    async def counted(self, conn, note_id):
+        calls.append(note_id)
+        return await original(self, conn, note_id)
+
+    monkeypatch.setattr(type(host), "_reindex", counted)
+    for _ in range(2):
+        async with harness(tmp_path, config) as host:
+            assert card(host)["state"] == "removed"
+            assert len(calls) == 100

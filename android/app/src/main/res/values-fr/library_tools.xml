@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+ <string name="image_open">Examiner l’image</string>
+ <string name="image_zoom_in">Agrandir</string>
+ <string name="image_zoom_out">Réduire</string>
+ <string name="image_reset">Ajuster l’image</string>
+ <string name="image_unavailable">Image indisponible. Reconnectez-vous ou réessayez.</string>
+ <string name="image_retry">Réessayer</string>
+ <string name="image_number">Image %1$d</string>
+ <string name="image_remove">Supprimer l’image %1$d</string>
+ <string name="link_insert">Insérer un lien vers une note</string>
+ <string name="link_none">Aucune note correspondante sur ce téléphone.</string>
+ <string name="search_include_archived">Inclure les archives</string>
+ <string name="search_remember">Mémoriser les recherches</string>
+ <string name="filter_utc_hint">Les dates suivent les jours du calendrier UTC, avec ou sans connexion.</string>
+ <string name="repairs_title">Problèmes de synchronisation</string>
+ <string name="repairs_scope">Vérifiez chaque note et pièce jointe nécessitant votre attention.</string>
+ <string name="repairs_last_attempt">Dernière tentative : %1$s</string>
+ <string name="repairs_empty">Aucun problème à résoudre.</string>
+ <string name="repairs_file">%1$s · %2$d octets locaux · %3$s</string>
+ <string name="local_library_title">Transférer la bibliothèque du téléphone</string>
+ <string name="local_library_scope">Une archive hors ligne des notes, brouillons, historique et médias locaux. Aucun identifiant de connexion. Restaurez uniquement dans une bibliothèque vide non associée ; les identités sont renouvelées avant la synchronisation.</string>
+ <string name="local_library_export">Exporter une archive locale</string>
+ <string name="local_library_import">Restaurer une archive locale</string>
+ <string name="local_library_consent">L’archive contient les notes privées et les brouillons. Toute personne ayant le fichier peut les lire. Choisissez une destination de confiance.</string>
+ <string name="local_library_preview">Archive vérifiée : %1$d notes, %2$d brouillons, %3$d médias. Restaurer dans cette bibliothèque vide ?</string>
+ <string name="local_library_busy">Préparation et vérification des fichiers locaux…</string>
+ <string name="local_library_done">Transfert local terminé.</string>
+ <string name="local_library_failed">Le transfert a échoué. Vérifiez que la bibliothèque est non associée, les médias disponibles et l’archive valide. Les notes existantes sont conservées.</string>
+ <string name="local_library_empty_required">La restauration nécessite une bibliothèque vide sans compte ni serveur associé.</string>
+ <string name="shared_note_browser">Notes partagées dans le navigateur</string>
+ <string name="local_writing_metrics">%1$d suggestions acceptées sur %2$d · dernier modèle en %3$d ms. Les compteurs restent sur ce téléphone.</string>
+</resources>

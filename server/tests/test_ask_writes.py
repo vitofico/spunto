@@ -189,7 +189,9 @@ async def test_apply_refuses_changed_sources_without_overwrite(ai_host, change):
                 "UPDATE plugin SET switch='on',state='enabled' WHERE id='voice-memos'"
             )
             await conn.execute(
-                "INSERT INTO note_text VALUES ('voice-memos',?,'new transcript',1)", (note["id"],)
+                "INSERT INTO note_text(plugin_id,note_id,text,updated_at) "
+                "VALUES ('voice-memos',?,'new transcript',1)",
+                (note["id"],),
             )
     else:
         await domain.flags(note["id"], {change: True})

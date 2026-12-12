@@ -35,10 +35,10 @@ import io.theficos.spunto.core.design.SpuntoSpacing
 
 @Composable fun LoginScreen(model:SpuntoViewModel,reauth:Boolean=false,onDone:()->Unit) {
  val resources=LocalContext.current.resources
- val auth by model.auth.collectAsState(); val problem by model.signInProblem.collectAsState(); val notes by model.notes.collectAsState(); val signingIn by model.reauthenticate.collectAsState()
+ val auth by model.auth.collectAsState(); val problem by model.signInProblem.collectAsState(); val hasNotes by model.hasNotes.collectAsState(); val signingIn by model.reauthenticate.collectAsState()
  val context=LocalContext.current
  var server by rememberSaveable { mutableStateOf(auth?.serverUrl ?: "https://") }; var password by remember { mutableStateOf("") }; var code by remember { mutableStateOf("") }; var name by rememberSaveable { mutableStateOf(auth?.name ?: defaultDeviceName(context)) }
- val lockedServer=reauth && auth!=null && notes.isNotEmpty()
+ val lockedServer=reauth && auth!=null && hasNotes
  var consent by remember { mutableStateOf(false) }; var warning by remember { mutableStateOf(false) }; var scan by remember { mutableStateOf(false) }
  var pasteCode by rememberSaveable { mutableStateOf(false) }; var busy by remember { mutableStateOf(false) }
  var hosted by remember {mutableStateOf(auth?.hosted==true)}

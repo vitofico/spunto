@@ -44,6 +44,9 @@ async def download(id: str, principal: PrincipalDep, services: ServicesDep):
     )
 
 
+RECORDING_LANGUAGES = {"en-US": "en", "it-IT": "it", "fr-FR": "fr", "es-ES": "es", "de-DE": "de"}
+
+
 @router.post(
     "/api/v1/attachments",
     openapi_extra={
@@ -54,7 +57,13 @@ async def download(id: str, principal: PrincipalDep, services: ServicesDep):
                 "required": False,
                 "schema": {"type": "string", "format": "uuid"},
                 "description": "Intended note for a newly captured Android recording.",
-            }
+            },
+            {
+                "in": "header",
+                "name": "X-Spunto-Recording-Language",
+                "required": False,
+                "schema": {"type": "string", "enum": list(RECORDING_LANGUAGES)},
+            },
         ],
         "requestBody": {
             "required": True,
@@ -131,6 +140,9 @@ async def upload(request: Request, principal: PrincipalDep, services: ServicesDe
                 filename=file.filename,
                 mime=file.content_type,
                 capture_note=capture_note,
+                capture_language=RECORDING_LANGUAGES.get(
+                    request.headers.get("X-Spunto-Recording-Language", "")
+                ),
             )
     except HTTPException:
         if oversized:

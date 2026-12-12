@@ -163,3 +163,23 @@ async def test_worker_provider_outage_preserves_attempts_validation_dies(
     if status == "queued":
         assert result["run_after"] > host.clock()
     assert await state(host) == before
+
+
+async def test_hybrid_page_hydrates_only_final_results(integration_host, monkeypatch):
+    host, _ = integration_host
+    notes = Notes(host.store, OWNER)
+    matches = [await notes.create(f"Synthetic keyword {i} #tag") for i in range(50)]
+    ranker(host, [matches[0]["id"]])
+    original = notes._serialize_many
+    sizes = []
+
+    async def counted(conn, rows, **kwargs):
+        sizes.append(len(rows))
+        return await original(conn, rows, **kwargs)
+
+    monkeypatch.setattr(notes, "_serialize_many", counted)
+    first = await notes.search("Synthetic", limit=4)
+    assert first["hits"][0]["match"] == "both"
+    assert first["next_cursor"]
+    await notes.search("Synthetic", limit=4, cursor=first["next_cursor"])
+    assert sizes == [4, 4]

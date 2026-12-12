@@ -5,10 +5,11 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 usage() {
   cat <<'EOF'
-Usage: scripts/check-ci [all|web|server|android|native|browser]
+Usage: scripts/check-ci [all|web|server|postgres|android|native|browser]
   all       Web, SQLite server, distribution and Android build/lint checks (default)
   web       Locked installs, generated contracts, types, tests, format and build budgets
-  server    Locked install, Ruff, advisory ty and the complete SQLite pytest suite
+  postgres  Docker-backed ephemeral PostgreSQL integration tests
+  server    Locked install, Ruff, ratcheted boundary types, advisory full types and SQLite tests
   android   Distribution tests, all JVM tests, lint and debug APK
   native    Instrumentation on an explicitly selected disposable emulator
   browser   Playwright in all three engines (SPUNTO_E2E_URL selects a disposable server)
@@ -40,8 +41,10 @@ web() (
 server() (
   cd "$ROOT/server"
   uv sync --locked
+  uv run python ../scripts/check-unicode.py
   uv run ruff check .
   uv run ruff format --check .
+  uv run --locked python ../scripts/check-type-ratchet.py
   uv run --locked ty check --exit-zero --output-format concise src tests
   uv run pytest
 )
@@ -67,6 +70,7 @@ case "${1:-all}" in
   --help|-h) usage ;;
   web) shift; web "$@" ;;
   server) server ;;
+  postgres) bash "$ROOT/scripts/check-postgres" ;;
   android) shift; android "$@" ;;
   native) "$ROOT/scripts/check-android-native" ;;
   browser) cd "$ROOT/web"; shift; pnpm test:e2e "$@" ;;

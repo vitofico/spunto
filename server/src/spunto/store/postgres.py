@@ -13,7 +13,6 @@ import uuid
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from importlib.resources import files
-from inspect import Parameter, signature
 
 import psycopg
 from psycopg import sql
@@ -21,137 +20,8 @@ from psycopg_pool import AsyncConnectionPool
 
 from spunto.errors import OperatorError
 from spunto.store.db import Store, now_ms
+from spunto.store.events import PostCommitEvents
 
-# Original column order for trusted, columnless application INSERTs.
-_COLUMNS = {
-    "meta": ["key", "value"],
-    "owner": ["id", "password_hash", "password_source", "created_at"],
-    "credential": [
-        "id",
-        "kind",
-        "name",
-        "client",
-        "scope",
-        "external_ok",
-        "private_ok",
-        "secret_hash",
-        "created_at",
-        "expires_at",
-        "last_used_at",
-        "revoked_at",
-        "last_sync_at",
-    ],
-    "note": [
-        "id",
-        "body",
-        "title",
-        "body_hash",
-        "version",
-        "change_seq",
-        "created_at",
-        "updated_at",
-        "pinned",
-        "archived_at",
-        "trashed_at",
-        "private",
-        "pinned_clock",
-        "archived_clock",
-        "trashed_clock",
-        "private_clock",
-        "open_tasks",
-        "source_kind",
-        "source_ref",
-        "source_url",
-        "origin",
-        "machine",
-        "created_by",
-        "updated_by",
-        "conflict_of",
-        "import_key",
-    ],
-    "tombstone": ["kind", "id", "change_seq", "deleted_at"],
-    "note_revision": ["note_id", "version", "body", "change_kind", "changed_by", "changed_at"],
-    "label": ["id", "key", "path", "created_at"],
-    "note_label": ["note_id", "label_id"],
-    "attachment": ["id", "sha256", "mime", "size", "filename", "width", "height", "created_at"],
-    "note_attachment": ["note_id", "attachment_id"],
-    "applied_op": ["credential_id", "op_id", "result", "applied_at"],
-    "plugin": [
-        "id",
-        "version",
-        "kind",
-        "switch",
-        "state",
-        "pinned_by_env",
-        "granted",
-        "settings",
-        "ai_route",
-        "position",
-        "data_version",
-        "last_run_at",
-        "last_error",
-        "manifest_snapshot",
-        "origin",
-        "source_kind",
-        "source_identity",
-        "review_pending",
-    ],
-    "plugin_kv": ["plugin_id", "key", "value"],
-    "plugin_record": ["plugin_id", "collection", "id", "note_id", "key", "data", "updated_at"],
-    "suggestion": [
-        "id",
-        "plugin_id",
-        "note_id",
-        "note_version",
-        "action",
-        "payload",
-        "confidence",
-        "reason",
-        "status",
-        "model",
-        "change_seq",
-        "created_at",
-        "decided_at",
-        "decided_by",
-        "applied_version",
-        "receipt_version",
-        "receipt_hidden",
-        "undone_at",
-    ],
-    "annotation": ["plugin_id", "note_id", "kind", "payload", "change_seq", "updated_at"],
-    "note_text": ["plugin_id", "note_id", "text", "updated_at"],
-    "job": [
-        "id",
-        "plugin_id",
-        "kind",
-        "note_id",
-        "args",
-        "priority",
-        "status",
-        "attempts",
-        "run_after",
-        "lease_until",
-        "last_error",
-        "created_at",
-        "updated_at",
-        "run_receipt",
-    ],
-    "setting": ["key", "value"],
-    "embedding_model": ["model_key", "profile", "descriptor", "dimension", "created_at"],
-    "embedding_route": ["profile", "active_key", "target_key"],
-    "chunk": ["id", "note_id", "ordinal", "text_hash", "model_key"],
-    "embedding_note": ["note_id", "model_key", "text_hash", "body_hash"],
-    "ai_stat": [
-        "day",
-        "plugin_id",
-        "capability",
-        "outcome",
-        "n",
-        "input_tokens",
-        "output_tokens",
-    ],
-    "pairing": ["code_hash", "credential_id", "created_at", "expires_at"],
-}
 _PRIMARY_KEYS = {
     "meta": ["key"],
     "owner": ["id"],
@@ -179,6 +49,9 @@ _PRIMARY_KEYS = {
     "ai_stat": ["day", "plugin_id", "capability", "outcome"],
     "pairing": ["code_hash"],
 }
+
+
+DOMAIN_TABLES = tuple(_PRIMARY_KEYS)
 
 
 def _qmarks(statement: str) -> str:
@@ -244,6 +117,11 @@ def _vector_statement(statement: str, args: list):
         )
         args[0] = _vector_text(args[0])
     else:
+        if "vec_distance_cosine(v.embedding,?)" in statement:
+            statement = statement.replace(
+                "vec_distance_cosine(v.embedding,?)", "(v.embedding <=> CAST(? AS vector))"
+            )
+            args[0] = _vector_text(args[0])
         statement = statement.replace(
             table + " v",
             "(SELECT chunk_id AS rowid,embedding FROM chunk_vector WHERE model_key='"  # noqa: S608
@@ -315,11 +193,9 @@ def _translate(statement: str, parameters: Sequence = ()) -> tuple[str, list, bo
     insert = re.match(r"(?is)^INSERT( OR (IGNORE|REPLACE))? INTO (\w+)\s*(\([^)]*\))?", statement)
     if insert:
         table, supplied = insert[3], insert[4]
-        columns = (
-            [s.strip() for s in supplied[1:-1].split(",")] if supplied else _COLUMNS.get(table)
-        )
-        if columns is None:
-            raise ValueError("Unrecognized application INSERT table")
+        if supplied is None:
+            raise ValueError("Application INSERT must name its columns")
+        columns = [column.strip() for column in supplied[1:-1].split(",")]
         statement = (
             "INSERT INTO " + table + "(" + ",".join(columns) + ")" + statement[insert.end() :]
         )
@@ -475,7 +351,7 @@ async def migrate_postgres(admin_url: str, runtime_role: str) -> None:
             await connection.execute(sql.SQL(command).format(sql.Identifier(runtime_role)))
 
 
-class PostgresStore:
+class PostgresStore(PostCommitEvents):
     """A root owns one shared pool; bound handles carry fixed authorized context."""
 
     backend = "postgres"
@@ -634,34 +510,17 @@ class PostgresStore:
                     raise
                 committed = True
         finally:
-            if committed:
-                self.change_event.set()
-                if self.event_sink:
-                    parameters = signature(self.event_sink).parameters
-                    accepts = any(p.kind == Parameter.VAR_KEYWORD for p in parameters.values())
-                    for event, note_id, version, metadata in events:
-                        optional = (
-                            metadata
-                            if accepts
-                            else {k: v for k, v in metadata.items() if k in parameters}
-                        )
-                        task = asyncio.create_task(
-                            self.event_sink(
-                                event, note_id=note_id, note_version=version, **optional
-                            )
-                        )
-                        self._dispatch_tasks.add(task)
-                        task.add_done_callback(self._dispatched)
-            self._events.reset(token)
+            try:
+                if committed:
+                    self._publish_committed_events(events)
+            finally:
+                self._events.reset(token)
 
     def emit(self, event, note_id=None, note_version=None, **metadata):
         class Recorder:
             _events = self._events.get()
 
         Store.emit(Recorder(), event, note_id, note_version, **metadata)
-
-    _dispatched = Store._dispatched
-    drain_events = Store.drain_events
 
     async def close(self):
         await self.drain_events()

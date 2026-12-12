@@ -26,7 +26,10 @@ def db(settings):
     settings.data_dir.mkdir(parents=True)
     migrate(settings.data_dir / DB_NAME, settings.backup_dir / PRE_MIGRATION)
     with closing(connect(settings.data_dir / DB_NAME)) as conn:
-        conn.execute("INSERT INTO owner VALUES (1, 'first-hash', 'setup', 0)")
+        conn.execute(
+            "INSERT INTO owner(id,password_hash,password_source,created_at) "
+            "VALUES (1, 'first-hash', 'setup', 0)"
+        )
         conn.execute(
             "INSERT INTO credential (id, kind, name, scope, created_at) VALUES"
             " ('s1', 'session', 'Firefox', 'full', 0)"
@@ -63,7 +66,9 @@ def seed_note(conn, body="Snapshot note", created_at=1_760_000_000_000):
         ),
     )
     conn.execute(
-        "INSERT INTO note_revision VALUES (?,1,?,'create','s1',?)", (note_id, body, created_at)
+        "INSERT INTO note_revision(note_id,version,body,change_kind,changed_by,changed_at) "
+        "VALUES (?,1,?,'create','s1',?)",
+        (note_id, body, created_at),
     )
     rowid = conn.execute("SELECT rowid FROM note WHERE id=?", (note_id,)).fetchone()[0]
     conn.execute(
@@ -101,8 +106,10 @@ def test_retention_keeps_daily_and_weekly_snapshots(tmp_path):
     def touch(directory, when):
         directory.mkdir(exist_ok=True)
         path = directory / f"spunto-{when:%Y-%m-%dT%H%M}Z-s1.db"
-        path.touch()
-        checksum_path(path).touch()
+        path.write_bytes(b"snapshot")
+        checksum_path(path).write_text(
+            f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
+        )
         return path
 
     # Twice a day for 60 days, ending on Tuesday 2026-10-13.
@@ -138,8 +145,10 @@ def test_retention_after_downtime_preserves_snapshot_days_and_weeks(
     for index in range(10):
         when = NOW - timedelta(days=10 * index)
         snapshot = tmp_path / f"spunto-{when:%Y-%m-%dT%H%M}Z-s1.db"
-        snapshot.touch()
-        checksum_path(snapshot).touch()
+        snapshot.write_bytes(b"snapshot")
+        checksum_path(snapshot).write_text(
+            f"{hashlib.sha256(snapshot.read_bytes()).hexdigest()}  {snapshot.name}\n"
+        )
         paths.append(snapshot)
 
     prune(tmp_path, keep_daily=keep_daily, keep_weekly=keep_weekly, now=NOW)
@@ -359,7 +368,10 @@ def test_restore_reports_only_missing_referenced_files_in_configured_hash_layout
                 (attachment_id, digest, "image/png", f"original-{number}.png"),
             )
             if number < 2:
-                conn.execute("INSERT INTO note_attachment VALUES (?,?)", (note_id, attachment_id))
+                conn.execute(
+                    "INSERT INTO note_attachment(note_id,attachment_id) VALUES (?,?)",
+                    (note_id, attachment_id),
+                )
     present = settings.attachments_dir / "ab" / "cd" / ("abcd" + "1" * 60)
     present.parent.mkdir(parents=True)
     present.write_bytes(b"image")
@@ -380,8 +392,11 @@ def test_restore_accepts_legacy_schema_one_and_upgrades_on_next_start(settings, 
     with closing(connect(legacy)) as conn:
         conn.executescript(MIGRATIONS[0])
         conn.execute("PRAGMA user_version=1")
-        conn.execute("INSERT INTO meta VALUES ('migrated_by','0.1.0')")
-        conn.execute("INSERT INTO owner VALUES (1,'legacy-hash','setup',0)")
+        conn.execute("INSERT INTO meta(key,value) VALUES ('migrated_by','0.1.0')")
+        conn.execute(
+            "INSERT INTO owner(id,password_hash,password_source,created_at) "
+            "VALUES (1,'legacy-hash','setup',0)"
+        )
         snapshot = write_snapshot(conn, tmp_path / "legacy-snapshots", NOW)
     summary = restore(settings, snapshot, NOW)
     assert "Notes restored: 0" in summary and "newest created date: none" in summary
@@ -396,6 +411,10 @@ def test_restore_accepts_legacy_schema_one_and_upgrades_on_next_start(settings, 
 @pytest.mark.parametrize(
     "damage",
     [
+        "ALTER TABLE plugin DROP COLUMN source_identity",
+        "ALTER TABLE job DROP COLUMN run_receipt",
+        "ALTER TABLE ai_stat DROP COLUMN input_tokens",
+        "ALTER TABLE ai_stat DROP COLUMN output_tokens",
         "DROP TABLE note_revision",
         "DROP TABLE label",
         "DROP TABLE note_label",
@@ -425,8 +444,8 @@ def test_restore_rejects_forged_schema_two_with_foundation_tables_only(settings,
     with closing(connect(foreign)) as conn:
         conn.executescript(MIGRATIONS[0])
         conn.execute("PRAGMA user_version=2")
-        conn.execute("INSERT INTO meta VALUES ('migrated_by','claimed-m1')")
-        conn.execute("INSERT INTO meta VALUES ('change_seq','0'),('plugins_rev','0')")
+        conn.execute("INSERT INTO meta(key,value) VALUES ('migrated_by','claimed-m1')")
+        conn.execute("INSERT INTO meta(key,value) VALUES ('change_seq','0'),('plugins_rev','0')")
     with pytest.raises(OperatorError, match="is not a Spunto snapshot"):
         restore(settings, checksum(foreign), NOW)
     assert rows(db, "SELECT password_hash FROM owner") == [("first-hash",)]
@@ -445,9 +464,155 @@ def test_restore_refuses_note_sequence_ahead_of_global_counter(settings, db):
 
 def test_restore_cannot_revive_a_spent_pairing_code(settings, db):
     with closing(connect(db)) as conn:
-        conn.execute("INSERT INTO pairing VALUES ('synthetic-code-hash','s1',0,9999999999999)")
+        conn.execute(
+            "INSERT INTO pairing(code_hash,credential_id,created_at,expires_at) "
+            "VALUES ('synthetic-code-hash','s1',0,9999999999999)"
+        )
     snapshot = backup_now(settings, NOW)
     with closing(connect(db)) as conn:
         conn.execute("DELETE FROM pairing")
     restore(settings, snapshot, NOW + timedelta(minutes=1))
     assert rows(db, "SELECT count(*) FROM pairing") == [(0,)]
+
+
+@pytest.mark.parametrize("version", range(1, LATEST + 1))
+def test_verify_every_shipped_snapshot_layout(version, settings, db, tmp_path):
+    from spunto.store.migrations import _apply
+
+    with closing(connect(tmp_path / "earlier.db")) as conn:
+        for index in range(1, version + 1):
+            _apply(conn, index)
+        path = write_snapshot(conn, tmp_path / "snapshots", NOW)
+    assert backup.verify(settings, path)["schema"] == version
+    if version == 6:
+        restore(settings, path, NOW)
+        migrate(db, settings.backup_dir / PRE_MIGRATION)
+        assert rows(db, "PRAGMA user_version") == [(LATEST,)]
+
+
+def test_incomplete_pairs_do_not_displace_restorable_backup(settings, db, monkeypatch):
+    from pathlib import Path
+
+    from spunto.api.access import _backup_status
+
+    older = backup_now(settings, NOW)
+
+    def interrupted(*args, **kwargs):
+        raise OSError("synthetic write failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "write_text", interrupted)
+        with pytest.raises(OSError, match="synthetic"):
+            backup_now(settings, NOW + timedelta(hours=1))
+    # A legacy incomplete pair and a malformed sidecar are also ignored.
+    legacy = older.with_name(older.name.replace("0330", "0530"))
+    legacy.write_bytes(b"orphan")
+    malformed = older.with_name(older.name.replace("0330", "0630"))
+    malformed.write_bytes(b"orphan")
+    checksum_path(malformed).write_text("missing digest")
+    status = asyncio.run(_backup_status(SimpleNamespace(hosted=False, settings=settings)))
+    assert status["incomplete"] == 3 and status["last_at"] == "2026-10-13T03:30:00Z"
+    prune(settings.backup_dir, 1, 0, NOW)
+    assert "Restored" in restore(settings, older, NOW)
+
+
+def test_read_only_verify_detects_missing_and_same_size_damage(settings, db, monkeypatch, capsys):
+    import json
+
+    from spunto import cli
+
+    with closing(connect(db)) as conn:
+        note_id = seed_note(conn)
+        for data in (b"valid", b"absent", b"changed"):
+            digest = hashlib.sha256(data).hexdigest()
+            attachment_id = str(uuid.uuid7())
+            conn.execute(
+                "INSERT INTO attachment(id,sha256,mime,size,created_at) VALUES (?,?,?, ?,0)",
+                (attachment_id, digest, "image/png", len(data)),
+            )
+            conn.execute("INSERT INTO note_attachment VALUES (?,?)", (note_id, attachment_id))
+            if data != b"absent":
+                media_path = settings.attachments_dir / digest[:2] / digest[2:4] / digest
+                media_path.parent.mkdir(parents=True, exist_ok=True)
+                media_path.write_bytes(b"damaged" if data == b"changed" else data)
+    snapshot = backup_now(settings, NOW)
+    before = db.read_bytes()
+    monkeypatch.setattr(cli, "load_settings", lambda: settings)
+    assert cli.main(["verify", str(snapshot), "--media"]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["missing"] == result["damaged"] == 1
+    assert backup.verify(settings, snapshot)["damaged"] is None
+    assert before == db.read_bytes()
+    verify_checksum(snapshot)
+
+
+@pytest.mark.anyio
+async def test_packaged_upgrade_fixture_survives_startup_and_recovery(settings):
+    import runpy
+    from pathlib import Path
+
+    from spunto.auth.tokens import Principal
+    from spunto.core.notes import Notes
+    from spunto.main import startup
+
+    fixture = runpy.run_path(str(Path(__file__).parents[2] / "scripts/upgrade-fixture.py"))
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    fixture["seed"](settings.data_dir)
+    for stage in ("upgrade", "restore"):
+        async with startup(settings) as services:
+            owner = Principal("fixture", "session", "Fixture", "full", private_ok=True)
+            result = await Notes(services.store, owner).search("fixture #upgrade")
+            assert [note["id"] for note in result["hits"]] == [fixture["NOTE"]]
+            fixture["check"](settings.data_dir)
+            if stage == "upgrade":
+                path = await asyncio.to_thread(backup_now, settings)
+                assert not backup.verify(settings, path, media=True)["damaged"]
+        if stage == "upgrade":
+            restore(settings, path)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("publication", ["checksum", "database"])
+async def test_failed_publication_never_advances_backup_status_or_retention(
+    settings, db, monkeypatch, publication
+):
+    from pathlib import Path
+
+    from spunto.api.access import _backup_status
+
+    previous = backup_now(settings, NOW)
+    rename = Path.rename
+
+    def fail_publication(path, target):
+        if path.parent.name.startswith(".snapshot-") and (
+            path.name.endswith(".sha256") == (publication == "checksum")
+        ):
+            raise OSError("synthetic publication failure")
+        return rename(path, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", fail_publication)
+        with pytest.raises(OSError, match="synthetic publication failure"):
+            backup_now(settings, NOW + timedelta(days=1))
+    status = await _backup_status(SimpleNamespace(settings=settings, hosted=False))
+    assert status["last_at"] == NOW.isoformat().replace("+00:00", "Z")
+    prune(settings.backup_dir, 1, 0, NOW + timedelta(days=1))
+    assert previous.exists()
+    verify_checksum(previous)
+    # The orphan checksum from a failed database publication can be retried.
+    completed = backup_now(settings, NOW + timedelta(days=1))
+    verify_checksum(completed)
+
+
+@pytest.mark.anyio
+async def test_unfinished_legacy_backup_does_not_hide_last_complete_backup(settings, db):
+    from spunto.api.access import _backup_status
+
+    previous = backup_now(settings, NOW)
+    incomplete = settings.backup_dir / f"spunto-2026-10-14T0330Z-s{LATEST}.db"
+    incomplete.write_bytes(b"not a completed snapshot")
+    checksum_path(incomplete).write_text("unfinished")
+    status = await _backup_status(SimpleNamespace(settings=settings, hosted=False))
+    assert status["last_at"] == NOW.isoformat().replace("+00:00", "Z")
+    prune(settings.backup_dir, 1, 0, NOW + timedelta(days=1))
+    assert previous.exists() and incomplete.exists()

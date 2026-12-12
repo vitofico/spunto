@@ -44,7 +44,8 @@ class PlatformSpeechEngine(private val context: Context) : SpeechEngine {
     override fun destroy() { recognizer?.cancel(); recognizer?.destroy(); recognizer=null }
     companion object {
         fun onDeviceAvailable(context: Context) = Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
-        fun available(context: Context, consent: Boolean) = onDeviceAvailable(context) || consent && SpeechRecognizer.isRecognitionAvailable(context)
+        fun available(context: Context, consent: Boolean) = canDictate(onDeviceAvailable(context),consent,consent && SpeechRecognizer.isRecognitionAvailable(context))
+        internal fun canDictate(local:Boolean,consent:Boolean,recognizer:Boolean) = local || consent && recognizer
         fun recognitionIntent(language: String, options: SpeechOptions) = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
@@ -57,9 +58,9 @@ class PlatformSpeechEngine(private val context: Context) : SpeechEngine {
             }
             if(Build.VERSION.SDK_INT >= 34 && options.auto) {
                 putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
-                putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES, arrayListOf("it-IT", "en-US"))
+                putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES, ArrayList(spokenLanguageTags))
                 putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH,RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
-                putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,arrayListOf("it-IT","en-US"))
+                putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,ArrayList(spokenLanguageTags))
             }
         }
         private fun words(bundle: Bundle?) = bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
@@ -73,8 +74,10 @@ class PlatformSpeechEngine(private val context: Context) : SpeechEngine {
         }
         suspend fun languageSupport(context: Context, language: String): LanguageAvailability = withContext(Dispatchers.Main) {
             if(!onDeviceAvailable(context)) return@withContext LanguageAvailability.Unavailable
-            if(Build.VERSION.SDK_INT < 33) return@withContext LanguageAvailability.Ready
-            languageSupport33(context,language)
+            if(Build.VERSION.SDK_INT < 33) return@withContext LanguageAvailability.Unknown
+            try { languageSupport33(context,language) }
+            catch(cancelled:kotlinx.coroutines.CancellationException) {throw cancelled}
+            catch(_:RuntimeException) {LanguageAvailability.Unknown}
         }
         @RequiresApi(33)
         private suspend fun languageSupport33(context:Context,language:String):LanguageAvailability = suspendCancellableCoroutine { continuation ->
@@ -90,22 +93,27 @@ class PlatformSpeechEngine(private val context: Context) : SpeechEngine {
         }
         suspend fun supportsAuto(context: Context): Boolean = withContext(Dispatchers.Main) {
             if(Build.VERSION.SDK_INT < 34 || !onDeviceAvailable(context)) return@withContext false
-            kotlinx.coroutines.withTimeoutOrNull(3000) { autoSupport34(context) } ?: false
+            try { kotlinx.coroutines.withTimeoutOrNull(3000) { autoSupport34(context) } ?: false }
+            catch(cancelled:kotlinx.coroutines.CancellationException) {throw cancelled}
+            catch(_:RuntimeException) {false}
         }
         @RequiresApi(34)
         private suspend fun autoSupport34(context:Context):Boolean = suspendCancellableCoroutine { continuation ->
                 val local=SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
                 continuation.invokeOnCancellation { android.os.Handler(context.mainLooper).post { local.destroy() } }
-                local.checkRecognitionSupport(recognitionIntent("it-IT",SpeechOptions(auto=true)),context.mainExecutor,object:RecognitionSupportCallback {
+                local.checkRecognitionSupport(recognitionIntent(defaultSpokenLanguage(context.resources.configuration.locales[0]),SpeechOptions(auto=true)),context.mainExecutor,object:RecognitionSupportCallback {
                     @RequiresApi(34) override fun onSupportResult(support:RecognitionSupport) { local.destroy();if(continuation.isActive) continuation.resume(support.installedOnDeviceLanguages.isNotEmpty()) }
                     override fun onError(error:Int) { local.destroy();if(continuation.isActive) continuation.resume(false) }
                 })
         }
         suspend fun download(context: Context, language: String): LanguageAvailability = withContext(Dispatchers.Main) {
             if(Build.VERSION.SDK_INT < 33 || !onDeviceAvailable(context)) return@withContext LanguageAvailability.Unavailable
-            val local=SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-            try { local.triggerModelDownload(recognitionIntent(language, SpeechOptions())); kotlinx.coroutines.delay(30_000) } finally { local.destroy() }
-            kotlinx.coroutines.withTimeoutOrNull(5000) { languageSupport(context,language) } ?: LanguageAvailability.Unknown
+            try {
+                val local=SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+                try { local.triggerModelDownload(recognitionIntent(language, SpeechOptions())); kotlinx.coroutines.delay(30_000) } finally { local.destroy() }
+                kotlinx.coroutines.withTimeoutOrNull(5000) { languageSupport(context,language) } ?: LanguageAvailability.Unknown
+            } catch(cancelled:kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch(_:RuntimeException) { LanguageAvailability.Unknown }
         }
     }
 }

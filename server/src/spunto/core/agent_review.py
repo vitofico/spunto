@@ -163,7 +163,8 @@ async def accept(ctx, note_id, base_version):
             raise Problem(409, "note_not_from_agent", tr("Note unavailable"))
         if not await _reviewed(conn, row["id"]):
             await conn.execute(
-                "INSERT INTO annotation VALUES (?,?,?,?,?,?)",
+                "INSERT INTO annotation(plugin_id,note_id,kind,payload,change_seq,updated_at) "
+                "VALUES (?,?,?,?,?,?)",
                 (PLUGIN, row["id"], MEMBERSHIP, "{}", await sequence(conn), ctx.clock()),
             )
         await _forget_legacy_record(conn, row["id"])
@@ -180,7 +181,8 @@ async def clear(conn, note_id, now):
     if deleted.rowcount:
         await _forget_legacy_record(conn, note_id)
         await conn.execute(
-            "INSERT OR REPLACE INTO tombstone VALUES ('annotation',?,?,?)",
+            "INSERT OR REPLACE INTO tombstone(kind,id,change_seq,deleted_at) "
+            "VALUES ('annotation',?,?,?)",
             (f"{PLUGIN}/{note_id}/{MEMBERSHIP}", await sequence(conn), now),
         )
 

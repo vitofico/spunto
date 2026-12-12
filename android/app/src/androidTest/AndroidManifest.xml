@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+ <application>
+  <!-- Synthetic pipe only; installed exclusively with the disposable instrumentation package. -->
+  <provider android:name="io.theficos.spunto.BlockingPhotoProvider" android:authorities="${applicationId}.slow-photo" android:exported="true" />
+ </application>
+</manifest>

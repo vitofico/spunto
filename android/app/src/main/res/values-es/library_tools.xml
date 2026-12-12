@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+ <string name="image_open">Ver imagen</string>
+ <string name="image_zoom_in">Acercar</string>
+ <string name="image_zoom_out">Alejar</string>
+ <string name="image_reset">Ajustar imagen</string>
+ <string name="image_unavailable">Imagen no disponible. Conéctate o inténtalo de nuevo.</string>
+ <string name="image_retry">Reintentar</string>
+ <string name="image_number">Imagen %1$d</string>
+ <string name="image_remove">Quitar imagen %1$d</string>
+ <string name="link_insert">Insertar enlace a una nota</string>
+ <string name="link_none">No hay notas coincidentes en este teléfono.</string>
+ <string name="search_include_archived">Incluir archivadas</string>
+ <string name="search_remember">Recordar búsquedas</string>
+ <string name="filter_utc_hint">Las fechas usan días del calendario UTC, con o sin conexión.</string>
+ <string name="repairs_title">Problemas de sincronización</string>
+ <string name="repairs_scope">Revisa todas las notas y archivos que requieren atención.</string>
+ <string name="repairs_last_attempt">Último intento: %1$s</string>
+ <string name="repairs_empty">No hay problemas que resolver.</string>
+ <string name="repairs_file">%1$s · %2$d bytes locales · %3$s</string>
+ <string name="local_library_title">Transferir biblioteca del teléfono</string>
+ <string name="local_library_scope">Un archivo sin conexión de notas, borradores, historial y archivos locales. Sin credenciales. Restaura solo en una biblioteca vacía sin vincular; se renuevan las identidades antes de sincronizar.</string>
+ <string name="local_library_export">Exportar archivo local</string>
+ <string name="local_library_import">Restaurar archivo local</string>
+ <string name="local_library_consent">El archivo incluye notas privadas y borradores. Quien tenga el archivo puede leerlos. Elige un destino de confianza.</string>
+ <string name="local_library_preview">Archivo verificado: %1$d notas, %2$d borradores, %3$d archivos. ¿Restaurar en esta biblioteca vacía?</string>
+ <string name="local_library_busy">Preparando y verificando archivos locales…</string>
+ <string name="local_library_done">Transferencia local completada.</string>
+ <string name="local_library_failed">No se completó la transferencia. Comprueba que la biblioteca no esté vinculada, los archivos estén disponibles y el archivo sea válido. Se conservan las notas existentes.</string>
+ <string name="local_library_empty_required">La restauración requiere una biblioteca vacía sin cuenta ni servidor vinculado.</string>
+ <string name="shared_note_browser">Notas compartidas en el navegador</string>
+ <string name="local_writing_metrics">Aceptadas %1$d de %2$d sugerencias · último modelo en %3$d ms. Los recuentos se quedan en el teléfono.</string>
+</resources>

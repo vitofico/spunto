@@ -4,13 +4,13 @@ from pydantic import Field, model_validator
 
 from spunto.ai.output import Output
 from spunto.core.quiet_changes import finish_summary, title_event
+from spunto.core.tool_inputs import MIN_TITLE_WORDS as MIN_TITLE_WORDS
 from spunto.host import Ctx, Plugin
 from spunto.host.language import tr
 from spunto.host.vocabulary import success_feedback
 from spunto.plugins._wave2 import backfill, eligible, excerpts, text, unchanged
 
 plugin = Plugin("title-summary")
-MIN_TITLE_WORDS = 300
 
 
 class Summary(Output):

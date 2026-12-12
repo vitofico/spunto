@@ -53,7 +53,24 @@ internal fun parseNoteToolInputs(detail: JsonObject?): NoteToolInputs {
 
 internal data class NoteToolScope(val server: String, val epoch: String)
 private val attachmentReference = Regex("/a/([0-9a-fA-F-]{36})(?![0-9a-fA-F-])")
-private val sourceLink = Regex("https?://[^\\s<>\\]\\)]+")
+private val sourceLink = Regex("https?://[^\\s<>\\]\\)]+",RegexOption.IGNORE_CASE)
+private fun isNoteSource(candidate:String?):Boolean {
+    val url = candidate?.takeIf { it.length <= 2048 && it.none { c -> c <= ' ' || c == '\u007f' || c == '\\' } }
+        ?.let { runCatching { URI(it) }.getOrNull() }
+    return url != null && url.scheme?.lowercase() in setOf("http", "https") &&
+        !url.host.isNullOrEmpty() && url.rawAuthority?.contains('@') == false
+}
+
+internal fun sharedSourceUrl(text:String):String? {
+    val candidate=text.lineSequence().flatMap {line ->
+        val standalone=line.trim()
+        // A URI on its own line is exact. Punctuation may be part of a path or query.
+        if ((standalone.startsWith("https://",true) || standalone.startsWith("http://",true)) && standalone.none {it.isWhitespace()}) sequenceOf(standalone)
+        else sourceLink.findAll(line).map {it.value.trimEnd('.',',',';',':','!')}
+    }.distinct().take(2).singleOrNull() ?: return null
+    return candidate.takeIf {it.length<=2000 && isNoteSource(it)}
+}
+
 private val imageTypes = setOf("image/png", "image/jpeg", "image/webp", "image/gif")
 private val audioTypes = setOf("audio/ogg", "audio/opus", "audio/wav", "audio/x-wav")
 
@@ -69,10 +86,7 @@ internal fun legacyNoteToolInputs(note: Note, scope: NoteToolScope, attachments:
         inWord = word
     }
     val candidate = note.sourceUrl?.takeIf(String::isNotEmpty) ?: sourceLink.find(note.body)?.value
-    val url = candidate?.takeIf { it.length <= 2048 && it.none { c -> c <= ' ' || c == '\u007f' || c == '\\' } }
-        ?.let { runCatching { URI(it) }.getOrNull() }
-    val link = url != null && url.scheme?.lowercase() in setOf("http", "https") &&
-        !url.host.isNullOrEmpty() && url.rawAuthority?.contains('@') == false
+    val link = isNoteSource(candidate)
     val ids = attachmentReference.findAll(note.body).map { it.groupValues[1] }.toSet()
     val types = attachments.filter {
         it.noteId == note.id && it.status == "uploaded" && it.serverUrl == scope.server &&

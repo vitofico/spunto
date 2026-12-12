@@ -169,7 +169,8 @@ async def test_attachment_export_uses_sharded_files_and_only_rewrites_markdown_d
         )
         for note in (first, second):
             await connection.execute(
-                "INSERT INTO note_attachment VALUES(?,?)", (note["id"], attachment_id)
+                "INSERT INTO note_attachment(note_id,attachment_id) VALUES(?,?)",
+                (note["id"], attachment_id),
             )
     response = await owner.client.get("/api/v1/export")
     assert response.status_code == 200
@@ -275,7 +276,11 @@ async def test_status_token_monitors_counts_and_backup_without_exposing_note_con
         == 1
     )
     assert report["database"]["size_bytes"] > 0 and report["uptime_seconds"] >= 0
+    from spunto.store.migrations import LATEST
+
+    assert report["backend"] == "sqlite" and report["schema"] == LATEST
     assert report["backup"]["size_bytes"] == snapshot.stat().st_size
+    assert report["backup"]["incomplete"] == 0
     assert report["backup"]["last_at"].endswith("Z") and report["backup"]["age_hours"] >= 0
     assert (
         "private-body-monitor-sentinel" not in response.text and "secret_hash" not in response.text
@@ -423,3 +428,141 @@ async def test_reference_is_static_offline_and_openapi_describes_note_responses(
         ]["schema"]["$ref"]
         == "#/components/schemas/SearchPage"
     )
+
+
+async def test_export_scope_and_omissions_are_reported_for_included_notes_only(owner):
+    from spunto.core.attachments import path_for, write_attachment
+
+    store, settings = owner.services.store, owner.services.settings
+    media = [
+        await write_attachment(store, settings, data, filename="item.txt", mime="text/plain")
+        for data in (b"shared", b"private", b"missing")
+    ]
+    shared, private, missing = media
+    visible = await save(owner, f"[one]({shared['url']}) [three]({missing['url']})")
+    hidden = await save(
+        owner, f"[common]({shared['url']}) [secret]({private['url']})", private=True
+    )
+    file = path_for(settings.attachments_dir, missing["sha256"])
+    file.unlink()
+    response = await owner.client.get("/api/v1/export?exclude_private=true")
+    assert response.headers["X-Spunto-Excluded-Private"] == "1"
+    assert response.headers["X-Spunto-Missing-Attachments"] == "1"
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        assert manifest["includes_private"] is False
+        assert manifest["missing_attachments"] == [
+            {"note_id": visible["id"], "attachment_id": missing["id"]}
+        ]
+        assert [p for p in archive.namelist() if p.startswith("attachments/")] == [
+            f"attachments/{shared['sha256']}.txt"
+        ]
+        assert hidden["id"] not in str(archive.namelist())
+        assert private["sha256"] not in str(manifest)
+    file.write_bytes(b"missing")
+    full = await owner.client.get("/api/v1/export")
+    assert full.headers["X-Spunto-Missing-Attachments"] == "0"
+    assert set(markdown_records(full.content)) == {hidden["id"], visible["id"]}
+
+
+async def test_hosted_export_stages_keyset_pages_on_one_worker(owner, monkeypatch):
+    import threading
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    from spunto.auth.tokens import Principal
+    from spunto.core.attachments import write_attachment
+    from spunto.core.postgres_export import _Stage, build_postgres_zip
+
+    store = owner.services.store
+    attachment = await write_attachment(
+        store, owner.services.settings, b"sample", filename="sample.png", mime="image/png"
+    )
+    body = f"#a #b #c ![image]({attachment['url']})"
+    ids = {str(uuid.uuid7()) for _ in range(105)}
+    async with store.write() as conn:
+        await conn.executemany(
+            "INSERT INTO note(id,body,title,body_hash,version,change_seq,created_at,updated_at,"
+            "source_kind,origin,created_by,updated_by)"
+            " VALUES (?,?,'test',?,1,1,1,1,'api','owner','tester','tester')",
+            [(key, body, hashlib.sha256(body.encode()).hexdigest()) for key in ids],
+        )
+        await conn.executemany(
+            "INSERT INTO label(id,key,path,created_at) VALUES (?,?,?,1)",
+            [(1, "a", "a"), (2, "b", "b"), (3, "c", "c")],
+        )
+        await conn.execute(
+            "INSERT INTO note_label SELECT note.id,label.id FROM note CROSS JOIN label"
+        )
+        await conn.execute("INSERT INTO note_attachment SELECT id,? FROM note", (attachment["id"],))
+
+    queries = []
+    workers = set()
+    insert = _Stage.insert
+
+    def measure(stage, table, columns, rows):
+        workers.add(threading.get_ident())
+        assert len(rows) <= 100
+        return insert(stage, table, columns, rows)
+
+    monkeypatch.setattr(_Stage, "insert", measure)
+
+    @asynccontextmanager
+    async def read():
+        async with store.read() as conn:
+
+            async def query(sql, params):
+                queries.append(sql)
+                return await conn.execute_fetchall(sql, params)
+
+            yield SimpleNamespace(execute_fetchall=query)
+
+    services = SimpleNamespace(settings=owner.services.settings, store=SimpleNamespace(read=read))
+    path = await build_postgres_zip(services, Principal("tester", "session", "Tester", "full"))
+    try:
+        records = markdown_records(path.read_bytes())
+        assert set(records) == ids
+        for _, metadata, text in records.values():
+            assert metadata["labels"] == ["a", "b", "c"]
+            assert text == body.replace(
+                attachment["url"], f"../../attachments/{attachment['sha256']}.png"
+            )
+        assert all("OFFSET" not in sql for sql in queries)
+        assert any("WHERE (note_id,label_id) > (?,?)" in sql for sql in queries)
+        assert len(workers) == 1 and threading.get_ident() not in workers
+    finally:
+        path.unlink()
+
+
+async def test_cancelled_hosted_export_discards_snapshot_and_finished_zip(owner, monkeypatch):
+    import threading
+
+    from spunto.auth.tokens import Principal
+    from spunto.core.postgres_export import _Stage, build_postgres_zip
+
+    await save(owner, "Cancelled export")
+    loop = asyncio.get_running_loop()
+    ready = asyncio.Event()
+    release = threading.Event()
+    paths = []
+    finish = _Stage.finish
+
+    def wait_for_cancellation(stage, *args):
+        path = finish(stage, *args)
+        paths.extend((stage.directory, path))
+        loop.call_soon_threadsafe(ready.set)
+        assert release.wait(10)
+        return path
+
+    monkeypatch.setattr(_Stage, "finish", wait_for_cancellation)
+    task = asyncio.create_task(
+        build_postgres_zip(owner.services, Principal("tester", "session", "Tester", "full"))
+    )
+    try:
+        await asyncio.wait_for(ready.wait(), timeout=10)
+        task.cancel()
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert len(paths) == 2 and not any(path.exists() for path in paths)

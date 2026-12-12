@@ -338,3 +338,39 @@ test("four steps remain reachable at 320px and 200% text in all themes", async (
   }
   await expect(page.getByLabel("New note")).toBeVisible();
 });
+
+test("the guide opens Devices without initiating pairing and remains completed", async ({
+  page,
+}) => {
+  const requests = await fixture(page);
+  await page.goto("/");
+  for (let n = 0; n < 3; n++)
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByRole("button", { name: "Open Devices" }).click();
+  await expect(page).toHaveURL("/settings/devices");
+  await page.goto("/");
+  await expect(page.getByLabel("New note")).toBeVisible();
+  expect(
+    requests.some((r) => r.path.includes("/pair") && r.method !== "GET"),
+  ).toBe(false);
+  await expect(guide(page)).toHaveCount(0);
+});
+
+test("viewers finish the guide in the current space with focus on All notes", async ({
+  page,
+}) => {
+  const requests = await fixture(page);
+  await page.route("**/api/v1/auth/session", (route) =>
+    route.fulfill({
+      json: { owner_id: "guide-owner", workspace_role: "viewer" },
+    }),
+  );
+  await page.goto("/");
+  for (let n = 0; n < 3; n++)
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByText(/This space is read-only/)).toBeVisible();
+  await page.getByRole("button", { name: "Browse notes" }).click();
+  await expect(page.locator(".home-picker")).toBeFocused();
+  await expect(page.getByLabel("New note")).toHaveCount(0);
+  expect(requests.filter((r) => r.method !== "GET")).toEqual([]);
+});

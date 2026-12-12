@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+ <string name="image_open">Esamina immagine</string>
+ <string name="image_zoom_in">Ingrandisci</string>
+ <string name="image_zoom_out">Riduci</string>
+ <string name="image_reset">Adatta immagine</string>
+ <string name="image_unavailable">Immagine non disponibile. Riconnettiti o riprova.</string>
+ <string name="image_retry">Riprova</string>
+ <string name="image_number">Immagine %1$d</string>
+ <string name="image_remove">Rimuovi immagine %1$d</string>
+ <string name="link_insert">Inserisci collegamento a una nota</string>
+ <string name="link_none">Nessuna nota corrispondente sul telefono.</string>
+ <string name="search_include_archived">Includi archiviate</string>
+ <string name="search_remember">Ricorda le ricerche</string>
+ <string name="filter_utc_hint">Le date usano i giorni del calendario UTC, online e offline.</string>
+ <string name="repairs_title">Problemi di sincronizzazione</string>
+ <string name="repairs_scope">Controlla tutte le note e gli allegati che richiedono attenzione.</string>
+ <string name="repairs_last_attempt">Ultimo tentativo: %1$s</string>
+ <string name="repairs_empty">Nessun problema da risolvere.</string>
+ <string name="repairs_file">%1$s · %2$d byte locali · %3$s</string>
+ <string name="local_library_title">Trasferisci la raccolta del telefono</string>
+ <string name="local_library_scope">Un archivio offline di note, bozze, cronologia e file locali. Nessuna credenziale. Ripristina solo in una raccolta vuota e non associata; le identità delle note vengono rinnovate prima della sincronizzazione.</string>
+ <string name="local_library_export">Esporta archivio locale</string>
+ <string name="local_library_import">Ripristina archivio locale</string>
+ <string name="local_library_consent">L’archivio include note private e bozze incomplete. Chi possiede il file può leggerle. Scegli una destinazione fidata.</string>
+ <string name="local_library_preview">Archivio verificato: %1$d note, %2$d bozze, %3$d file. Ripristinare nella raccolta vuota del telefono?</string>
+ <string name="local_library_busy">Preparazione e verifica dei file locali…</string>
+ <string name="local_library_done">Trasferimento locale completato.</string>
+ <string name="local_library_failed">Trasferimento non completato. Controlla che la raccolta non sia associata, i file siano disponibili e l’archivio sia valido. Le note esistenti sono conservate.</string>
+ <string name="local_library_empty_required">Il ripristino richiede una raccolta vuota senza account o server associato.</string>
+ <string name="shared_note_browser">Note condivise nel browser</string>
+ <string name="local_writing_metrics">Accettati %1$d suggerimenti su %2$d · ultimo modello in %3$d ms. I conteggi restano sul telefono.</string>
+</resources>

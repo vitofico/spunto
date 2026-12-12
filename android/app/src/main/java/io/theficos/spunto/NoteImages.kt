@@ -3,14 +3,30 @@ package io.theficos.spunto
 import io.theficos.spunto.core.design.imageAttachmentReferences
 import io.theficos.spunto.data.local.AttachmentEntity
 
-internal data class NoteImage(val target:String?,val local:AttachmentEntity?)
+internal data class NoteImage(val target:String?,val local:AttachmentEntity?,val label:String?=null)
 /** Parsed body references own visibility/order; retained rows only supply offline bytes. */
 internal fun noteImages(body:String,attachments:List<AttachmentEntity>):List<NoteImage> {
  val images=attachments.filter {it.kind=="image" && it.mime.startsWith("image/")}
  return imageAttachmentReferences(body).mapNotNull { (target,offset) ->
   if(target.startsWith("/a/")) {
    val local=images.firstOrNull {it.remoteId==target.substringAfterLast('/') || it.marker.isNotEmpty() && body.startsWith(it.marker,offset)}
-   NoteImage(target,local)
+   NoteImage(target,local,imageAltAt(body,offset))
   } else images.firstOrNull {it.remoteId==null && it.marker==target}?.let {NoteImage(null,it)}
  }
+}
+
+/** The parser already established an image at this offset; retain escaped and nested caption text. */
+internal fun imageAltAt(body:String,offset:Int):String? {
+ if(!body.startsWith("![",offset)) return null
+ val label=StringBuilder();var depth=1;var cursor=offset+2
+ while(cursor<body.length) {
+  val character=body[cursor++]
+  when(character) {
+   '\\' -> if(cursor<body.length) label.append(body[cursor++])
+   '[' -> {depth++;label.append(character)}
+   ']' -> {depth--;if(depth==0) return label.toString().replace('\n',' ').trim().takeIf {it.isNotBlank()};label.append(character)}
+   else -> label.append(character)
+  }
+ }
+ return null
 }

@@ -174,7 +174,8 @@ class ScopedCapture:
             if row is None:
                 raise ContextError("capture_source_changed")
             await conn.execute(
-                "INSERT INTO note_text VALUES(?,?,?,?) ON CONFLICT(plugin_id,note_id) DO UPDATE "
+                "INSERT INTO note_text(plugin_id,note_id,text,updated_at) "
+                "VALUES(?,?,?,?) ON CONFLICT(plugin_id,note_id) DO UPDATE "
                 "SET text=excluded.text,updated_at=excluded.updated_at",
                 (self.ctx.plugin_id, note_id, text, self.ctx.clock()),
             )

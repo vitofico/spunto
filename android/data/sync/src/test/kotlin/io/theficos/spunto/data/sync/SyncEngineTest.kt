@@ -549,4 +549,240 @@ class SyncEngineTest {
   assertTrue(pushed.isEmpty());assertEquals(emptyMap<String,String>(),repo.refused.first());assertTrue(repo.dao.outbox().isEmpty())
   assertEquals("Owner words\n\nDecided on the web",repo.dao.get(id)!!.body);assertFalse(repo.dao.get(id)!!.pending)
  }
+
+ @Test fun refusedMediaKeepsItsFileAndDoesNotBlockOtherWritesOrPulls()=runBlocking {
+  val file=java.io.File.createTempFile("synthetic-image",".png")
+  try {
+   file.writeBytes(ByteArray(2_000_000))
+   val attached=repo.create("Queued with image")
+   val image=repo.queueImage(attached,file.absolutePath,"image/png")
+   val plain=repo.create("Unrelated")
+   val remote=uuidV7()
+   val pushed=mutableListOf<JsonObject>()
+   val fallback=refusingServer(pushed,pullNote(remote,"New words",2)["items"]!!.jsonArray) {applied(it)}
+   var uploads=0
+   val catalogQueries=mutableListOf<String?>()
+   server.dispatcher=object:Dispatcher() {override fun dispatch(request:RecordedRequest):MockResponse {
+    val url=request.requestUrl!!
+    if(url.encodedPath=="/api/v1/plugins") catalogQueries+=url.queryParameter("stats")
+    return when(url.encodedPath) {
+     "/api/v1/meta"->response("""{"sync_epoch":"e","max_upload_bytes":20000000}""")
+     "/api/v1/attachments"->{uploads++;response("""{"code":"quota_exceeded"}""",413)}
+     else->fallback.dispatch(request)
+    }
+   }}
+   repeat(2) {assertEquals(SyncStatus.Complete(1),engine().sync())}
+   assertEquals(1,uploads)
+   assertEquals(listOf("false","false"),catalogQueries)
+   assertEquals(plain,pushed.single()["note_id"]!!.jsonPrimitive.content)
+   assertEquals("New words",repo.dao.get(remote)!!.body)
+   assertEquals("refused",repo.dao.attachment(image)!!.status)
+   assertEquals(2_000_000L,file.length())
+   repo.retryAttachment(image)
+   assertEquals("queued",repo.dao.attachment(image)!!.status)
+  } finally {file.delete()}
+ }
+ @Test fun sameEpochResyncPreservesBothBranchesAndSettlesOnce()=runBlocking {
+  val id=uuidV7()
+  val copy=uuidV7()
+  val earlier=repo.create("Earlier edit")
+  val before=Note(id,"Before editing",serverRev=5)
+  repo.putNote(before)
+  repo.update(id,"Phone words")
+  repo.dao.putState(SyncStateEntity(epoch="e",cursor="e.1"))
+  val pushed=mutableListOf<JsonObject>()
+  val fallback=refusingServer(pushed,pullNote(id,"Web words",2)["items"]!!.jsonArray,mapOf(id to note(id,"Web words",2))) {
+   buildJsonObject {
+    put("status","conflict");put("version",2);put("conflict_id",copy)
+    put("note",JsonObject(note(copy,"Phone words")+("conflict_of" to JsonPrimitive(id))))
+   }
+  }
+  var priorOp:JsonObject?=null
+  var replayed:JsonObject?=null
+  var requestBase:String?=null
+  server.dispatcher=object:Dispatcher() {override fun dispatch(request:RecordedRequest):MockResponse {
+   val path=request.requestUrl!!.encodedPath
+   if(path=="/api/v1/sync/push") {
+    val ops=Json.parseToJsonElement(request.body.clone().readUtf8()).jsonObject["ops"]!!.jsonArray
+    if(ops.size>1) priorOp=ops.first().jsonObject
+    else if(ops.first().jsonObject["note_id"]==JsonPrimitive(earlier)) {
+     val existing=ops.single().jsonObject
+     replayed=existing
+     return response(buildJsonObject {
+      put("epoch","e");put("results",buildJsonArray {add(buildJsonObject {
+       put("op_id",existing["op_id"]!!);put("status","duplicate");put("original",applied(existing))
+      })})
+     }.toString())
+    } else if(ops.single().jsonObject["type"]==JsonPrimitive("note.restore")) return fallback.dispatch(request)
+    return response("""{"code":"resync_required"}""",409)
+   }
+   if(path=="/api/v1/sync/reconcile") {
+    requestBase=Json.parseToJsonElement(request.body.readUtf8()).jsonObject["notes"]!!.jsonArray.single().jsonObject["base_hash"]?.jsonPrimitive?.content
+    return response("""{"epoch":"e","restore_ids":["$id"],"unverified_ids":["$id"]}""")
+   }
+   return fallback.dispatch(request)
+  }}
+  repeat(2) {assertEquals(SyncStatus.Complete(0),engine().sync())}
+  assertNotNull(priorOp)
+  assertEquals(priorOp,replayed)
+  assertEquals(before.bodyHash,requestBase)
+  assertEquals("note.restore",pushed.single()["type"]!!.jsonPrimitive.content)
+  assertFalse(pushed.single().containsKey("base_version"))
+  assertEquals("Web words",repo.dao.get(id)!!.body)
+  assertEquals("Phone words",repo.dao.get(copy)!!.body)
+  assertTrue(repo.dao.outbox().isEmpty())
+ }
+ @Test fun dailyEntriesFreezeDayAndRetryWithTheSameIdentity()=runBlocking {
+  val boundary=4*60+30
+  val morning=java.time.OffsetDateTime.parse("2026-12-12T04:30:01+01:00")
+  repo.appendToday("Earlier",boundary,morning.minusSeconds(2))
+  repo.appendToday("Later",boundary,morning)
+  val entries=repo.dao.pendingDailyEntries()
+  assertEquals(listOf("2026-12-11","2026-12-12"),entries.map {it.day})
+  val posts=mutableListOf<JsonObject>()
+  val fallback=refusingServer(mutableListOf()) {applied(it)}
+  server.dispatcher=object:Dispatcher() {override fun dispatch(request:RecordedRequest):MockResponse {
+   if(request.requestUrl!!.encodedPath!="/api/v1/notes/daily-entry") return fallback.dispatch(request)
+   val data=Json.parseToJsonElement(request.body.readUtf8()).jsonObject
+   posts+=data
+   return if(posts.size==1) response("{}",500) else response(data.toString())
+  }}
+  assertTrue(engine().sync() is SyncStatus.Waiting)
+  assertEquals(SyncStatus.Complete(0),engine().sync())
+  assertEquals(posts[0],posts[1])
+  assertEquals(entries.map {it.id},posts.drop(1).map {it["entry_id"]!!.jsonPrimitive.content})
+  assertEquals(entries.map {it.capturedAt},posts.drop(1).map {it["captured_at"]!!.jsonPrimitive.content})
+  assertTrue(repo.dao.pendingDailyEntries().isEmpty())
+ }
+
+ @Test fun epochReplacesOldServerOutputsAndDeletionWithoutLosingPendingJournal()=runBlocking {
+  val config=hostedConfig("viewer")
+  val workspace=NotesRepository(db,config.replicaId)
+  val live=uuidV7()
+  val local=workspace.save("Owner words",decisionJournal=DecisionJournal(rationale="Local rationale"))
+  val dao=workspace.dao
+  dao.putState(SyncStateEntity(epoch="old",cursor="old.1",replicaId=config.replicaId))
+  dao.putTombstone(TombstoneEntity(live,5,"old"))
+  for(kind in listOf("annotation","suggestion","review-refusal")) dao.putOutput(PluginOutputEntity(kind,"obsolete",live,"{}"))
+  val fallback=refusingServer(mutableListOf(),pullNote(live,"Restored",2)["items"]!!.jsonArray) {applied(it)}
+  server.dispatcher=object:Dispatcher() {override fun dispatch(request:RecordedRequest):MockResponse {
+   return if(request.requestUrl!!.encodedPath=="/api/v1/sync/reconcile") response("""{"epoch":"e","restore_ids":[]}""") else fallback.dispatch(request)
+  }}
+  assertEquals(SyncStatus.Complete(1),SyncEngine(workspace,{config}).sync())
+  assertNull(dao.tombstone(live))
+  assertEquals("Restored",dao.get(live)!!.body)
+  assertNull(dao.output("annotation","obsolete"))
+  assertNull(dao.output("suggestion","obsolete"))
+  assertNotNull(dao.output("review-refusal","obsolete"))
+  assertNotNull(dao.output("annotation","decision-journal/$local/member:journal"))
+ }
+ @Test fun ownerHonorsCurrentEpochTombstoneAndReleasesOldOneOnLiveProof()=runBlocking {
+  val restored=uuidV7();val deleted=uuidV7()
+  repo.dao.putState(SyncStateEntity(epoch="e",cursor="e.1"))
+  repo.dao.putTombstone(TombstoneEntity(restored,10,"old"))
+  repo.dao.putTombstone(TombstoneEntity(deleted,10,"e"))
+  val changes=listOf(restored,deleted).flatMap {pullNote(it,"Live",2)["items"]!!.jsonArray}
+  server.dispatcher=refusingServer(mutableListOf(),JsonArray(changes)) {applied(it)}
+  assertEquals(SyncStatus.Complete(0),engine().sync())
+  assertNull(repo.dao.tombstone(restored))
+  assertEquals("Live",repo.dao.get(restored)!!.body)
+  assertNotNull(repo.dao.tombstone(deleted))
+  assertNull(repo.dao.get(deleted))
+ }
+
+ @Test fun epochDoesNotTreatDownloadedWordsAsAnOpenEditorsAncestor()=runBlocking {
+  val config=hostedConfig("viewer")
+  val workspace=NotesRepository(db,config.replicaId)
+  val ids=listOf(uuidV7(),uuidV7())
+  val writes=ids.map {id ->
+   workspace.putNote(Note(id,"Editor base",serverRev=1))
+   val lease=workspace.beginEditor(id)
+   workspace.openEditor(lease)
+   workspace.putNote(Note(id,"Other device",serverRev=2))
+   workspace.editorWrite(lease,"From editor")
+  }
+  workspace.finishEditor(writes.first())
+  // Include the second note in the viewer reconciliation without altering its ancestry.
+  workspace.setFlags(ids.last(),pinned=true)
+  workspace.dao.putState(SyncStateEntity(epoch="old",cursor="old.1",replicaId=config.replicaId))
+  var manifest=emptyMap<String,JsonObject>()
+  server.dispatcher=object:Dispatcher() {override fun dispatch(request:RecordedRequest):MockResponse =
+   when(request.requestUrl!!.encodedPath) {
+    "/api/v1/meta"->response("""{"sync_epoch":"new"}""")
+    "/api/v1/sync/reconcile"->{
+     manifest=Json.parseToJsonElement(request.body.readUtf8()).jsonObject["notes"]!!.jsonArray.map {it.jsonObject}.associateBy {it["id"]!!.jsonPrimitive.content}
+     runBlocking {workspace.finishEditor(writes.last())}
+     response(buildJsonObject {put("epoch","new");put("restore_ids",JsonArray(ids.map(::JsonPrimitive)))}.toString())
+    }
+    "/api/v1/sync/pull"->response("""{"epoch":"new","cursor":"new.1","has_more":false,"plugins_rev":0,"items":[]}""")
+    "/api/v1/plugins","/api/v1/plugins/manifest"->response("""{"plugins":[]}""")
+    else->response("{}",404)
+   }
+  }
+  assertTrue(SyncEngine(workspace,{config}).sync() is SyncStatus.Complete)
+  assertFalse(manifest.getValue(ids.first()).containsKey("base_hash"))
+  assertTrue(manifest.getValue(ids.last()).containsKey("base_hash"))
+  val restores=workspace.dao.outbox().map {Json.decodeFromString<OutboxOperation>(it.payload)}.filter {it.type=="note.restore"}
+  assertEquals(ids.toSet(),restores.map {it.noteId}.toSet())
+  assertTrue(restores.all {it.baseVersion==null && it.body=="From editor"})
+ }
+ @Test fun rebasingPreservesEditBeforeTrashEvenAtEqualTimestamps()=runBlocking {
+  val id=repo.create("Initial words")
+  val create=repo.dao.outbox().single()
+  repo.dao.markSent(listOf(create.opId))
+  val update=OutboxOperation(type="note.update",noteId=id,body="Final words",baseVersion=0)
+  val trash=OutboxOperation(type="note.flags",noteId=id,trashed=true)
+  for(op in listOf(update,trash)) repo.dao.putOutbox(OutboxEntity(op.opId,id,Json.encodeToString(OutboxOperation.serializer(),op),create.createdAt))
+  val pushed=mutableListOf<JsonObject>()
+  server.dispatcher=refusingServer(pushed) {op ->
+   if(op["type"]==JsonPrimitive("note.flags")) buildJsonObject {put("status","applied");put("version",2)}
+   else applied(op)
+  }
+  assertEquals(SyncStatus.Complete(0),engine().sync())
+  assertEquals(listOf("note.create","note.update","note.flags"),pushed.map {it["type"]!!.jsonPrimitive.content})
+  assertEquals(1,pushed[1]["base_version"]!!.jsonPrimitive.int)
+ }
+
+ @Test fun earlierEpochRestoreCannotOverwriteAReusedRevision()=runBlocking {
+  val id=uuidV7()
+  val config=hostedConfig("viewer")
+  val workspace=NotesRepository(db,config.replicaId)
+  workspace.putNote(Note(id,"Old base",serverRev=2))
+  workspace.update(id,"Pending words")
+  val edit=workspace.dao.outbox().single()
+  workspace.dao.markSent(listOf(edit.opId))
+  val frozen=OutboxOperation(type="note.restore",noteId=id,body="Pending words",baseVersion=2,supersededOpIds=listOf(edit.opId))
+  workspace.dao.putOutbox(OutboxEntity(frozen.opId,id,Json.encodeToString(OutboxOperation.serializer(),frozen),-1,sent=true))
+  workspace.dao.putState(SyncStateEntity(epoch="old",cursor="old.1",replicaId=config.replicaId))
+  server.enqueue(response("""{"sync_epoch":"new"}"""))
+  server.enqueue(response("""{"epoch":"new","restore_ids":["$id"],"unverified_ids":["$id"]}"""))
+  server.enqueue(response("""{"epoch":"new","cursor":"new.1","has_more":false,"plugins_rev":0,"items":[]}"""))
+  repeat(2) {server.enqueue(response("""{"plugins":[]}"""))}
+  assertEquals(SyncStatus.Complete(2),SyncEngine(workspace,{config}).sync())
+  val pending=workspace.dao.outbox()
+  assertTrue(pending.contains(edit.copy(sent=true)))
+  val newRow=pending.first()
+  val restore=Json.decodeFromString<OutboxOperation>(newRow.payload)
+  assertFalse(newRow.sent)
+  assertNotEquals(frozen.opId,newRow.opId)
+  assertEquals(frozen.copy(opId=newRow.opId,baseVersion=null),restore)
+ }
+
+ @Test fun liveRowRetiresOlderPurgeWhileRefusedWordsAwaitSettlement()=runBlocking {
+  val id=uuidV7()
+  repo.putNote(Note(id,"Known",serverRev=1))
+  repo.update(id,"Unsynced")
+  repo.dao.reject(repo.dao.outbox().single().opId,"not_found")
+  repo.dao.putState(SyncStateEntity(epoch="e",cursor="e.1"))
+  repo.dao.putTombstone(TombstoneEntity(id,1,"old"))
+  server.dispatcher=refusingServer(mutableListOf(),pullNote(id,"Live again",2)["items"]!!.jsonArray) {applied(it)}
+  assertEquals(SyncStatus.Complete(0),engine().sync())
+  assertNull(repo.dao.tombstone(id))
+  assertEquals("Unsynced",repo.dao.get(id)!!.body)
+  val copy=repo.keepRefusedAsNewNote(id,"Rationale","Review")
+  server.dispatcher=refusingServer(mutableListOf(),notes=mapOf(id to note(id,"Live again",2))) {applied(it)}
+  assertEquals(SyncStatus.Complete(0),engine().sync())
+  assertEquals("Live again",repo.dao.get(id)!!.body)
+  assertEquals("Unsynced",repo.dao.get(copy)!!.body)
+ }
 }

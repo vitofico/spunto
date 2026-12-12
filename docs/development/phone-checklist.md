@@ -20,7 +20,7 @@ After intermittent USB loss, including after a cable change, the owner manually 
 
 These are pending physical-device checks, not a phone acceptance result. Use the phone's existing secure screen lock and enrolled biometrics; do not change its PIN or erase app data for testing.
 
-- Confirm **Settings → Devices → Unlock with biometrics or screen lock** starts off. Enable it and cancel the system prompt: it must remain off. Complete system authentication to enable it. Disabling must also require successful system authentication.
+- Confirm **Settings → Privacy → App lock** starts off. Enable it and cancel the system prompt: it must remain off. Complete system authentication to enable it. Disabling must also require successful system authentication.
 - Background Spunto and return. Before unlocking, notes, search results and drafts must be hidden. Fail a fingerprint attempt and cancel the prompt; the app must stay locked. Unlock with an enrolled strong biometric, then repeat with **Use screen lock** and the phone's PIN, pattern or password. If the device has no supported strong biometric, record that limitation and verify the screen-lock path.
 - Switch the screen off during use, then unlock the phone and return to Spunto. It must still require its own unlock. Repeat after force-stop/process restart and after Home while a biometric prompt is pending; a late result must not reveal notes without a current successful challenge. Rotate during a prompt and after unlocking; record duplicate prompts or a stuck lock.
 - Leave synthetic unsaved text in the main editor and in share capture. Background or switch the screen off, then unlock: the same draft must remain with no duplicate saved note. Check that the locked screen and recent-apps preview do not display that text.
@@ -44,6 +44,37 @@ These are pending physical-device checks, not a phone acceptance result. Use the
 - At 200% font size and with TalkBack, check capture, search, note actions, plugin permissions, recording controls and playback. Record clipped controls, missing names or focus traps.
 - Exercise a real text share, image share, camera capture, launcher shortcut, Quick Settings tile and widget using synthetic content. Confirm cancelling a capture leaves no unintended note.
 
+## Local next-word suggestions
+
+Use a legacy single-owner replica. Explicitly choose English, Italian, Spanish, German or French. Check that repetition within one eligible note produces no suggestion. Repeat the phrase in a second distinct eligible note and check that it becomes available. Switch libraries and confirm each retains its own preference. Confirm that hosted spaces offer no suggestions.
+
 ## Performance evidence
 
 Record perceived slow paths for cold opening to a usable keyboard, warm capture, share capture, Save-to-card and offline keyword search. Numeric acceptance still needs the reference-phone harness: cold-to-typing ≤1 second (p95 ≤1.5 seconds), warm/share ≤300 ms, Save commit and card acknowledgement ≤50 ms, local search p95 ≤200 ms and first 10,000-note Wi-Fi sync ≤30 seconds. Battery and speech-quality targets also need physical-device measurements; emulator timings and manual stopwatch checks do not certify them.
+
+## Comparable release receipt
+
+Copy [the blank receipt](release-device-evidence.json) outside the public source
+before each run. Each `not_run` entry records an outstanding check.
+Record source revision, exact APK SHA-256, server image digest, device model/OS,
+RAM, locale, keyboard, recognizer, screen reader and font scale before testing.
+Use only invented notes. Keep private device identifiers and operator details
+outside this repository. Use a new receipt for each rerun, including rebuilt APKs.
+
+For every case, record `pass`, `fail`, `blocked` or `not_run`, its timestamp,
+expected and observed behavior, and a private screenshot/video/log reference.
+A blocked case names the unavailable capability. Exercise at least one device
+with 4 GB RAM or less. Repeat keyboard composition, microphone denial, shared
+capture and unsaved draft recovery after process recreation without clearing app
+data. System biometric cancellation must preserve the draft and keep the lock.
+Compare receipts by case ID and build.
+
+For `talkback-save-conflict-photos`, use German long strings, TalkBack and 200%
+font scale. Reach capture, add/remove photo, save, reopen/edit, preserve a
+conflicting edit, resolve it and return focus to the editor/action. Require named
+controls, one useful save announcement per completed save, no announcements of
+note text, reachable recovery actions and no clipped focused controls. Repeat
+with a desktop screen reader in the web client. Record the reader/version and
+announcement wording. Browser/Compose semantics assertions complement this manual
+pass. Confirm spoken output with a screen reader. All combinations remain unrun until an
+actual receipt is supplied.

@@ -109,11 +109,11 @@
     <string name="core_copy">Kopieren</string>
     <string name="core_copied">Kopiert</string>
     <string name="core_share">Teilen</string>
-    <string name="core_private_hint">Von KI und Netzwerk-Plugins ausgeschlossen</string>
+    <string name="core_private_hint">Schließt KI und Netzwerkerweiterungen aus. Rechte im Bereich und ausdrücklich gewährter privater Agentenzugriff gelten weiter.</string>
     <string name="core_history">Verlauf</string>
     <string name="core_save_markdown">Als Markdown speichern</string>
     <string name="core_restore_trash">Aus Papierkorb wiederherstellen</string>
-    <string name="core_two_devices">Auf zwei Geräten bearbeitet. Beide Versionen bleiben erhalten</string>
+    <string name="core_two_devices">Diese Notiz hat zwei Versionen. Vergleiche sie und wähle, was du behalten möchtest.</string>
     <string name="core_hide">Ausblenden</string>
     <string name="core_compare">Vergleichen</string>
     <string name="core_original_missing">Das Original befindet sich noch nicht auf diesem Telefon.</string>

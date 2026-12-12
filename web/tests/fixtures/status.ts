@@ -1,0 +1,32 @@
+import type { ServerStatus } from "../../src/lib/types";
+export const fixtureStatus: ServerStatus = {
+  version: "fixture",
+  schema: 4,
+  backend: "sqlite",
+  sync_epoch: "fixture",
+  change_seq: 0,
+  uptime_seconds: 1,
+  ai: { enabled: false, capabilities: [], health: [], stats: [] },
+  database: {
+    size_bytes: 0,
+    size_kind: "database_file",
+    notes: 0,
+    private_notes: 0,
+    trashed_notes: 0,
+  },
+  backup: {
+    incomplete: 0,
+    last_at: null,
+    size_bytes: null,
+    age_hours: null,
+    managed: false,
+  },
+  login_slowdown: false,
+  theme_failures: [],
+  plugins: [],
+  jobs: [],
+  job_progress: [],
+  capture_progress: [],
+  credentials: [],
+  network_destinations: [],
+};

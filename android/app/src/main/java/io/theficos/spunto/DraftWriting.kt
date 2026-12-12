@@ -44,6 +44,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.theficos.spunto.core.model.Note
+import io.theficos.spunto.core.design.writingSections
+import io.theficos.spunto.core.plugins.TextChangePreview
 import io.theficos.spunto.core.plugins.objects
 import io.theficos.spunto.core.plugins.string
 import io.theficos.spunto.data.sync.ApiException
@@ -231,6 +233,7 @@ internal fun DraftWritingFooter(
     val updateOpen by rememberUpdatedState(onOpenChange)
     val currentOpen by rememberUpdatedState(isOpen)
     val open = isOpen()
+    var section by remember { mutableStateOf<DraftWritingTarget?>(null) }
     var promptFocused by remember { mutableStateOf(false) }
     val currentAuthority by rememberUpdatedState(authorized)
     val currentEnabled by rememberUpdatedState(enabled)
@@ -275,13 +278,21 @@ internal fun DraftWritingFooter(
                 when (val shown = stage) {
                     DraftWritingStage.Actions -> if (online) {
                         val snapshot = editor()
+                        val picked = section?.takeIf { it.original == snapshot.text && snapshot.selection.collapsed }
                         Text(disclosure, style = MaterialTheme.typography.bodySmall)
+                        if (picked != null) {
+                            TextButton(onClick = { section = null }) {
+                                Text(sectionLabel(picked))
+                            }
+                        }
                         Row {
                             DraftWritingAction.entries.forEach { action ->
-                                val target = DraftWritingTarget.from(snapshot, action)
+                                val target = picked ?: DraftWritingTarget.from(snapshot, action)
                                 ComposerTrayAction(action.icon, action.title, enabled && target.accepts(action)) {
-                                    val selected = DraftWritingTarget.from(editor(), action)
-                                    if (selected.accepts(action)) {
+                                    val current = editor()
+                                    val selected = picked ?: DraftWritingTarget.from(current, action)
+                                    if (selected.original == current.text && selected.accepts(action)) {
+                                        section = null
                                         if (action.input == null) start(DraftWritingStage.Pending(action, selected, ""))
                                         else stage = DraftWritingStage.Prompt(action, selected)
                                     }
@@ -289,8 +300,26 @@ internal fun DraftWritingFooter(
                             }
                         }
                         val selected = DraftWritingTarget.from(snapshot, DraftWritingAction.Polish).source
-                        if (selected.codePointCount(0, selected.length) > WritingSourceLimit) {
+                        if (picked == null && selected.codePointCount(0, selected.length) > WritingSourceLimit) {
                             Text(stringResource(R.string.writing_select_shorter), style = MaterialTheme.typography.bodySmall)
+                            if (snapshot.selection.collapsed) {
+                                val sections by key(selected) { produceState<List<IntRange>>(emptyList()) {
+                                    value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                                        writingSections(selected,WritingSourceLimit)
+                                    }
+                                }}
+                                var count by remember(selected) {mutableIntStateOf(8)}
+                                sections.take(count).forEach { range ->
+                                    val target = DraftWritingTarget(selected,range.first,range.last+1)
+                                    TextButton(enabled=enabled,onClick={
+                                        section=target
+                                        scope.launch {scrollState.scrollTo(0)}
+                                    }) { Text(sectionLabel(target)) }
+                                }
+                                if (count < sections.size) TextButton(onClick={ count+=8 }) {
+                                    Text(stringResource(R.string.core_show_more))
+                                }
+                            }
                         }
                     } else Text(stringResource(R.string.core_ask_connect), style = MaterialTheme.typography.bodySmall)
                     is DraftWritingStage.Prompt -> {
@@ -328,8 +357,15 @@ internal fun DraftWritingFooter(
                     is DraftWritingStage.Ready -> {
                         val current = editor()
                         val replacement = shown.target.replacementIn(current.text)
-                        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                            Text(shown.text, style = MaterialTheme.typography.bodyMedium)
+                        Column(Modifier.weight(1f, fill = false).verticalScroll(scrollState)) {
+                            var changes by remember(shown) { mutableStateOf(false) }
+                            if (changes) TextChangePreview(shown.target.source,shown.text)
+                            else Text(shown.text, style = MaterialTheme.typography.bodyMedium)
+                            if (shown.target.start != shown.target.end) {
+                                TextButton(onClick={changes=!changes;scope.launch {scrollState.scrollTo(0)}}) {
+                                    Text(stringResource(if(changes) R.string.capture_plain_text else R.string.capture_changes))
+                                }
+                            }
                             if (replacement == null && shown.target.start != shown.target.end) {
                                 Text(stringResource(R.string.writing_source_changed), style = MaterialTheme.typography.bodySmall)
                             }
@@ -407,4 +443,11 @@ internal fun DraftWritingFooter(
             }
         }
     }
+}
+
+@Composable
+private fun sectionLabel(target:DraftWritingTarget):String {
+ val text=target.source
+ val end=text.offsetByCodePoints(0,minOf(36,text.codePointCount(0,text.length)))
+ return stringResource(R.string.capture_section,text.substring(0,end).lineSequence().first().trim(),text.codePointCount(0,text.length))
 }

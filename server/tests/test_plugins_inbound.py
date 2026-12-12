@@ -163,6 +163,12 @@ async def test_email_receipt_survives_checkpoint_failure_and_daily_limit(inbound
         and host.states["email-in"]["last_error"] == "creation_daily_limit"
     )
     assert (await ctx.storage.kv.get("checkpoint"))["uid"] == 5
+    progress = await ctx.storage.kv.get("capture_progress")
+    assert progress["pause_reason"] == "creation_daily_limit"
+    assert progress["next_retry_at"] == clock() + 3_600_000
+    await host.discover()
+    ctx = Ctx(host, "email-in", unattended=True)
+    assert await ctx.storage.kv.get("capture_progress") == progress
     clock.advance(86_400_000)
     await email_in.poll(ctx)
     assert len(await rows(host)) == 6
@@ -573,3 +579,100 @@ async def test_new_uidvalidity_restarts_receipts_without_losing_or_duplicating_m
     ]
     assert host.states["email-in"]["last_error"] is None
     assert (await ctx.storage.kv.get("checkpoint"))["uidvalidity"] == 78
+
+
+async def test_reviewed_skip_survives_restart_and_unblocks_later_mail(inbound, monkeypatch):
+    import spunto.net.imap
+
+    host, _ = inbound
+
+    async def read(url, **kwargs):
+        return {
+            "uidvalidity": 77,
+            "messages": [
+                item
+                for item in ({"uid": 1, "error": "oversized"}, {"uid": 2, "raw": mail()})
+                if item["uid"] > kwargs["after_uid"]
+            ],
+        }
+
+    monkeypatch.setattr(spunto.net.imap, "guarded_read", read)
+    context = Ctx(host, "email-in", unattended=True)
+    await email_in.poll(context)
+    review = await context.storage.kv.get("capture_review")
+    assert review["reason"] == "email_message_too_large"
+    assert not await rows(host)
+    # This is the owner API's durable decision, bound to the reviewed item identity.
+    await context.storage.kv.set("capture_review", {**review, "decision": "skip"})
+    await host.discover()
+    context = Ctx(host, "email-in", unattended=True)
+    await email_in.poll(context)
+    assert len(await rows(host)) == 1
+    assert (await context.storage.kv.get("checkpoint"))["uid"] == 2
+    assert await context.storage.kv.get("capture_review") is None
+    await email_in.poll(context)
+    assert len(await rows(host)) == 1
+    progress = await context.storage.kv.get("capture_progress")
+    assert progress["last_success_at"] is not None
+    assert progress["next_retry_at"] is not None
+
+
+async def test_telegram_reviewed_skip_and_budget_pause_are_metadata_only(inbound):
+    host, clock = inbound
+
+    async def fetch(ctx, url, **kwargs):
+        request = json.loads(kwargs["body"])
+        batch = [update(1, text=""), update(2, text="Synthetic next capture")]
+        return FetchResponse(
+            200,
+            httpx.Headers(),
+            json.dumps(
+                {
+                    "ok": True,
+                    "result": [item for item in batch if item["update_id"] >= request["offset"]],
+                }
+            ).encode(),
+        )
+
+    host.fetcher = fetch
+    context = Ctx(host, "telegram", unattended=True)
+    await telegram.poll(context)
+    assert not await rows(host)
+    review = await context.storage.kv.get("capture_review")
+    await context.storage.kv.set("capture_review", {**review, "decision": "skip"})
+    await telegram.poll(context)
+    assert len(await rows(host)) == 1
+    assert (await context.storage.kv.get("checkpoint"))["offset"] == 3
+    assert await context.storage.kv.get("capture_review") is None
+    from spunto.plugins import capture_operations
+
+    await capture_operations.paused(context, "creation_daily_limit", 3_600_000)
+    progress = await context.storage.kv.get("capture_progress")
+    assert progress["pause_reason"] == "creation_daily_limit"
+    assert progress["next_retry_at"] == clock() + 3_600_000
+    assert "Synthetic" not in json.dumps(progress)
+
+
+async def test_capture_review_api_rejects_stale_item_before_mutating_checkpoint(inbound):
+    from types import SimpleNamespace
+
+    from spunto.api.errors import Problem
+    from spunto.api.plugins import CaptureReviewBody, review_capture
+    from spunto.plugins.capture_operations import blocked
+
+    host, _ = inbound
+    context = Ctx(host, "email-in", unattended=True)
+    assert not await blocked(context, "source", 1, "email_message_unsupported")
+    review = await context.storage.kv.get("capture_review")
+    services = SimpleNamespace(host=host, store=host.store)
+    with pytest.raises(Problem) as failure:
+        await review_capture(
+            "email-in", CaptureReviewBody(id="f" * 64, action="skip"), "synthetic-session", services
+        )
+    assert failure.value.status == 409
+    assert await context.storage.kv.get("capture_review") == review
+    await review_capture(
+        "email-in", CaptureReviewBody(id=review["id"], action="skip"), "synthetic-session", services
+    )
+    assert (await context.storage.kv.get("capture_review"))["decision"] == "skip"
+    assert await context.storage.kv.get("checkpoint") is None

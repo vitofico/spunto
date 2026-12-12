@@ -158,6 +158,7 @@ export default function CommandResult(props: {
   surroundingTitle?: string;
   origin?: CommandOrigin;
   deskPage?: DeskPageActions;
+  renderText?: (item: unknown) => React.ReactNode;
 }) {
   const sourceId = props.origin?.args?.note_id;
   if (
@@ -239,6 +240,7 @@ function PluginResult({
   surroundingTitle,
   origin,
   deskPage,
+  renderText,
 }: {
   value: unknown;
   onDismiss?: () => void;
@@ -246,6 +248,7 @@ function PluginResult({
   surroundingTitle?: string;
   origin?: CommandOrigin;
   deskPage?: DeskPageActions;
+  renderText?: (item: unknown) => React.ReactNode;
 }) {
   useLanguage();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -793,6 +796,7 @@ function PluginResult({
           />
         )}
         <VocabularyOutput
+          renderText={renderText}
           key={responseId}
           result
           onOpenNote={onOpenNote}
@@ -818,7 +822,8 @@ function PluginResult({
           }
           formDetails={
             decisionCommand === "record-decision" &&
-            !currentOrigin?.args?.evidence
+            !currentOrigin?.args?.evidence &&
+            !currentOrigin?.args?.note_id
               ? {
                   label: t("decisions.add_details"),
                   fields: [

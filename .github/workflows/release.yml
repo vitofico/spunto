@@ -4,7 +4,7 @@ name: Release
 on:
   push:
     branches: [main]
-    paths: ["android/**", "server/**", "web/**", "spec/**", "scripts/**", "distribution/**", "fastlane/**", ".dockerignore", ".github/workflows/release.yml", ".github/workflows/server.yml", ".github/workflows/android.yml", ".github/workflows/server-recovery.yml", ".github/workflows/android-recovery.yml"]
+    paths: ["LICENSE", "PRIVACY.md", "android/**", "server/**", "web/**", "spec/**", "scripts/**", "distribution/**", "fastlane/**", ".dockerignore", ".github/workflows/release.yml", ".github/workflows/server.yml", ".github/workflows/security.yml", ".github/workflows/android.yml", ".github/workflows/server-recovery.yml", ".github/workflows/android-recovery.yml"]
   workflow_dispatch:
     inputs:
       publish_android:
@@ -109,6 +109,15 @@ jobs:
       release_date: ${{ needs.plan.outputs.date }}
       release_tree: ${{ needs.plan.outputs.tree }}
 
+  security-checks:
+    needs: plan
+    if: needs.plan.outputs.ready == 'true'
+    uses: ./.github/workflows/security.yml
+    with:
+      release_source: ${{ needs.plan.outputs.source }}
+      release_date: ${{ needs.plan.outputs.date }}
+      release_tree: ${{ needs.plan.outputs.tree }}
+
   # Two independent, unsigned builds of the planned tree. Only release can
   # access the signing key, after every required check has passed.
   apk:
@@ -166,11 +175,12 @@ jobs:
           overwrite: true
 
   release:
-    needs: [plan, checks, android-checks, apk]
+    needs: [plan, checks, android-checks, security-checks, apk]
     # Server-only releases deliberately skip both Android release builds.
     if: >-
       !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.ready == 'true' &&
       needs.checks.result == 'success' && needs.android-checks.result == 'success' &&
+      needs.security-checks.result == 'success' &&
       ((needs.plan.outputs.publish_android == 'true' && needs.apk.result == 'success') ||
        (needs.plan.outputs.publish_android == 'false' && needs.apk.result == 'skipped'))
     runs-on: ubuntu-24.04
@@ -351,6 +361,15 @@ jobs:
           docker buildx imagetools inspect "$IMAGE@$IMAGE_DIGEST" --format '{{json .Manifest}}' > "$RUNNER_TEMP/image-manifest.json"
           docker buildx imagetools inspect "$IMAGE@$IMAGE_DIGEST" --format '{{json .Image}}' > "$RUNNER_TEMP/image-configs.json"
           python3 scripts/server-release.py verify --version "$VERSION" --source "$RELEASE_SOURCE" --manifest "$RUNNER_TEMP/image-manifest.json" --configs "$RUNNER_TEMP/image-configs.json" --output server-release.json
+      - name: Boot and restore the immutable candidate before promotion
+        env:
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          candidate="$IMAGE@$IMAGE_DIGEST"
+          docker pull "$candidate"
+          scripts/smoke-selfhost.sh "$candidate"
+          docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Id}}' "$candidate" > smoke-platform.txt
+          echo "$candidate" >> smoke-platform.txt
       - name: Preserve verified assets before promoting Git refs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -360,6 +379,7 @@ jobs:
             spunto-*.apk.sha256
             android-version.json
             server-release.json
+            smoke-platform.txt
           if-no-files-found: error
           retention-days: 30
       - name: Atomically promote the tested commit and release tags

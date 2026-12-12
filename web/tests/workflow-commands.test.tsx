@@ -1,3 +1,5 @@
+import { SnapshotDecision } from "../src/pages/ThinkingDesk";
+import CommandProposal from "../src/features/CommandProposal";
 import DecisionManager from "../src/features/DecisionManager";
 import CommandResult from "../src/features/CommandResult";
 import { DecisionNoteActions } from "../src/features/DecisionJournal";
@@ -645,11 +647,14 @@ it("runs the highlighted slash command on Enter and moves with the arrows", () =
     },
   );
   const choose = vi.fn();
+  const editor = { current: null as HTMLTextAreaElement | null };
+  const dismiss = vi.fn();
   render(
     wrap(
       <>
-        <textarea aria-label="Body" />
-        <SlashCommands query="" onChoose={choose} />
+        <textarea ref={editor} aria-label="Body" />
+        <textarea aria-label="Other field" />
+        <SlashCommands owner={{ editor, dismiss }} query="" onChoose={choose} />
       </>,
     ),
   );
@@ -659,7 +664,19 @@ it("runs the highlighted slash command on Enter and moves with the arrows", () =
     "true",
     "false",
   ]);
+  expect(
+    fireEvent.keyDown(screen.getByLabelText("Other field"), { key: "Enter" }),
+  ).toBe(true);
+  expect(choose).not.toHaveBeenCalled();
+  expect(fireEvent.keyDown(body, { key: "Enter", isComposing: true })).toBe(
+    true,
+  );
   fireEvent.keyDown(body, { key: "ArrowDown" });
+  expect(
+    document.getElementById(body.getAttribute("aria-activedescendant")!),
+  ).toBe(options[1]);
+  fireEvent.keyDown(body, { key: "Escape" });
+  expect(dismiss).toHaveBeenCalledOnce();
   expect(screen.getAllByRole("option")[1].getAttribute("aria-selected")).toBe(
     "true",
   );
@@ -923,3 +940,123 @@ it.each(["inline", "long", "stale"] as const)(
     expect(decide).toHaveBeenCalledExactlyOnceWith("tidy-proposal", "accept");
   },
 );
+
+it("prepares a private decision from a desk snapshot only after the user asks, then waits for confirmation", async () => {
+  client.setQueryDefaults(["manifest"], { refetchOnMount: false });
+  manifest({
+    id: "decision-journal",
+    origin: "bundled",
+    creates: "owner",
+    contributes: {
+      commands: [
+        { id: "record-decision", title: "Record decision", where: ["palette"] },
+      ],
+    },
+  });
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  const seed = {
+    note_id: "snapshot-a",
+    rationale: "Consider the maintenance cost.",
+  };
+  const prepare = {
+    type: "form",
+    schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        note_id: { type: "string", default: seed.note_id },
+        rationale: { type: "string", maxLength: 700 },
+        private: { type: "boolean", default: true },
+      },
+    },
+  };
+  const command = vi
+    .spyOn(api, "command")
+    .mockResolvedValueOnce(prepare)
+    .mockResolvedValueOnce(prepare)
+    .mockResolvedValue({ type: "text", text: "Saved" });
+  render(wrap(<SnapshotDecision seed={seed} />));
+  const open = screen.getByRole("button", { name: "Record decision" });
+  expect(command).not.toHaveBeenCalled();
+  fireEvent.click(open);
+  expect(await screen.findByDisplayValue(seed.rationale)).toBeTruthy();
+  expect(command).toHaveBeenCalledExactlyOnceWith(
+    "decision-journal",
+    "record-decision",
+    { note_id: seed.note_id },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(command).toHaveBeenCalledTimes(1);
+  fireEvent.click(open);
+  fireEvent.change(await screen.findByDisplayValue(seed.rationale), {
+    target: { value: "Edited by owner" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save decision" }));
+  await waitFor(() => expect(command).toHaveBeenCalledTimes(3));
+  expect(command.mock.calls[2].slice(0, 3)).toEqual([
+    "decision-journal",
+    "record-decision",
+    expect.objectContaining({
+      note_id: seed.note_id,
+      rationale: "Edited by owner",
+      private: true,
+    }),
+  ]);
+});
+
+it("applies only the selected tidy hunks against the reviewed version", async () => {
+  const before = "old one\nkeep\nold two",
+    after = "new one\nkeep\nnew two";
+  vi.spyOn(api, "suggestions").mockResolvedValue({
+    suggestions: [
+      {
+        id: "partial",
+        plugin: "tidy",
+        note_id: "source",
+        note_version: 4,
+        action: "replace_body",
+        status: "pending",
+        payload: { body: after },
+      },
+    ],
+  } as never);
+  vi.spyOn(api, "note").mockResolvedValue({
+    id: "source",
+    body: before,
+    version: 4,
+  } as never);
+  const decide = vi
+    .spyOn(api, "decideSuggestion")
+    .mockResolvedValue({ applied: true } as never);
+  render(
+    wrap(
+      <CommandProposal
+        id="partial"
+        plugin="tidy"
+        noteId="source"
+        inline
+        onApplied={() => {}}
+      />,
+    ),
+  );
+  const review = await screen.findByRole<HTMLButtonElement>("button", {
+    name: "Review changes",
+  });
+  await waitFor(() => expect(review.disabled).toBe(false));
+  fireEvent.click(review);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Change 2" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply changes" }));
+  await waitFor(() =>
+    expect(decide).toHaveBeenCalledWith(
+      "partial",
+      "accept",
+      "new one\nkeep\nold two",
+      4,
+    ),
+  );
+});

@@ -285,19 +285,198 @@ async def run(count: int, samples: int) -> dict:
     return result
 
 
+class ProfileNotes(Notes):
+    """Time ranking and page hydration separately without changing production SQL."""
+
+    async def _keyword_candidates(self, *args, **kwargs):
+        start = time.perf_counter()
+        result = await super()._keyword_candidates(*args, **kwargs)
+        self.ranking_ms = (time.perf_counter() - start) * 1000
+        self.ranked_at = time.perf_counter()
+        return result
+
+    async def _serialize_many(self, *args, **kwargs):
+        result = await super()._serialize_many(*args, **kwargs)
+        self.hydration_ms = (time.perf_counter() - self.ranked_at) * 1000
+        return result
+
+
+async def profile_search(count, samples):
+    """Compare disposable FTS layouts, with and without a writer on unrelated text."""
+    result = {
+        "runs": [],
+        "sqlite": sqlite3.sqlite_version,
+        "notes": count,
+        "machine": platform.machine(),
+        "writer_interval_ms": 50,
+        "samples": samples,
+        "ordered_hits": {},
+    }
+    owner = Principal("benchmark", "session", "Benchmark", "full", private_ok=True)
+    for variant in ("default", "prefix3"):
+        with tempfile.TemporaryDirectory(prefix="spunto-search-profile-") as temporary:
+            directory = Path(temporary)
+            settings = Settings(
+                public_url=PUBLIC_URL,
+                data_dir=directory,
+                backup_dir=directory / "backups",
+                attachments_dir=directory / "attachments",
+                owner_password=secrets.token_urlsafe(24),
+            )
+            async with startup(settings) as services:
+                store = services.store
+                if variant == "prefix3":
+                    # Replace only the empty synthetic index in this disposable database.
+                    async with store.write() as conn:
+                        await conn.execute("DROP TABLE note_fts")
+                        await conn.execute(
+                            "CREATE VIRTUAL TABLE note_fts USING fts5(title,body,extra, tokenize='unicode61 remove_diacritics 2', prefix='3')"
+                        )
+                await seed(store, count)
+                writer = Notes(store, owner)
+                async with store.read() as conn:
+                    target = (
+                        await conn.execute_fetchall(
+                            "SELECT id FROM note WHERE rowid=?", (count,)
+                        )
+                    )[0][0]
+                current = await writer.edit(target, "Unrelated synthetic write A", 1)
+                reader = ProfileNotes(store, owner)
+
+                async def size():
+                    async with store.read() as conn:
+                        pages = (await conn.execute_fetchall("PRAGMA page_count"))[0][0]
+                        page_size = (await conn.execute_fetchall("PRAGMA page_size"))[
+                            0
+                        ][0]
+                    return pages * page_size
+
+                async def write_loop():
+                    nonlocal current
+                    while not stop.is_set():
+                        suffix = "A" if current["version"] % 2 else "B"
+                        start = time.perf_counter()
+                        current = await writer.edit(
+                            target,
+                            "Unrelated synthetic write " + suffix,
+                            current["version"],
+                        )
+                        writes.append((time.perf_counter() - start) * 1000)
+                        await asyncio.sleep(0.05)
+
+                for trial in range(3):
+                    for active in (False, True):
+                        run = {
+                            "variant": variant,
+                            "writer": active,
+                            "trial": trial + 1,
+                            "queries": {},
+                            "disk_bytes_before": await size(),
+                            "load": os.getloadavg(),
+                        }
+                        stop = asyncio.Event()
+                        writes = []
+                        task = asyncio.create_task(write_loop()) if active else None
+                        try:
+                            for key in ("prefix", "accent", "phrase"):
+                                groups = {"total": [], "rank": [], "hydrate": []}
+                                for index in range(samples + 3):
+                                    start = time.perf_counter()
+                                    page = await reader.search(
+                                        QUERIES[key], limit=50, mode="keyword"
+                                    )
+                                    elapsed = (time.perf_counter() - start) * 1000
+                                    ids = [note["id"] for note in page["hits"]]
+                                    if (
+                                        len(ids) != 50
+                                        or result["ordered_hits"].setdefault(key, ids)
+                                        != ids
+                                    ):
+                                        raise RuntimeError(
+                                            f"Ordered hits differ for {variant}/{key}"
+                                        )
+                                    if index >= 3:
+                                        for metric, value in zip(
+                                            groups,
+                                            (
+                                                elapsed,
+                                                reader.ranking_ms,
+                                                reader.hydration_ms,
+                                            ),
+                                            strict=True,
+                                        ):
+                                            groups[metric].append(value)
+                                run["queries"][key] = {
+                                    metric: timings(values)
+                                    for metric, values in groups.items()
+                                }
+                        finally:
+                            if task:
+                                stop.set()
+                                await task
+                        run["writes"] = timings(writes) if writes else None
+                        run["disk_bytes_after"] = await size()
+                        result["runs"].append(run)
+                        print(
+                            variant,
+                            trial + 1,
+                            "writes" if active else "idle",
+                            {
+                                k: v["total"]["p95_ms"]
+                                for k, v in run["queries"].items()
+                            },
+                            flush=True,
+                        )
+    result["target_ms"] = KEYWORD_TARGET_MS
+    result["passed"] = all(
+        q["total"]["p95_ms"] <= KEYWORD_TARGET_MS
+        for run in result["runs"]
+        for q in run["queries"].values()
+    )
+    return result
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--profile-search",
+        action="store_true",
+        help="three paired search runs with/without background writes and a disposable prefix index",
+    )
     parser.add_argument("--notes", type=int, default=50_000)
     parser.add_argument("--samples", type=int, default=20)
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.notes < 50_000 or not 10 <= args.samples <= 50:
         parser.error("Use at least 50000 notes and 10 to 50 samples per query.")
     logging.getLogger("spunto").setLevel(logging.ERROR)
     logging.getLogger("mcp").setLevel(logging.ERROR)
-    output = Path(tempfile.mkdtemp(prefix="spunto-perf-"))
-    result = asyncio.run(run(args.notes, args.samples))
-    (output / "results.json").write_text(json.dumps(result, indent=2) + "\n")
-    print(f"{'PASS' if result['passed'] else 'FAIL'}; full results: {output / 'results.json'}")
+    output = (
+        args.output or Path(tempfile.mkdtemp(prefix="spunto-perf-")) / "results.json"
+    )
+    result = asyncio.run(
+        (profile_search if args.profile_search else run)(args.notes, args.samples)
+    )
+    result["revision"] = os.environ.get("GITHUB_SHA")
+    if args.profile_search:
+        result["regressions"] = [
+            f"{row['variant']} trial={row['trial']} writer={row['writer']} {key}"
+            for row in result["runs"]
+            for key, query in row["queries"].items()
+            if query["total"]["p95_ms"] > KEYWORD_TARGET_MS
+        ]
+    else:
+        result["regressions"] = [
+            name
+            for name, row in result["queries"].items()
+            if row["keyword"]["p95_ms"] > KEYWORD_TARGET_MS
+            or row["mcp_http"]["p95_ms"] > MCP_TARGET_MS
+            or row["max_answer_chars"] > ANSWER_TARGET_CHARS
+        ]
+    for name in result["regressions"]:
+        print(f"::warning::Search benchmark over budget for {name}")
+    output.write_text(json.dumps(result, indent=2) + "\n")
+    print(f"{'PASS' if result['passed'] else 'FAIL'}; full results: {output}")
     return 0 if result["passed"] else 1
 
 

@@ -9,6 +9,7 @@ import stat
 import struct
 from contextlib import closing
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from urllib.parse import quote
 
@@ -18,12 +19,12 @@ from psycopg import sql
 from spunto.errors import OperatorError
 from spunto.store.db import _load_vec, now_ms
 from spunto.store.migrations import LATEST, MIGRATIONS
-from spunto.store.postgres import _COLUMNS, PostgresStore
+from spunto.store.postgres import DOMAIN_TABLES, PostgresStore
 
 _FTS = ("rowid", "title", "body", "extra")
 _VECTOR = ("model_key", "chunk_id", "embedding")
 _ROWIDS = {"note", "suggestion"}
-_TABLES = tuple(_COLUMNS) + ("note_fts", "chunk_vector")
+_TABLES = DOMAIN_TABLES + ("note_fts", "chunk_vector")
 _IDENTITIES = (
     ("note", "rowid"),
     ("suggestion", "rowid"),
@@ -136,12 +137,24 @@ def _validate_source(source):
     return vectors
 
 
+@cache
+def _domain_columns():
+    # Numbered migrations own SQLite layout; no adapter-maintained column-order mirror.
+    with closing(sqlite3.connect(":memory:")) as schema:
+        for migration in MIGRATIONS:
+            schema.executescript(migration)
+        return {
+            table: tuple(row[1] for row in schema.execute(f"PRAGMA table_info({table})"))  # noqa: S608
+            for table in DOMAIN_TABLES
+        }
+
+
 def _columns(table):
     if table == "note_fts":
         return _FTS
     if table == "chunk_vector":
         return _VECTOR
-    return tuple(_COLUMNS[table]) + (("rowid",) if table in _ROWIDS else ())
+    return _domain_columns()[table] + (("rowid",) if table in _ROWIDS else ())
 
 
 def _rows(source, table):
@@ -213,7 +226,7 @@ async def _target_is_empty(connection):
 
 async def _copy(source, connection, vectors, imported_at):
     audits, expected = {}, {}
-    for table in _COLUMNS:
+    for table in DOMAIN_TABLES:
         columns = _columns(table)
         override = sql.SQL(" OVERRIDING SYSTEM VALUE") if table in _ROWIDS else sql.SQL("")
         statement = sql.SQL("INSERT INTO spunto.{} ({}){} VALUES ({})").format(

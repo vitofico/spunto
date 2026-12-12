@@ -52,6 +52,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
@@ -1021,8 +1022,12 @@ class NewFeatureWorkflowTest {
             androidx.test.espresso.Espresso.closeSoftKeyboard()
             body.assertTextContains(decision)
             compose.onNodeWithText("Save").performScrollTo().performClick()
-            compose.waitUntil(10_000) { model.notes.value.any { it.body == decision } }
-            val saved = model.notes.value.single { it.body == decision }
+            val saved = runBlocking {
+                kotlinx.coroutines.withTimeout(10_000) {
+                    container.repository.notes.first { rows -> rows.any { it.body == decision } }
+                        .single { it.body == decision }
+                }
+            }
             compose.runOnIdle { connected.value = true }
             runBlocking { container.sync.sync() }
             assertEquals(decision, note(saved.id).string("body"))

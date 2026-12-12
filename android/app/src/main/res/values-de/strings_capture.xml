@@ -1,0 +1,16 @@
+<resources>
+    <string name="capture_restored">Entwurf wiederhergestellt</string>
+    <string name="capture_outside_range">Außerhalb dieses Zeitraums gespeichert</string>
+    <string name="capture_voice_unavailable">Diktieren ist nicht verfügbar. Du kannst weiterhin tippen.</string>
+    <string name="capture_pack_unavailable">%1$s ist auf diesem Smartphone offline nicht verfügbar.</string>
+    <string name="capture_plain_text">Klartext</string>
+    <string name="capture_changes">Änderungen</string>
+    <string name="capture_section">%1$s · %2$d Zeichen</string>
+    <string name="capture_templates">Vorlagen</string>
+    <string name="capture_template_save">Auswahl als Vorlage speichern</string>
+    <string name="capture_template_hint">Wähle bis zu 2.500 Zeichen aus. Vorlagen bleiben auf diesem Smartphone in diesem Bereich.</string>
+    <string name="capture_template_date">{{date}} durch das heutige Datum ersetzen</string>
+    <string name="capture_template_full">Entferne eine Vorlage, um eine weitere zu speichern.</string>
+    <string name="capture_template_applied">Vorlage eingefügt</string>
+    <string name="capture_edit_applied">Änderung übernommen</string>
+</resources>

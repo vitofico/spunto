@@ -1,0 +1,16 @@
+<resources>
+    <string name="capture_restored">Bozza ripristinata</string>
+    <string name="capture_outside_range">Nota salvata fuori da questo intervallo di date</string>
+    <string name="capture_voice_unavailable">La dettatura non è disponibile. Puoi comunque scrivere.</string>
+    <string name="capture_pack_unavailable">%1$s non è disponibile offline su questo telefono.</string>
+    <string name="capture_plain_text">Testo semplice</string>
+    <string name="capture_changes">Modifiche</string>
+    <string name="capture_section">%1$s · %2$d caratteri</string>
+    <string name="capture_templates">Modelli</string>
+    <string name="capture_template_save">Salva selezione come modello</string>
+    <string name="capture_template_hint">Seleziona fino a 2.500 caratteri. I modelli restano sul telefono in questo spazio.</string>
+    <string name="capture_template_date">Sostituisci {{date}} con la data di oggi</string>
+    <string name="capture_template_full">Elimina un modello per salvarne un altro.</string>
+    <string name="capture_template_applied">Modello inserito</string>
+    <string name="capture_edit_applied">Modifica applicata</string>
+</resources>

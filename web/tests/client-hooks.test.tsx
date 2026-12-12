@@ -418,10 +418,20 @@ it("autosaves an existing note after idle and on leaving", async () => {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1);
   });
-  expect(update).toHaveBeenCalledWith("existing", "after idle", 1);
+  expect(update).toHaveBeenCalledWith(
+    "existing",
+    "after idle",
+    1,
+    expect.any(String),
+  );
   act(() => editor.setBody("on leave"));
   await act(async () => {
     window.dispatchEvent(new Event("pagehide"));
   });
-  expect(update).toHaveBeenLastCalledWith("existing", "on leave", 2);
+  expect(update).toHaveBeenLastCalledWith(
+    "existing",
+    "on leave",
+    2,
+    expect.any(String),
+  );
 });

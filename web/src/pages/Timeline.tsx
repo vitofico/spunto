@@ -1,3 +1,4 @@
+import { labelKey } from "../lib/text";
 import { t, useLanguage } from "../lib/i18n";
 import {
   lazy,
@@ -11,7 +12,6 @@ import {
 import { useLocation } from "wouter";
 import {
   api,
-  fold,
   queryClient,
   useNotes,
   useDraftEditor,
@@ -22,6 +22,7 @@ import {
   useSyncState,
   useWorkspaceRole,
 } from "../lib";
+import type { LabelImpact } from "../lib/labelImpact";
 import { formatShortcut } from "../lib/platform";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
 import { supportsDecisionCapture } from "../features/decisionJournalData";
@@ -32,7 +33,7 @@ import { MoreMenu } from "../components/core/Menu";
 import { NotFound } from "../components/core/NotFound";
 import { useConfirm } from "../components/core/ConfirmDialog";
 import { useToast } from "../components/core/Toast";
-import { groupedNotes, NoteCard } from "../components/core/NoteCard";
+import { TimelinePages } from "../components/core/TimelinePages";
 
 const DecisionCapture = lazy(() =>
   import("../features/DecisionJournal").then((module) => ({
@@ -124,16 +125,13 @@ export default function Timeline({
   const [action, setAction] = useState<"rename" | "merge" | null>(null);
   const [emptyBusy, setEmptyBusy] = useState(false);
   const [emptyError, setEmptyError] = useState<string | null>(null);
-  const sentinel = useRef<HTMLDivElement>(null);
   const reviewDate = useRef<HTMLInputElement>(null);
   const all = useMemo(
     () => notes.data?.pages.flatMap((p) => p.notes) ?? [],
     [notes.data],
   );
-  const today = new Date().toDateString();
-  const groups = useMemo(() => groupedNotes(all), [all, today, language]);
   const count =
-    labels.data?.labels.find((l) => fold(l.path) === fold(label ?? ""))
+    labels.data?.labels.find((l) => labelKey(l.path) === labelKey(label ?? ""))
       ?.count ?? all.length;
   const title = label
     ? "#" + label
@@ -141,7 +139,11 @@ export default function Timeline({
       ? t("app.archive")
       : view === "trash"
         ? t("app.trash")
-        : pluginView?.title;
+        : view === "active-pinned"
+          ? t("library.pinned")
+          : view === "active-unlabeled"
+            ? t("library.unlabeled")
+            : pluginView?.title;
   useDocumentTitle(title);
   const EmptyHeading = label || view !== "timeline" ? "h2" : "h1";
   const heading = useRef<HTMLHeadingElement>(null);
@@ -150,18 +152,6 @@ export default function Timeline({
     focusLabelTitle = false;
     heading.current?.focus();
   }, []);
-  useEffect(() => {
-    if (!sentinel.current || !notes.hasNextPage) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting && !notes.isFetchingNextPage)
-          void notes.fetchNextPage();
-      },
-      { rootMargin: "400px" },
-    );
-    observer.observe(sentinel.current);
-    return () => observer.disconnect();
-  }, [notes.hasNextPage, notes.isFetchingNextPage, notes.fetchNextPage]);
   async function save() {
     if (
       draft.decision &&
@@ -173,7 +163,7 @@ export default function Timeline({
       label &&
       addLabel &&
       draft.body.trim() &&
-      !labelTokens(draft.body).some((token) => fold(token.path) === fold(label))
+      !labelTokens(draft.body).some((token) => token.key === labelKey(label))
     )
       draft.setBody(draft.body.trimEnd() + " #" + label);
     setDraftEpoch((draft) => draft + 1);
@@ -183,26 +173,64 @@ export default function Timeline({
   }
   async function removeLabel() {
     if (!label) return;
-    const impact = await api
-      .request<{ notes: number }>("/api/v1/labels/impact", {
+    const preview = await Promise.all([
+      import("../components/core/NoteDiff"),
+      api.request<LabelImpact>("/api/v1/labels/impact", {
         method: "POST",
         body: { old: label, new: null },
-      })
-      .catch(() => null);
+      }),
+    ]).catch(() => null);
+    if (!preview) {
+      toast.show({ message: t("labels.preview_failed") });
+      return;
+    }
+    const [{ NoteDiff }, impact] = preview;
     const ok = await confirm({
       title: t("timeline.remove_value1", { value1: label }),
-      body:
-        (impact
-          ? t("timeline.takes_value1_out_of_value2", {
-              value1: label,
-              value2: notesCount(impact.notes),
-            })
-          : "") + t("timeline.the_note_text_stays_child_labels_are_removed"),
+      body: (
+        <>
+          <p>
+            {(impact
+              ? t("timeline.takes_value1_out_of_value2", {
+                  value1: label,
+                  value2: notesCount(impact.notes),
+                })
+              : "") +
+              t("timeline.the_note_text_stays_child_labels_are_removed")}
+          </p>
+          {impact.descendants?.length ? (
+            <p>
+              {t("labels.descendants", {
+                labels: impact.descendants.map((item) => "#" + item).join(", "),
+              })}
+            </p>
+          ) : null}
+          {impact.samples?.map((sample) => (
+            <NoteDiff
+              key={sample.id}
+              before={sample.before}
+              after={sample.after}
+            />
+          ))}
+        </>
+      ),
       confirmLabel: t("timeline.remove_label"),
       danger: true,
     });
     if (!ok) return;
-    const result = await remove.mutateAsync(label);
+    let result;
+    try {
+      result = await remove.mutateAsync({
+        path: label,
+        revision: impact.revision,
+      });
+    } catch (error) {
+      toast.show({
+        message:
+          error instanceof Error ? error.message : t("labels.preview_failed"),
+      });
+      return;
+    }
     navigate("/");
     toast.show({
       message: t("timeline.removed_from_value1", {
@@ -214,32 +242,30 @@ export default function Timeline({
     setEmptyBusy(true);
     setEmptyError(null);
     try {
-      let total = 0;
-      let cursor: string | undefined;
-      do {
-        const page = await api.notes({ view: "trash", limit: 500, cursor });
-        total += page.notes.length;
-        cursor = page.next_cursor ?? undefined;
-      } while (cursor);
+      const preview = await api.trashPreview();
       setEmptyBusy(false);
       if (
         await confirm({
           title: t("timeline.delete_value1_forever", {
-            value1: notesCount(total),
+            value1: notesCount(preview.count),
           }),
           body: t("timeline.this_can_t_be_undone"),
           confirmLabel: t("note.delete_forever"),
           danger: true,
         })
       ) {
-        await api.emptyTrash();
+        await api.emptyTrash(preview.revision);
         await queryClient.invalidateQueries({ queryKey: ["notes"] });
       }
     } catch (error) {
       setEmptyError(
-        error instanceof Error
-          ? error.message
-          : t("timeline.could_not_empty_trash_try_again"),
+        error instanceof Error &&
+          "code" in error &&
+          error.code === "trash_changed"
+          ? t("recovery.trash_changed")
+          : error instanceof Error
+            ? error.message
+            : t("timeline.could_not_empty_trash_try_again"),
       );
     } finally {
       setEmptyBusy(false);
@@ -313,6 +339,16 @@ export default function Timeline({
               <span className="muted">{t("timeline.added_when_you_save")}</span>
             </p>
           )}
+          {draft.alternate && (
+            <button
+              className="button"
+              type="button"
+              disabled={draft.state === "saving"}
+              onClick={draft.alternate}
+            >
+              {t("draft.alternate")}
+            </button>
+          )}
           <Editor
             body={draft.body}
             setBody={draft.setBody}
@@ -321,8 +357,9 @@ export default function Timeline({
             autoFocus={false}
             compact
             draftEpoch={draftEpoch}
+            privateCapture={draft.private}
             writingScope={
-              draft.decision
+              draft.decision || draft.private
                 ? undefined
                 : { key: JSON.stringify([label, draftEpoch]) }
             }
@@ -332,62 +369,85 @@ export default function Timeline({
                 ? () => draft.setDecision(draft.decision ?? {})
                 : undefined
             }
+            capturePrivacy={
+              <>
+                <label
+                  className="capture-private"
+                  title={t("audience.private")}
+                >
+                  <input
+                    type="checkbox"
+                    checked={draft.private}
+                    onChange={(event) => draft.setPrivate(event.target.checked)}
+                    aria-describedby="capture-private-help"
+                  />{" "}
+                  {t("note.private")}
+                </label>
+                <span id="capture-private-help" className="sr-only">
+                  {t("audience.private")} {t("audience.shared")}
+                </span>
+              </>
+            }
             captureOptions={
-              (decisionCapture || draft.decision) && (
-                <div className="composer-decision">
-                  <label className="decision-toggle">
-                    <input
-                      type="checkbox"
-                      checked={!!draft.decision}
-                      onChange={(event) =>
-                        draft.setDecision(event.target.checked ? {} : undefined)
-                      }
-                    />{" "}
-                    {t("decisions.composer_type")}
-                  </label>
-                  {draft.decision && (
-                    <>
-                      {!decisionCapture && (
-                        <p role="status">
-                          {t("decisions.composer_unavailable")}
-                        </p>
-                      )}
-                      <label className="stack">
-                        {t("decisions.form.rationale")}
-                        <textarea
-                          className="field"
-                          rows={2}
-                          maxLength={700}
-                          value={draft.decision.rationale ?? ""}
-                          onChange={(event) =>
-                            draft.setDecision({
-                              ...draft.decision,
-                              rationale: event.target.value,
-                            })
-                          }
-                        />
-                      </label>
-                      <label className="stack">
-                        {t("decisions.form.review_on")}
-                        <input
-                          className="field"
-                          ref={reviewDate}
-                          type="date"
-                          min="0001-01-01"
-                          max="9999-12-31"
-                          value={draft.decision.review_on ?? ""}
-                          onChange={(event) =>
-                            draft.setDecision({
-                              ...draft.decision,
-                              review_on: event.target.value,
-                            })
-                          }
-                        />
-                      </label>
-                    </>
-                  )}
-                </div>
-              )
+              <>
+                {(decisionCapture || draft.decision) && (
+                  <div className="composer-decision">
+                    <label className="decision-toggle">
+                      <input
+                        type="checkbox"
+                        checked={!!draft.decision}
+                        onChange={(event) =>
+                          draft.setDecision(
+                            event.target.checked ? {} : undefined,
+                          )
+                        }
+                      />{" "}
+                      {t("decisions.composer_type")}
+                    </label>
+                    {draft.decision && (
+                      <>
+                        {!decisionCapture && (
+                          <p role="status">
+                            {t("decisions.composer_unavailable")}
+                          </p>
+                        )}
+                        <label className="stack">
+                          {t("decisions.form.rationale")}
+                          <textarea
+                            className="field"
+                            rows={2}
+                            maxLength={700}
+                            value={draft.decision.rationale ?? ""}
+                            onChange={(event) =>
+                              draft.setDecision({
+                                ...draft.decision,
+                                rationale: event.target.value,
+                              })
+                            }
+                          />
+                        </label>
+                        <label className="stack">
+                          {t("decisions.form.review_on")}
+                          <input
+                            className="field"
+                            ref={reviewDate}
+                            type="date"
+                            min="0001-01-01"
+                            max="9999-12-31"
+                            value={draft.decision.review_on ?? ""}
+                            onChange={(event) =>
+                              draft.setDecision({
+                                ...draft.decision,
+                                review_on: event.target.value,
+                              })
+                            }
+                          />
+                        </label>
+                      </>
+                    )}
+                  </div>
+                )}
+              </>
             }
             // Offline, the banner above already says the server can't be reached.
             error={
@@ -482,29 +542,15 @@ export default function Timeline({
             title={t("timeline.no_notes_here_yet")}
           />
         ))}
-      <section aria-label={t("review.notes")} aria-busy={notes.isPending}>
-        {groups.map((group) => (
-          <section key={group.title} aria-label={group.title}>
-            <h2 className="overline day">{group.title}</h2>
-            <div className="note-pane">
-              {group.notes.map((note) => (
-                <NoteCard key={note.id} note={note} />
-              ))}
-            </div>
-          </section>
-        ))}
-      </section>
-      <div ref={sentinel} />
-      {notes.hasNextPage && (
-        <button
-          className="button load-more"
-          disabled={notes.isFetchingNextPage}
-          onClick={() => void notes.fetchNextPage()}
-        >
-          {notes.isFetchingNextPage
-            ? t("timeline.loading_more_notes")
-            : t("timeline.load_more_notes")}
-        </button>
+      {all.length > 0 && (
+        <TimelinePages
+          key={view + ":" + label}
+          notes={all}
+          tasks={view === "tasks/tasks"}
+          hasNext={notes.hasNextPage}
+          loading={notes.isFetchingNextPage}
+          fetchNext={notes.fetchNextPage}
+        />
       )}
       {view === "trash" && canEdit && all.length > 0 && (
         <button

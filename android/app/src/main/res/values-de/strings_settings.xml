@@ -344,7 +344,7 @@
     <string name="settings_of_eligible_notes_indexed_private_and_machine">%1$d von %2$d geeigneten Notizen indexiert. Private und maschinell geschriebene Notizen sind ausgeschlossen.</string>
     <string name="settings_dismiss_message">Meldung schließen</string>
     <string name="settings_not_signed_in_sign_in_to_sync">Nicht angemeldet · Zum Synchronisieren anmelden</string>
-    <string name="settings_edited_on_two_devices_both_versions_are">Auf zwei Geräten bearbeitet. Beide Versionen bleiben erhalten</string>
+    <string name="settings_edited_on_two_devices_both_versions_are">Diese Notiz hat zwei Versionen. Vergleiche sie und wähle, was du behalten möchtest.</string>
     <string name="settings_offline_notes_stay_on_this_phone">Offline · Notizen bleiben auf diesem Telefon</string>
     <string name="settings_not_encrypted_this_server_uses_plain_http">Unverschlüsselt · Dieser Server verwendet HTTP.</string>
     <string name="settings_kept_as_a_new_note">Als neue Notiz behalten</string>
@@ -573,4 +573,6 @@
         <item quantity="one">%1$d Notiz wird geändert, einschließlich verschachtelter Labels.</item>
         <item quantity="other">%1$d Notizen werden geändert, einschließlich verschachtelter Labels.</item>
     </plurals>
+    <string name="settings_bundled_mentions">Erwähnungen finden</string>
+    <string name="settings_bundled_snooze">Erinnerung pausieren</string>
 </resources>

@@ -2,7 +2,7 @@ name: Android
 
 on:
   pull_request:
-    paths: ["android/**", "server/**", ".dockerignore", "spec/**", "scripts/check-ci", "scripts/check-android-native", "scripts/check-generated.py", "scripts/check-apk-size.py", "scripts/android-version.py", "scripts/android-release.py", "scripts/publish-release.py", "scripts/check-apk-reproducibility.py", "scripts/reproducibility-requirements.txt", "scripts/tests/**", "scripts/check-translations.py", "scripts/new-translation", "distribution/**", "fastlane/**", ".github/workflows/android.yml", ".github/workflows/release.yml", ".github/workflows/android-recovery.yml"]
+    paths: ["LICENSE", "PRIVACY.md", "android/**", "server/**", ".dockerignore", "spec/**", "scripts/check-ci", "scripts/require-sync-test.py", "scripts/check-real-rollback.py", "scripts/recovery-fixture.py", "scripts/check-android-native", "scripts/check-generated.py", "scripts/check-apk-size.py", "scripts/android-version.py", "scripts/android-release.py", "scripts/publish-release.py", "scripts/check-apk-reproducibility.py", "scripts/reproducibility-requirements.txt", "scripts/tests/**", "scripts/check-translations.py", "scripts/new-translation", "distribution/**", "fastlane/**", ".github/workflows/android.yml", ".github/workflows/release.yml", ".github/workflows/android-recovery.yml"]
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -69,13 +69,28 @@ jobs:
         # Central mirror as settings.gradle.kts for these runtime downloads.
         env:
           JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2
-        run: >-
+        run: |
           ../scripts/check-ci android
-          -PspuntoIntegrationUrl=http://127.0.0.1:18085
-          '-PspuntoIntegrationPassword=browser acceptance password'
+          mv data/sync/build/test-results/testDebugUnitTest data/sync/build/test-results/offlineUnitTests
+          mv data/sync/build/reports/tests/testDebugUnitTest data/sync/build/reports/tests/offlineUnitTests
+          ./gradlew --no-daemon :data:sync:testDebugUnitTest --rerun --tests '*RealServerIntegrationTest' \
+            -PspuntoIntegrationUrl=http://127.0.0.1:18085 \
+            '-PspuntoIntegrationPassword=browser acceptance password'
+          python3 ../scripts/require-sync-test.py data/sync/build/test-results/testDebugUnitTest
+          mv data/sync/build/test-results/testDebugUnitTest data/sync/build/test-results/liveServer
+          mv data/sync/build/reports/tests/testDebugUnitTest data/sync/build/reports/tests/liveServer
       - name: Remove synthetic server
         if: always()
         run: docker rm -f spunto-android-ci || true
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
+        with:
+          version: "0.13.0"
+      - name: Real server rollback with retained pending phone replica
+        run: |
+          uv sync --project ../server --locked
+          ../server/.venv/bin/python ../scripts/check-real-rollback.py spunto:android-ci -- \
+            ./gradlew --no-daemon --max-workers=2 --no-parallel --no-watch-fs \
+            :data:sync:testDebugUnitTest --tests '*RealRollbackIntegrationTest'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:

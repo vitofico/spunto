@@ -36,7 +36,7 @@ internal fun LazyListScope.labelTreeItems(rows:List<LabelTreeRow>,onLabel:(Strin
  Row(modifier.fillMaxWidth().padding(start=(depth.coerceAtMost(4)*16).dp).heightIn(min=48.dp).clip(CircleShape).background(if(selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
   .combinedClickable(role=Role.Button,onLongClickLabel=longClickLabel,onLongClick=onLongClick,onClick=onClick).semantics {this.selected=selected;description?.let {contentDescription=it}}.padding(horizontal=SpuntoSpacing.s12),verticalAlignment=Alignment.CenterVertically) {
   glyph?.let {Icon(painterResource(it),contentDescription=null,modifier=Modifier.padding(end=SpuntoSpacing.s16).size(24.dp),tint=ink)}
-  Text(title,Modifier.weight(1f).padding(end=SpuntoSpacing.s8),style=MaterialTheme.typography.bodyLarge,color=ink,maxLines=1,overflow=TextOverflow.Ellipsis)
+  Text(title,Modifier.weight(1f).padding(end=SpuntoSpacing.s8),style=MaterialTheme.typography.bodyLarge,color=ink,maxLines=1,overflow=if(count!=null) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis)
   count?.let {Text(it.toString(),style=MaterialTheme.typography.labelMedium,color=if(selected) ink else SpuntoColors.ink3)}
  }
 }

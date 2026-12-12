@@ -27,7 +27,11 @@ class CaptureWidgetTest {
  private fun View.child(id:Int)=findViewById<View>(id)
  private fun View.text(id:Int)=findViewById<TextView>(id).text.toString()
 
+ @Test fun voiceRequiresPublishedCapability() {
+  assertEquals(View.GONE,render(false).child(R.id.capture_mic).visibility)
+ }
  @Test fun writeAndDictateHaveIndependentActionsAndCanBeDisabled() {
+  prefs.edit().putBoolean("dictation",true).apply()
   val widget=render(false)
   val write=widget.child(R.id.capture_write)
   val mic=widget.child(R.id.capture_mic)

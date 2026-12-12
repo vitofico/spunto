@@ -150,6 +150,159 @@
         "title": "Append",
         "type": "object"
       },
+      "BackupStatus": {
+        "properties": {
+          "age_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Hours"
+          },
+          "incomplete": {
+            "default": 0,
+            "title": "Incomplete",
+            "type": "integer"
+          },
+          "last_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last At"
+          },
+          "managed": {
+            "default": false,
+            "title": "Managed",
+            "type": "boolean"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          }
+        },
+        "required": [
+          "last_at",
+          "size_bytes",
+          "age_hours"
+        ],
+        "title": "BackupStatus",
+        "type": "object"
+      },
+      "CaptureReviewBody": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "skip",
+              "retry"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "action"
+        ],
+        "title": "CaptureReviewBody",
+        "type": "object"
+      },
+      "CatalogEntry": {
+        "additionalProperties": true,
+        "description": "The stable fields are typed. Plugins can supply further vocabulary.",
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "package_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Digest"
+          },
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Permissions",
+            "type": "array"
+          },
+          "pinned_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned Digest"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "description",
+          "category",
+          "kind",
+          "permissions",
+          "position"
+        ],
+        "title": "CatalogEntry",
+        "type": "object"
+      },
       "ChangeMode": {
         "additionalProperties": false,
         "properties": {
@@ -379,6 +532,77 @@
           "body"
         ],
         "title": "Create",
+        "type": "object"
+      },
+      "DailyEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "captured_at": {
+            "format": "date-time",
+            "title": "Captured At",
+            "type": "string"
+          },
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "entry_id": {
+            "format": "uuid",
+            "title": "Entry Id",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entry_id",
+          "day",
+          "captured_at",
+          "text"
+        ],
+        "title": "DailyEntry",
+        "type": "object"
+      },
+      "DatabaseStatus": {
+        "properties": {
+          "notes": {
+            "title": "Notes",
+            "type": "integer"
+          },
+          "private_notes": {
+            "title": "Private Notes",
+            "type": "integer"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "size_kind": {
+            "enum": [
+              "database_file",
+              "note_rows"
+            ],
+            "title": "Size Kind",
+            "type": "string"
+          },
+          "trashed_notes": {
+            "title": "Trashed Notes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "size_bytes",
+          "size_kind",
+          "notes",
+          "private_notes",
+          "trashed_notes"
+        ],
+        "title": "DatabaseStatus",
         "type": "object"
       },
       "DecisionJournalCapture": {
@@ -698,6 +922,110 @@
           "data"
         ],
         "title": "Item",
+        "type": "object"
+      },
+      "JobCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "plugin_id": {
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plugin_id",
+          "status",
+          "count"
+        ],
+        "title": "JobCount",
+        "type": "object"
+      },
+      "JobProgress": {
+        "properties": {
+          "dead_count": {
+            "title": "Dead Count",
+            "type": "integer"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "next_retry_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Retry At"
+          },
+          "oldest_runnable_age_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Runnable Age Seconds"
+          },
+          "oldest_runnable_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Runnable At"
+          },
+          "plugin_id": {
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "runnable_count": {
+            "title": "Runnable Count",
+            "type": "integer"
+          },
+          "running_count": {
+            "title": "Running Count",
+            "type": "integer"
+          },
+          "scheduled_count": {
+            "title": "Scheduled Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "plugin_id",
+          "runnable_count",
+          "scheduled_count",
+          "running_count",
+          "dead_count",
+          "oldest_runnable_at",
+          "oldest_runnable_age_seconds",
+          "last_success_at",
+          "next_retry_at"
+        ],
+        "title": "JobProgress",
         "type": "object"
       },
       "LoginBody": {
@@ -1252,6 +1580,129 @@
         "title": "PasswordBody",
         "type": "object"
       },
+      "PluginCatalog": {
+        "properties": {
+          "plugins": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogEntry"
+            },
+            "title": "Plugins",
+            "type": "array"
+          },
+          "plugins_rev": {
+            "title": "Plugins Rev",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "plugins",
+          "plugins_rev"
+        ],
+        "title": "PluginCatalog",
+        "type": "object"
+      },
+      "PluginManifestEnvelope": {
+        "additionalProperties": true,
+        "properties": {
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Features",
+            "type": "array"
+          },
+          "hidden_views": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hidden Views",
+            "type": "array"
+          },
+          "plugins": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Plugins",
+            "type": "array"
+          },
+          "plugins_rev": {
+            "title": "Plugins Rev",
+            "type": "integer"
+          },
+          "theme": {
+            "additionalProperties": true,
+            "title": "Theme",
+            "type": "object"
+          },
+          "theme_catalog": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Theme Catalog",
+            "type": "array"
+          },
+          "ui": {
+            "title": "Ui",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ui",
+          "plugins_rev",
+          "plugins"
+        ],
+        "title": "PluginManifestEnvelope",
+        "type": "object"
+      },
+      "PluginStatus": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "switch": {
+            "title": "Switch",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "switch",
+          "state",
+          "last_run_at",
+          "last_error"
+        ],
+        "title": "PluginStatus",
+        "type": "object"
+      },
       "Preferences": {
         "additionalProperties": false,
         "properties": {
@@ -1445,6 +1896,30 @@
       },
       "ReconcileNote": {
         "properties": {
+          "base_hash": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Hash"
+          },
+          "base_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Version"
+          },
           "body_hash": {
             "pattern": "^[0-9a-f]{64}$",
             "title": "Body Hash",
@@ -1481,6 +1956,20 @@
             },
             "title": "Restore Ids",
             "type": "array"
+          },
+          "unverified_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unverified Ids"
           },
           "workspace_role": {
             "anyOf": [
@@ -1552,6 +2041,18 @@
       "Remove": {
         "additionalProperties": false,
         "properties": {
+          "expected_revision": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision"
+          },
           "path": {
             "maxLength": 128,
             "title": "Path",
@@ -1567,6 +2068,18 @@
       "Rename": {
         "additionalProperties": false,
         "properties": {
+          "expected_revision": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision"
+          },
           "from": {
             "maxLength": 128,
             "title": "From",
@@ -1583,6 +2096,36 @@
           "to"
         ],
         "title": "Rename",
+        "type": "object"
+      },
+      "ReplayDeliveryBody": {
+        "additionalProperties": false,
+        "properties": {
+          "event_id": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Event Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id"
+        ],
+        "title": "ReplayDeliveryBody",
+        "type": "object"
+      },
+      "RestoreSelection": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_version": {
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_version"
+        ],
+        "title": "RestoreSelection",
         "type": "object"
       },
       "Result": {
@@ -1682,6 +2225,27 @@
           "status"
         ],
         "title": "Result",
+        "type": "object"
+      },
+      "ReviewedEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted_body": {
+            "maxLength": 100000,
+            "title": "Accepted Body",
+            "type": "string"
+          },
+          "reviewed_version": {
+            "minimum": 1.0,
+            "title": "Reviewed Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "accepted_body",
+          "reviewed_version"
+        ],
+        "title": "ReviewedEdit",
         "type": "object"
       },
       "SearchHit": {
@@ -1901,6 +2465,127 @@
         "title": "SearchPage",
         "type": "object"
       },
+      "ServerStatus": {
+        "properties": {
+          "ai": {
+            "additionalProperties": true,
+            "title": "Ai",
+            "type": "object"
+          },
+          "backend": {
+            "enum": [
+              "postgres",
+              "sqlite"
+            ],
+            "title": "Backend",
+            "type": "string"
+          },
+          "backup": {
+            "$ref": "#/components/schemas/BackupStatus"
+          },
+          "capture_progress": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Capture Progress",
+            "type": "array"
+          },
+          "change_seq": {
+            "title": "Change Seq",
+            "type": "integer"
+          },
+          "credentials": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Credentials",
+            "type": "array"
+          },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseStatus"
+          },
+          "job_progress": {
+            "items": {
+              "$ref": "#/components/schemas/JobProgress"
+            },
+            "title": "Job Progress",
+            "type": "array"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/JobCount"
+            },
+            "title": "Jobs",
+            "type": "array"
+          },
+          "login_slowdown": {
+            "title": "Login Slowdown",
+            "type": "boolean"
+          },
+          "network_destinations": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Network Destinations",
+            "type": "array"
+          },
+          "plugins": {
+            "items": {
+              "$ref": "#/components/schemas/PluginStatus"
+            },
+            "title": "Plugins",
+            "type": "array"
+          },
+          "schema": {
+            "title": "Schema",
+            "type": "integer"
+          },
+          "sync_epoch": {
+            "title": "Sync Epoch",
+            "type": "string"
+          },
+          "theme_failures": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Theme Failures",
+            "type": "array"
+          },
+          "uptime_seconds": {
+            "title": "Uptime Seconds",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "schema",
+          "backend",
+          "sync_epoch",
+          "theme_failures",
+          "change_seq",
+          "uptime_seconds",
+          "database",
+          "backup",
+          "login_slowdown",
+          "ai",
+          "plugins",
+          "jobs",
+          "job_progress",
+          "capture_progress",
+          "network_destinations",
+          "credentials"
+        ],
+        "title": "ServerStatus",
+        "type": "object"
+      },
       "SetupBody": {
         "properties": {
           "code": {
@@ -2024,6 +2709,21 @@
           "name"
         ],
         "title": "TokenBody",
+        "type": "object"
+      },
+      "TrashSelection": {
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "title": "TrashSelection",
         "type": "object"
       },
       "ValidationError": {
@@ -2165,6 +2865,50 @@
         "summary": "Check"
       }
     },
+    "/api/v1/ai/estimate": {
+      "get": {
+        "description": "Informational estimate only; never reserves or changes an allowance.",
+        "operationId": "estimate_api_v1_ai_estimate_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "default": "embed",
+              "enum": [
+                "embed",
+                "ask",
+                "labels"
+              ],
+              "title": "Action",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Estimate"
+      }
+    },
     "/api/v1/ai/models": {
       "get": {
         "operationId": "models_api_v1_ai_models_get",
@@ -2291,6 +3035,21 @@
             "required": false,
             "schema": {
               "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Spunto-Recording-Language",
+            "required": false,
+            "schema": {
+              "enum": [
+                "en-US",
+                "it-IT",
+                "fr-FR",
+                "es-ES",
+                "de-DE"
+              ],
               "type": "string"
             }
           }
@@ -2704,9 +3463,31 @@
     "/api/v1/export": {
       "get": {
         "operationId": "export_api_v1_export_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "exclude_private",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Exclude Private",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Export",
@@ -3163,6 +3944,45 @@
         ]
       }
     },
+    "/api/v1/notes/daily-entry": {
+      "post": {
+        "operationId": "append_daily_entry_api_v1_notes_daily_entry_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DailyEntry"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Append Daily Entry",
+        "tags": [
+          "Notes"
+        ]
+      }
+    },
     "/api/v1/notes/{id}": {
       "delete": {
         "operationId": "delete_note_api_v1_notes__id__delete",
@@ -3280,6 +4100,23 @@
                 }
               ],
               "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
             }
           }
         ],
@@ -3443,6 +4280,23 @@
               "title": "Id",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "expected_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Version"
+            }
           }
         ],
         "requestBody": {
@@ -3544,8 +4398,42 @@
               "title": "Version",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "expected_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Version"
+            }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RestoreSelection"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -3577,14 +4465,38 @@
     "/api/v1/plugins": {
       "get": {
         "operationId": "catalog_api_v1_plugins_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "stats",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Stats",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PluginCatalog"
+                }
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Catalog",
@@ -3600,15 +4512,74 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PluginManifestEnvelope"
+                }
               }
             },
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Unchanged manifest",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "summary": "Manifest",
         "tags": [
           "Plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/markdown-import/preview/{archive_id}/report": {
+      "get": {
+        "operationId": "preview_report_api_v1_plugins_markdown_import_preview__archive_id__report_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "archive_id",
+            "required": true,
+            "schema": {
+              "title": "Archive Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Report",
+        "tags": [
+          "Imports"
         ]
       }
     },
@@ -3659,6 +4630,94 @@
         ]
       }
     },
+    "/api/v1/plugins/related/passage": {
+      "get": {
+        "operationId": "related_passage_api_v1_plugins_related_passage_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "note_id",
+            "required": true,
+            "schema": {
+              "title": "Note Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_id",
+            "required": true,
+            "schema": {
+              "title": "Target Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Related Passage",
+        "tags": [
+          "Plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/webhooks/replay": {
+      "post": {
+        "operationId": "replay_delivery_api_v1_plugins_webhooks_replay_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplayDeliveryBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Replay Delivery",
+        "tags": [
+          "Plugins"
+        ]
+      }
+    },
     "/api/v1/plugins/{plugin_id}/ai-route": {
       "put": {
         "operationId": "ai_route_api_v1_plugins__plugin_id__ai_route_put",
@@ -3704,6 +4763,51 @@
           }
         },
         "summary": "Ai Route",
+        "tags": [
+          "Plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/{plugin_id}/capture-review": {
+      "post": {
+        "operationId": "review_capture_api_v1_plugins__plugin_id__capture_review_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "title": "Plugin Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaptureReviewBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Review Capture",
         "tags": [
           "Plugins"
         ]
@@ -3896,6 +5000,46 @@
           }
         },
         "summary": "Enable",
+        "tags": [
+          "Plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/{plugin_id}/operations": {
+      "get": {
+        "operationId": "plugin_operations_api_v1_plugins__plugin_id__operations_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "title": "Plugin Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Plugin Operations",
         "tags": [
           "Plugins"
         ]
@@ -4421,7 +5565,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ServerStatus"
+                }
               }
             },
             "description": "Successful Response"
@@ -4520,6 +5666,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ReviewedEdit"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -4864,6 +6027,52 @@
     "/api/v1/trash/empty": {
       "post": {
         "operationId": "empty_trash_api_v1_trash_empty_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/TrashSelection"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Empty Trash",
+        "tags": [
+          "Notes"
+        ]
+      }
+    },
+    "/api/v1/trash/preview": {
+      "get": {
+        "operationId": "trash_preview_api_v1_trash_preview_get",
         "responses": {
           "200": {
             "content": {
@@ -4874,7 +6083,7 @@
             "description": "Successful Response"
           }
         },
-        "summary": "Empty Trash",
+        "summary": "Trash Preview",
         "tags": [
           "Notes"
         ]

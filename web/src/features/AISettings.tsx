@@ -1,3 +1,4 @@
+import { AIUsageEstimate } from "./AIUsageEstimate";
 import { getLanguage, t, useLanguage } from "../lib/i18n";
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
@@ -363,11 +364,12 @@ function AIModelSettings({
                 effective,
                 draft.saved.embed ?? selection.defaults.embed,
               ) && (
-                <p className="muted">
+                <div className="muted">
                   {t(
                     "aisettings.embedding_changes_rebuild_the_index_progress_appears_below",
                   )}
-                </p>
+                  <AIUsageEstimate action="embed" />
+                </div>
               )}
           </div>
         );
@@ -634,6 +636,7 @@ export function AISettings() {
                     )}
                 </p>
               ))}
+              <AIUsageEstimate action="embed" />
               <button
                 disabled={
                   reindex.isPending ||

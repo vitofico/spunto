@@ -27,6 +27,7 @@ class SyncEngine internal constructor(private val repository:NotesRepository, pr
  private val mutex=globalMutex; private val mutableState=MutableStateFlow<SyncStatus>(SyncStatus.Idle)
  companion object { private val globalMutex=Mutex() }
  val state:StateFlow<SyncStatus> = mutableState.asStateFlow()
+ internal fun requireSignIn() {mutableState.value=SyncStatus.NeedsSignIn}
  internal suspend fun workspaceRole(config:AuthConfig)=cachedRole(config)
  internal suspend fun suspendWorkspaceWrites(config:AuthConfig) {publishRole(config,"viewer")}
  private var syncingConfig:AuthConfig?=null
@@ -56,30 +57,25 @@ class SyncEngine internal constructor(private val repository:NotesRepository, pr
    val previousEpoch=state.epoch
    val meta=api.meta(); val epoch=meta["sync_epoch"]?.jsonPrimitive?.content ?: state.epoch
    var role=if(config.hosted) meta.hostedWorkspaceRole()?.also {publishRole(config,it)} ?: workspaceRole(config) else null
-   val maximum=(meta["max_upload_bytes"] as? JsonPrimitive)?.takeUnless {it.isString}?.longOrNull?.takeIf {it in 1_000_000L..1_000_000_000L}?:LEGACY_UPLOAD_LIMIT
+   val maximum=(meta["max_upload_bytes"] as? JsonPrimitive)?.takeUnless {it.isString}?.longOrNull?.takeIf {it in 0L..1_000_000_000L}?:LEGACY_UPLOAD_LIMIT
    state=state.copy(maxUploadBytes=maximum);putStateKeepingPluginCache(state)
    if(epoch.isEmpty()) throw IllegalStateException("missing_epoch")
    if(state.serverUrl.isEmpty()) { state=state.copy(serverUrl=serverUrl);putStateKeepingPluginCache(state) }
-   val viewerWork=if(previousEpoch.isNotEmpty() && previousEpoch!=epoch) reconcile(api,epoch,viewer=role=="viewer") else null
-   if(viewerWork!=null) role="viewer"
-   state=dao.state()?:state
-   if(state.epoch!=epoch) { state=state.copy(epoch=epoch,cursor="$epoch.0",manifest="{}",catalog="{}"); ownedTransaction {dao.putState(state)} }
-   if(previousEpoch.isNotEmpty() && previousEpoch!=epoch) ownedTransaction {
-    for(item in dao.attachmentSnapshots()) {
-     if(viewerWork!=null && item.noteId !in viewerWork) continue
-     val note=dao.get(item.noteId)
-     if(item.remoteId!=null && item.marker.isNotEmpty() && item.marker in note?.body.orEmpty() && note?.trashed==false && dao.tombstone(item.noteId)==null && item.serverUrl==serverUrl && java.io.File(item.localPath).isFile) dao.putAttachment(item.copy(remoteId=null,status="queued",error=null))
-    }
+   if(previousEpoch.isNotEmpty() && previousEpoch!=epoch) {
+    if(reconcile(api,epoch,viewer=role=="viewer")!=null) role="viewer"
+   } else if(state.epoch!=epoch) {
+    ownedTransaction {dao.putState(state.copy(epoch=epoch,cursor="$epoch.0",manifest="{}",catalog="{}"))}
    }
    if(role!="viewer") try {
     if(dao.pendingAttachments().any {it.kind=="recording"}) {
-     val manifest=api.manifest();val catalog=api.get("/api/v1/plugins")
+     val manifest=api.manifest();val catalog=api.syncCatalog()
      persistPluginSnapshot(repository,config,epoch,manifest,catalog,configProvider=configProvider)
     }
     uploadAttachments(api)
+    sendDailyEntries(api)
     push(api,epoch)
     // Older builds kept refused decisions as failed note edits; let server copies settle them.
-    ownedTransaction { dao.outbox().filter { it.error!=null && Json.decodeFromString<OutboxOperation>(it.payload).type=="suggestion.decide" }.forEach { dao.removeOutbox(it.opId);it.noteId?.let { id -> dao.putRefresh(RefreshNoteEntity(id)) } } }
+    ownedTransaction { dao.refusedDecisions().forEach { dao.removeOutbox(it.opId);it.noteId?.let { id -> dao.putRefresh(RefreshNoteEntity(id)) } } }
    } catch(error:ApiException) {
     if(!config.hosted || !error.readOnlyWorkspace) throw error
     publishRole(config,"viewer")
@@ -91,7 +87,8 @@ class SyncEngine internal constructor(private val repository:NotesRepository, pr
     val page=api.pull(state.cursor.ifEmpty { "$epoch.0" })
     if(page.epoch!=epoch) throw ApiException(409,"resync_required")
     ownedTransaction {
-     for(item in page.items) applyPull(item)
+     val protectedIds=dao.protectedNoteIds().toSet()
+     for(item in page.items) applyPull(item,protectedIds,epoch)
      putStateKeepingPluginCache(state.copy(epoch=page.epoch,cursor=page.cursor,pluginsRev=page.pluginsRev))
     }
     more=page.hasMore
@@ -99,9 +96,9 @@ class SyncEngine internal constructor(private val repository:NotesRepository, pr
    state=dao.state()?:state
    // Manifest is stored with the replica so plugin switches and output render offline.
    val manifest=api.manifest()
-   val catalog=api.get("/api/v1/plugins")
+   val catalog=api.syncCatalog()
    persistPluginSnapshot(repository,config,epoch,manifest,catalog,configProvider=configProvider)
-   val pending=dao.outbox().count { it.error==null }
+   val pending=dao.pendingOutboxCount()+dao.pendingDailyEntries().size
    repository.record("complete")
    SyncStatus.Complete(pending).also { mutableState.value=it }
   } catch(cancelled:CancellationException) { throw cancelled }
@@ -112,14 +109,62 @@ class SyncEngine internal constructor(private val repository:NotesRepository, pr
    mutableState.value=result; result
   }
  }
+ private suspend fun sendDailyEntries(api:ApiClient) {
+  val dao=repository.dao
+  for(entry in dao.pendingDailyEntries()) {
+   val response=try {
+    api.post("/api/v1/notes/daily-entry",buildJsonObject {
+     put("entry_id",entry.id);put("day",entry.day);put("captured_at",entry.capturedAt);put("text",entry.text)
+    })
+   } catch(error:ApiException) {
+    if(error.readOnlyWorkspace || error.status !in setOf(400,403,404,405,409,413,422)) throw error
+    ownedTransaction {dao.dailyFailure(entry.id,error.code)}
+    continue
+   }
+   if(response["entry_id"]?.jsonPrimitive?.content!=entry.id || response["day"]?.jsonPrimitive?.content!=entry.day) {
+    ownedTransaction {dao.dailyFailure(entry.id,"invalid_receipt")}
+    continue
+   }
+   ownedTransaction {dao.acknowledgeDaily(entry.id)}
+  }
+ }
  private suspend fun push(api:ApiClient,epoch:String) {
   val dao=repository.dao
   var batches=0
+  var repaired=false
   while(batches++<1000) {
    // Once sent, the idempotency key and payload are immutable across failures.
-   val batch=ownedTransaction { dao.outbox().filter { it.error==null }.let { queued -> val restores=queued.filter { Json.decodeFromString<OutboxOperation>(it.payload).type=="note.restore" }; val decisions=queued.filter { Json.decodeFromString<OutboxOperation>(it.payload).type=="suggestion.decide" }; (if(restores.isNotEmpty() && decisions.isNotEmpty()) decisions.distinctBy { it.noteId?:it.opId } else if(restores.isNotEmpty()) restores else queued.distinctBy { it.noteId?:it.opId }).take(100) }.also { dao.markSent(it.map(OutboxEntity::opId)) } }
+   val batch=ownedTransaction {dao.nextOutboxBatch().also {dao.markSent(it.map(OutboxEntity::opId))}}
    if(batch.isEmpty()) break
-   val response=api.push(epoch,batch.map { Json.decodeFromString<OutboxOperation>(it.payload) })
+   val operations=batch.map { Json.decodeFromString<OutboxOperation>(it.payload) }
+   val response=try {api.push(epoch,operations)} catch(error:ApiException) {
+    if(repaired || error.code!="resync_required" || api.meta()["sync_epoch"]?.jsonPrimitive?.content!=epoch) throw error
+    repaired=true
+    // A server can commit a prefix before returning 409. Recover receipts using the exact
+    // frozen IDs before restoring any failed edit, so a prior conflict never gets copied twice.
+    val failed=mutableSetOf<String>()
+    suspend fun recover(group:List<OutboxOperation>) {
+     if(group.size==1) {
+      val op=group.single()
+      if(op.type!="note.update" || op.noteId==null) throw error
+      failed.add(requireNotNull(op.noteId))
+      return
+     }
+     for(part in group.chunked((group.size+1)/2)) {
+      val receipt=try {api.push(epoch,part)} catch(retry:ApiException) {
+       if(retry.code!="resync_required") throw retry
+       recover(part)
+       continue
+      }
+      if(receipt.epoch!=epoch) throw error
+      for(result in receipt.results) acknowledge(result,batch)
+     }
+    }
+    recover(operations)
+    if(failed.isNotEmpty() && reconcile(api,epoch,viewer=false,repair=failed)!=null) return
+    refreshOriginals(api)
+    continue
+   }
    if(response.epoch!=epoch) throw ApiException(409,"resync_required")
    for(result in response.results) acknowledge(result,batch)
    refreshOriginals(api)
@@ -131,38 +176,64 @@ class SyncEngine internal constructor(private val repository:NotesRepository, pr
   val sameOwner=current!=null && current.serverUrl==state.serverUrl && current.epoch==state.epoch
   repository.dao.putState(if(sameOwner) state.copy(manifest=current!!.manifest,catalog=current.catalog,pluginsRev=maxOf(state.pluginsRev,current.pluginsRev)) else state)
  }
- private suspend fun queuedRestoreNotes():Set<String> = repository.dao.outbox().mapNotNull {row ->
-  val operation=Json.decodeFromString<OutboxOperation>(row.payload)
-  operation.noteId?.takeIf {operation.type in setOf("note.create","note.update","note.flags","note.restore")}
- }.toSet()
- private suspend fun reconcile(api:ApiClient,epoch:String,viewer:Boolean):Set<String>? {
+ private suspend fun queuedRestoreNotes():Set<String> = repository.dao.restoreWorkIds().toSet()
+ private suspend fun reconcile(api:ApiClient,epoch:String,viewer:Boolean,repair:Set<String>?=null):Set<String>? {
   val dao=repository.dao
   // Downloaded viewer copies stay local. Only queued local work can become a restore.
   var viewerWork=if(viewer) queuedRestoreNotes() else null
-  val notes=dao.reconcilableNotes().map {it.note()}
-  val restoreBatches=mutableListOf<List<String>>()
-  for(chunk in notes.chunked(1000)) {
-   val candidates=viewerWork?.let {pending ->chunk.filter {it.id in pending}} ?: chunk
+  val through=dao.reconcileEndRowid()
+  var after=0L
+  ownedTransaction {dao.clearRestoreCandidates()}
+  while(true) {
+   val chunk=dao.reconcilePage(after,through)
+   if(chunk.isEmpty()) break
+   after=chunk.last().rowid
+   val candidates=chunk.filter {repair?.contains(it.id)!=false && viewerWork?.contains(it.id)!=false}
    if(candidates.isEmpty()) continue
-   val response=api.reconcile(epoch,candidates)
+   val response=api.reconcileEntries(epoch,candidates)
    if(response.epoch!=epoch) throw ApiException(409,"resync_required")
    if(api.config.hosted && response.workspaceRole=="viewer" && viewerWork==null) {
     publishRole(api.config,"viewer")
     viewerWork=queuedRestoreNotes()
    }
-   if(response.restoreIds.isNotEmpty()) restoreBatches+=response.restoreIds
+   val requested=response.restoreIds.toSet()
+   val unverified=response.unverifiedIds.toSet()
+   ownedTransaction {dao.putRestoreCandidates(candidates.filter {it.id in requested}.map {
+    RestoreCandidateEntity(it.id,it.serverRev,it.baseHash.takeUnless {_ -> it.id in unverified})
+   })}
   }
   // A later chunk can observe a demotion that happened after metadata and the earlier chunks.
-  for(restoreIds in restoreBatches) {
+  if(repair==null) ownedTransaction {dao.includeOlderRestores()}
+  var afterRestore=""
+  while(true) {
+   val beforeRequest=dao.restoreCandidatePage(afterRestore).associateBy {it.id}
+   val restoreIds=beforeRequest.keys.toList()
+   if(restoreIds.isEmpty()) break
+   afterRestore=restoreIds.last()
    ownedTransaction {
     val restoring=mutableSetOf<String>()
     val journalCreates=mutableSetOf<String>()
     val superseded=mutableMapOf<String?,MutableList<String>>()
-    for(row in dao.outbox()) {
+    for(row in dao.outboxForNotes(restoreIds)) {
      val op=Json.decodeFromString<OutboxOperation>(row.payload)
      if(op.type=="note.create" && op.decisionJournal!=null) op.noteId?.let {journalCreates+=it}
      when(op.type) {
-      "note.restore" -> op.noteId?.let {restoring+=it}
+      "note.restore" -> op.noteId?.let {id ->
+       restoring+=id
+       // A restore frozen for an earlier epoch has no authority to replace another
+       // branch at the same revision. Keep its exact body and supersession list,
+       // but issue a fresh no-base operation if this epoch could not prove ancestry.
+       if(repair==null && row.error==null && op.baseVersion!=null) {
+        val snapshot=beforeRequest[id]
+        val current=dao.get(id)
+        if(snapshot?.baseHash==null || op.baseVersion!=snapshot.version || current==null ||
+           op.body!=current.body || current.pending && current.pendingBaseHash!=snapshot.baseHash) {
+         val replacement=op.copy(opId=uuidV7(),baseVersion=null)
+         dao.removeOutbox(row.opId)
+         dao.putOutbox(row.copy(opId=replacement.opId,payload=Json.encodeToString(replacement),sent=false))
+        }
+       }
+      }
       "note.create","note.update","note.flags" -> superseded.getOrPut(row.noteId) {mutableListOf()}.add(row.opId)
      }
     }
@@ -171,39 +242,55 @@ class SyncEngine internal constructor(private val repository:NotesRepository, pr
      if(viewerWork?.contains(id)==false || id in journalCreates) continue
      // Pending notes are represented by a restore of their latest local body;
      // retain existing operations unchanged, then replay against restored version.
-     val note=dao.get(id)?.note()?:continue
+     val current=dao.get(id)?:continue
      if(dao.tombstone(id)!=null) continue
      if(!restoring.add(id)) continue
-     val restore=OutboxOperation(type="note.restore",noteId=id,body=note.body,baseVersion=note.serverRev.takeIf { it>0 },createdAt=note.createdAt,at=note.updatedAt,pinned=note.pinned,archived=note.archived,trashed=note.trashed,privateNote=note.privateNote,sourceKind=note.sourceKind,sourceRef=note.sourceRef,sourceUrl=note.sourceUrl,machine=note.machine,origin=note.origin,pinnedAt=note.pinnedAt,archivedAt=note.archivedAt,trashedAt=note.trashedAt,privateAt=note.privateAt,supersededOpIds=superseded[id].orEmpty())
+     val note=current.note()
+     // A stale editor can commit while the reconcile request is in flight. Only the exact
+     // ancestor we sent is eligible for a merge. Missing ancestry always keeps both bodies.
+     val before=beforeRequest[id] ?: continue
+     val sentHash=before.baseHash
+     val currentHash=if(current.pending) current.pendingBaseHash else note.bodyHash
+     val base=note.serverRev.takeIf {it>0 && it==before.version && sentHash!=null && currentHash==sentHash}
+     val restore=OutboxOperation(type="note.restore",noteId=id,body=note.body,baseVersion=base,createdAt=note.createdAt,at=note.updatedAt,pinned=note.pinned,archived=note.archived,trashed=note.trashed,privateNote=note.privateNote,sourceKind=note.sourceKind,sourceRef=note.sourceRef,sourceUrl=note.sourceUrl,machine=note.machine,origin=note.origin,pinnedAt=note.pinnedAt,archivedAt=note.archivedAt,trashedAt=note.trashedAt,privateAt=note.privateAt,supersededOpIds=superseded[id].orEmpty())
      dao.markSent(restore.supersededOpIds)
      dao.putOutbox(OutboxEntity(restore.opId,id,Json.encodeToString(restore),Long.MIN_VALUE+System.currentTimeMillis()))
      repository.putNote(note.copy(pending=true))
     }
    }
   }
+  if(repair!=null) {ownedTransaction {dao.clearRestoreCandidates()};return viewerWork}
   ownedTransaction {
    val old=dao.state()?:SyncStateEntity()
+   // Include all restart-sensitive recovery work before publishing the new epoch.
+   for(item in dao.attachmentSnapshots()) {
+    if(viewerWork!=null && item.noteId !in viewerWork) continue
+    val note=dao.get(item.noteId) ?: continue
+    if(item.remoteId!=null && item.marker.isNotEmpty() && item.marker in note.body && !note.trashed &&
+       dao.tombstone(item.noteId)==null && item.serverUrl==old.serverUrl && java.io.File(item.localPath).isFile) {
+     dao.putAttachment(item.copy(remoteId=null,status="queued",error=null))
+    }
+   }
+   repository.resetServerOutputs()
    // Old viewer tombstones are not evidence of deletion in the restored server snapshot.
    if(viewerWork!=null) dao.clearTombstones()
+   dao.clearRestoreCandidates()
    dao.putState(old.copy(epoch=epoch,cursor="$epoch.0",manifest="{}",catalog="{}"))
   }
   return viewerWork
  }
  private suspend fun acknowledge(result:PushResult,batch:List<OutboxEntity>) = ownedTransaction {
   val dao=repository.dao; val sent=batch.firstOrNull { it.opId==result.opId }?:return@ownedTransaction
-  val effective=if(result.status=="duplicate") result.original?:result else result
   val sentOperation=Json.decodeFromString<OutboxOperation>(sent.payload)
+  val transition=syncTransition(result,sentOperation,sent.noteId?.let {dao.get(it)?.serverRev} ?: 0)
+  val effective=transition.result
   if(effective.status=="rejected") {
    // A refused decision (decided elsewhere first) leaves the server's copies in charge. A refused note change keeps
    // its row, so pulls never overwrite the words, but leaves the waiting count until the owner settles it on the note.
    if(sentOperation.type=="suggestion.decide") {
     dao.removeOutbox(sent.opId)
-    (listOfNotNull(sent.noteId)+sentOperation.affectedNoteIds).distinct().forEach { dao.putRefresh(RefreshNoteEntity(it)) }
-    val refusalKind=when {
-     sentOperation.decision=="undo" -> "undo-refusal"
-     sentOperation.reviewedVersion!=null && effective.code in setOf("suggestion_stale","version_conflict") -> "review-refusal"
-     else -> null
-    }
+    transition.refresh.forEach {dao.putRefresh(RefreshNoteEntity(it))}
+    val refusalKind=transition.refusalKind
     if(refusalKind!=null && sent.noteId!=null) {
      dao.putOutput(PluginOutputEntity(refusalKind,sentOperation.suggestionId ?: sent.opId,sent.noteId,"{}"))
     }
@@ -211,22 +298,22 @@ class SyncEngine internal constructor(private val repository:NotesRepository, pr
    else { dao.reject(sent.opId,effective.code?:"rejected"); sent.noteId?.let { dao.get(it)?.note()?.let { note -> repository.putNote(note.copy(syncError=effective.code?:"rejected",pending=true)) } } }
    return@ownedTransaction
   }
-  if(effective.status !in listOf("applied","merged","conflict","duplicate")) return@ownedTransaction
+  if(!transition.accepted) return@ownedTransaction
   dao.removeOutbox(sent.opId)
-  if(sentOperation.type=="note.restore") sentOperation.supersededOpIds.forEach { dao.removeOutbox(it) }
+  transition.retireSuperseded.forEach {dao.removeOutbox(it)}
   // The server holds this note's latest words now, so changes it refused earlier are settled.
-  if(sentOperation.type in listOf("note.create","note.update","note.restore")) dao.outbox().filter { it.noteId==sent.noteId && it.error!=null }.forEach { dao.removeOutbox(it.opId) }
+  if(transition.clearRefused) dao.outboxForNote(sent.noteId.orEmpty()).filter { it.error!=null }.forEach { dao.removeOutbox(it.opId) }
   val id=sent.noteId?:return@ownedTransaction
   val note=dao.get(id)?.note()?:return@ownedTransaction
-  val remaining=dao.outbox().filter { it.noteId==id }
-  val target=effective.conflictId?:id
-  if(target!=id) dao.putRefresh(RefreshNoteEntity(id))
-  val version=if(target!=id) effective.note?.get("version")?.jsonPrimitive?.intOrNull?:1 else effective.version?:note.serverRev
-  val canRebase=target!=id || (effective.status=="applied" && sentOperation.type in listOf("note.create","note.update","note.restore"))
-  // Only a confirmed unchanged body is a safe new ancestor for later typing.
-  for(queued in remaining.filter { !it.sent }) {
-   val op=Json.decodeFromString<OutboxOperation>(queued.payload)
-   if((op.type=="note.update" && canRebase) || (target!=id && op.type in listOf("note.flags","note.restore"))) dao.putOutbox(queued.copy(noteId=target,payload=Json.encodeToString(op.copy(noteId=target,baseVersion=if(op.type=="note.update" && canRebase) version else op.baseVersion))))
+  val remaining=dao.outboxForNote(id)
+  val target=transition.target ?: id
+  if(target!=id) {transition.refresh.forEach {dao.putRefresh(RefreshNoteEntity(it))};repository.copyAttachmentReferences(id,target,note.body)}
+  val version=transition.version
+  val canRebase=transition.canRebase
+  for(queued in remaining) {
+   val operation=Json.decodeFromString<OutboxOperation>(queued.payload)
+   val rebased=transition.rebase(operation,queued.sent)
+   if(rebased!=operation) dao.rebaseOutbox(queued.copy(noteId=rebased.noteId,payload=Json.encodeToString(rebased)))
   }
   if(remaining.isNotEmpty()) { repository.putNote(note.copy(id=target,conflictOf=if(target!=id) id else note.conflictOf,serverRev=if(canRebase) version else note.serverRev,pending=true)); if(target!=id) repository.putNote(note.copy(pending=false)) }
   else if(effective.note!=null) repository.putNote(noteFromWire(effective.note).copy(pending=false))
@@ -235,18 +322,26 @@ class SyncEngine internal constructor(private val repository:NotesRepository, pr
  private suspend fun refreshOriginals(api:ApiClient) {
   val dao=repository.dao
   for(refresh in dao.refreshNotes()) {
-   if(dao.outbox().any { queued -> queued.noteId==refresh.id || refresh.id in Json.decodeFromString<OutboxOperation>(queued.payload).affectedNoteIds }) continue
+   if(dao.hasOutboxForNote(refresh.id)) continue
    val original=try { noteFromWire(api.get("/api/v1/notes/${refresh.id}")) } catch(error:ApiException) { if(error.status==404) { dao.removeRefresh(refresh.id);continue };throw error }
-   ownedTransaction { if(dao.outbox().none { it.noteId==refresh.id }) { repository.putNote(original);dao.removeRefresh(refresh.id) } }
+   ownedTransaction { if(!dao.hasOutboxForNote(refresh.id)) { repository.putNote(original);repository.pruneUnlinkedAttachmentReferences(original.id,original.body);dao.removeRefresh(refresh.id) } }
   }
  }
- private suspend fun applyPull(item:PullItem) {
+ private suspend fun applyPull(item:PullItem,protectedIds:Set<String>,epoch:String) {
   val dao=repository.dao; val data=item.data
   when(item.kind) {
-   "note" -> { val note=noteFromWire(data); if(dao.tombstone(note.id)==null && dao.outbox().none { queued -> queued.noteId==note.id || note.id in Json.decodeFromString<OutboxOperation>(queued.payload).affectedNoteIds }) repository.putNote(note) }
+   "note" -> {
+    val note=noteFromWire(data)
+    val deleted=dao.tombstone(note.id)
+    if(deleted!=null && deleted.epoch!=epoch) {
+     dao.forgetOldDeletion(note.id,epoch)
+     if(note.id in protectedIds) dao.putRefresh(RefreshNoteEntity(note.id))
+    }
+    if(note.id !in protectedIds && deleted?.epoch!=epoch) repository.putNote(note)
+   }
    "tombstone" -> {
     val id=data.getValue("id").jsonPrimitive.content; val kind=data["kind"]?.jsonPrimitive?.content?:"note"
-    if(kind=="note") { dao.putTombstone(TombstoneEntity(id,System.currentTimeMillis())); if(dao.outbox().none { queued -> queued.noteId==id || id in Json.decodeFromString<OutboxOperation>(queued.payload).affectedNoteIds }) { dao.remove(id);dao.clearLabels(id) } else dao.get(id)?.note()?.let { repository.putNote(it.copy(trashed=true,syncError="deleted_on_server")) } }
+    if(kind=="note") { dao.putTombstone(TombstoneEntity(id,System.currentTimeMillis(),epoch)); if(id !in protectedIds) { dao.remove(id);dao.clearLabels(id) } else dao.get(id)?.note()?.let { repository.putNote(it.copy(trashed=true,syncError="deleted_on_server")) } }
     else dao.removeOutput(kind,id)
    }
    "suggestion","annotation" -> { val id=data.getValue("id").jsonPrimitive.content; dao.putOutput(PluginOutputEntity(item.kind,id,data["note_id"]?.jsonPrimitive?.contentOrNull,data.toString())) }
@@ -255,29 +350,63 @@ class SyncEngine internal constructor(private val repository:NotesRepository, pr
  private suspend fun uploadAttachments(api:ApiClient) {AttachmentUploader(repository,api.config,api,configProvider).uploadAll()}
 
 }
-class ChangeWaiter(private val configProvider:suspend ()->AuthConfig?,private val repository:NotesRepository,private val engine:SyncEngine) {
- constructor(auth:AuthStore,repository:NotesRepository,engine:SyncEngine):this({auth.config.first()},repository,engine)
+/** Retry only transient failures. A real network recovery shortens the timer immediately. */
+internal class ForegroundRetry(private val connected:StateFlow<Boolean>?,private val jitter:()->Long={kotlin.random.Random.nextLong(2001L)}) {
+ private val delays=ForegroundSyncBackoff(10_000L) {1.0}
+ fun reset() {delays.reset()}
+ suspend fun pause() {
+  val wait=delays.nextDelayMillis()+jitter()
+  if(connected==null) delay(wait)
+  else if(withTimeoutOrNull(wait) {connected.dropWhile {it}.first {it}}==true) reset()
+ }
+}
+class ChangeWaiter(private val configProvider:suspend ()->AuthConfig?,private val repository:NotesRepository,private val engine:SyncEngine,private val connected:StateFlow<Boolean>?=null) {
+ constructor(auth:AuthStore,repository:NotesRepository,engine:SyncEngine,connected:StateFlow<Boolean>?=null):this({auth.config.first()},repository,engine,connected)
  suspend fun run() {
-  // Our cursor, and the server position a complete sync could not move it past: wait from there, or an
-  // older server whose pull cursor lags behind its change_seq answers "changed" at once, forever.
+  // A settled cursor prevents older servers from immediately repeating the same change hint.
   var settled:Pair<String,String>?=null
+  val backoff=ForegroundRetry(connected)
+  val config=configProvider() ?: return
+  if(!config.ownsReplica(repository.replicaId)) return
   while(currentCoroutineContext().isActive) {
-   val config=configProvider()?:return
-   if(!config.ownsReplica(repository.replicaId)) return
+   if(configProvider()!=config) return
+   if(connected?.value==false) {
+    connected.first {it}
+    backoff.reset()
+    if(configProvider()!=config) return
+   }
    try {
     val state=repository.dao.state()
     if(state!=null && state.serverUrl.isNotEmpty() && state.serverUrl!=config.serverUrl.trimEnd('/')) return
-    if(state==null || state.cursor.isEmpty()) { engine.sync();delay(1000);continue }
-    val response=ApiClient(config).guarded {configProvider()==config}.waitForChanges(settled?.takeIf {it.first==state.cursor}?.second ?: state.cursor,state.pluginsRev)
-    val changed=response["changed"]?.jsonPrimitive?.booleanOrNull==true
-    // A wait can have started before a role change. A hint may restrict writes; only fresh metadata may resume them.
-    val reportedRole=response.hostedWorkspaceRole()
-    val roleChanged=config.hosted && reportedRole!=null && reportedRole!=engine.workspaceRole(config)
-    if(roleChanged && reportedRole=="viewer") engine.suspendWorkspaceWrites(config)
-    if((changed || roleChanged) && engine.sync() is SyncStatus.Complete && changed && repository.dao.state()?.cursor==state.cursor) settled=response["cursor"]?.jsonPrimitive?.contentOrNull?.let {state.cursor to it}
+    var changed=false
+    var responseCursor:String?=null
+    if(state!=null && state.cursor.isNotEmpty()) {
+     val response=ApiClient(config).guarded {configProvider()==config}.waitForChanges(settled?.takeIf {it.first==state.cursor}?.second ?: state.cursor,state.pluginsRev)
+     changed=response["changed"]?.jsonPrimitive?.booleanOrNull==true
+     responseCursor=response["cursor"]?.jsonPrimitive?.contentOrNull
+     val reportedRole=response.hostedWorkspaceRole()
+     val roleChanged=config.hosted && reportedRole!=null && reportedRole!=engine.workspaceRole(config)
+     if(roleChanged && reportedRole=="viewer") engine.suspendWorkspaceWrites(config)
+     if(!changed && !roleChanged) {backoff.reset();continue}
+    }
+    when(val result=engine.sync()) {
+     is SyncStatus.Complete -> {
+      backoff.reset()
+      if(changed && state!=null && repository.dao.state()?.cursor==state.cursor) settled=responseCursor?.let {state.cursor to it}
+     }
+     is SyncStatus.Waiting -> {
+      if(result.reason in setOf("different_server","different_identity","credentials_changed")) return
+      backoff.pause()
+     }
+     SyncStatus.NeedsSignIn,SyncStatus.SignedOut -> return
+     else -> backoff.pause()
+    }
+   } catch(cancelled:CancellationException) {throw cancelled}
+   catch(error:Exception) {
+    if(configProvider()!=config) return
+    if(error is ApiException && error.status==401) {engine.requireSignIn();return}
+    backoff.pause()
    }
-   catch(cancelled:CancellationException) { throw cancelled }
-   catch(error:Exception) { if(error is ApiException && error.status==401) { engine.sync(); return }; delay(30_000) }
   }
  }
 }

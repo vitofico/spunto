@@ -5,7 +5,7 @@ import kotlinx.coroutines.flow.*
 
 enum class DictationPhase { Idle, Starting, Listening, Stopping, NeedsPermission, NeedsLanguage, Failed }
 enum class DictationNoticeKind { Permission, MicrophoneBusy, Starting, ListeningOnline, ListeningLocal, LanguageDownload, Stopped, NoSpeech, OfflineUnavailable, Finishing }
-data class DictationState(val phase: DictationPhase = DictationPhase.Idle, val text: String = "", val partial: Boolean = false, val notice: DictationNoticeKind? = null, val language: String = "", val level: Float = 0f, val partialSpan: IntRange? = null)
+data class DictationState(val phase: DictationPhase = DictationPhase.Idle, val text: String = "", val partial: Boolean = false, val notice: DictationNoticeKind? = null, val language: String = "", val level: Float = 0f, val partialSpan: IntRange? = null,val caret:Int?=null)
 interface AudioFocus { fun acquire(): Boolean; fun release() }
 class DictationSession(
     private val scope: CoroutineScope,
@@ -40,8 +40,8 @@ class DictationSession(
                 when (event) {
                     SpeechEvent.Ready -> { timeout?.cancel(); mutable.value = state.value.copy(phase = DictationPhase.Listening, notice = if(options.online) DictationNoticeKind.ListeningOnline else DictationNoticeKind.ListeningLocal); resetSilence() }
                     is SpeechEvent.Level -> mutable.value = state.value.copy(level = event.value)
-                    is SpeechEvent.Partial -> { mutable.value = state.value.copy(text = buffer.partial(event.text), partial = buffer.hasPartial, partialSpan=buffer.partialSpan); resetSilence(); val now = System.nanoTime(); if (now-lastPartialWrite > 1_000_000_000L) { lastPartialWrite=now; persist(buffer.text) } }
-                    is SpeechEvent.Final -> { mutable.value = state.value.copy(text = buffer.final(event.text), partial = false, partialSpan=null); persist(buffer.text); resetSilence() }
+                    is SpeechEvent.Partial -> { mutable.value = state.value.copy(text = buffer.partial(event.text), partial = buffer.hasPartial, partialSpan=buffer.partialSpan,caret=buffer.caret); resetSilence(); val now = System.nanoTime(); if (now-lastPartialWrite > 1_000_000_000L) { lastPartialWrite=now; persist(buffer.text) } }
+                    is SpeechEvent.Final -> { mutable.value = state.value.copy(text = buffer.final(event.text), partial = false, partialSpan=null,caret=buffer.caret); persist(buffer.text); resetSilence() }
                     SpeechEvent.End -> { commitAndFinish() }
                     is SpeechEvent.LanguageDetected -> Unit
                     is SpeechEvent.Error -> {
@@ -86,7 +86,7 @@ class DictationSession(
     private fun commitAndFinish() {
         val text=buffer.commitPartial()
         finish()
-        mutable.value=DictationState(text=text,notice=DictationNoticeKind.Stopped)
+        mutable.value=DictationState(text=text,notice=DictationNoticeKind.Stopped,caret=buffer.caret)
         scope.launch { persist(text) }
     }
     private fun finish() { generation++; timeout?.cancel(); silence?.cancel(); collector?.cancel(); engine?.stop(); engine?.destroy(); engine=null; focus.release() }

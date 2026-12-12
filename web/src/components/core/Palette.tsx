@@ -1,17 +1,12 @@
+import { useExport } from "../../features/useExport";
 import CommandResult from "../../features/CommandResult";
 import { t, useLanguage } from "../../lib/i18n";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
-import {
-  api,
-  useLabels,
-  useNote,
-  useSearch,
-  useWorkspaceRole,
-} from "../../lib";
+import { useLabels, useNote, useSearch, useWorkspaceRole } from "../../lib";
 import { Icon } from "./Icon";
 import { PaletteCommands, type CommandOrigin } from "../../features/Slots";
-import { noteSummary } from "../../lib/text";
+import { fold, noteSummary } from "../../lib/text";
 
 const searchDelay = 220;
 
@@ -37,7 +32,7 @@ export function Palette({
   const role = useWorkspaceRole();
   const canEdit = role !== "viewer";
   const note = useNote(noteId ?? "");
-  const [exportError, setExportError] = useState<string | null>(null);
+  const download = useExport(onClose);
   const [query, setQuery] = useState("");
   const [settledQuery, setSettledQuery] = useState("");
   const [result, setResult] = useState<unknown>(initialResult ?? null);
@@ -71,8 +66,9 @@ export function Palette({
   const notes = searchReady
     ? (results.data?.pages.flatMap((page) => page.hits).slice(0, 6) ?? [])
     : [];
+  const labelQuery = fold(keyword.replace(/^#/, "").trim());
   const matchingLabels = (labels.data?.labels ?? [])
-    .filter((label) => label.path.includes(query.replace(/^#/, "")))
+    .filter((label) => fold(label.path).includes(labelQuery))
     .slice(0, 4);
   const matches = (label: string) =>
     label.toLowerCase().includes(query.trim().toLowerCase());
@@ -159,19 +155,6 @@ export function Palette({
     onClose();
     navigate(path);
   }
-  async function exportNotes() {
-    try {
-      const url = URL.createObjectURL(await api.exportNotes());
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = "spunto-export.zip";
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      onClose();
-    } catch {
-      setExportError(t("palette.could_not_export_this_space_try_again"));
-    }
-  }
   const actions: { label: string; keys?: string; run: () => void }[] = [
     ...(canEdit
       ? [{ label: t("app.new_note"), keys: "n", run: () => go("/") }]
@@ -183,7 +166,7 @@ export function Palette({
       keys: "g s",
       run: () => go("/settings/appearance"),
     },
-    { label: t("settingsdata.export_notes"), run: () => void exportNotes() },
+    { label: t("settingsdata.export_notes"), run: () => void download.start() },
     ...(onHelp
       ? [
           {
@@ -221,6 +204,7 @@ export function Palette({
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t("palette.search_notes_labels_and_actions")}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (result) return;
               const all = rows();
               const count = all.length;
@@ -401,11 +385,7 @@ export function Palette({
                 ))}
               </div>
             )}
-            {exportError && (
-              <p className="error" role="alert">
-                {exportError}
-              </p>
-            )}
+            {download.progress}
             {actions.length > 0 && (
               <div
                 className="palette-group"

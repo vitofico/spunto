@@ -402,3 +402,20 @@ it("retries a failed first question with the same model and locality", async () 
   fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
   expect(model.value).toBe("");
 });
+
+it("keeps copying available after the actual answer save deadline", async () => {
+  const expired = {
+    ...answer(),
+    answer_save_expires_at: new Date(Date.now() - 1000).toISOString(),
+  };
+  render(wrap(<AskConversation value={expired} />));
+  await screen.findByText(/Save availability expired/);
+  expect(
+    (screen.getByRole("button", { name: "Save as note" }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+  expect(
+    (screen.getByRole("button", { name: "Copy text" }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(false);
+});

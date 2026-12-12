@@ -20,7 +20,7 @@ from spunto.core.notes import Notes
 from spunto.core.plugin_notes import PluginNotes
 from spunto.host import Ctx, Host
 from spunto.store.db import now_ms
-from spunto.store.postgres import _COLUMNS, PostgresStore, _qmarks, _translate
+from spunto.store.postgres import PostgresStore, _qmarks, _translate
 
 pytestmark = [pytest.mark.anyio, pytest.mark.postgres]
 
@@ -352,7 +352,8 @@ async def test_postgres_ask_transcript_follow_up_and_atomic_evidence_save(
                 "UPDATE plugin SET state='enabled',switch='on' WHERE id='voice-memos'"
             )
             await conn.execute(
-                "INSERT INTO note_text VALUES ('voice-memos',?,?,1)",
+                "INSERT INTO note_text(plugin_id,note_id,text,updated_at) "
+                "VALUES ('voice-memos',?,?,1)",
                 (target["id"], "The contralto rehearsal starts at 18:45."),
             )
             await domain._index(conn, await domain._row(conn, target["id"]))
@@ -472,10 +473,12 @@ async def test_composite_keys_allow_same_plugin_keys_and_reject_cross_workspace_
     for bound in bounds:
         async with bound.write() as connection:
             await connection.execute(
-                "INSERT OR REPLACE INTO plugin_kv VALUES('synthetic','key','1')"
+                "INSERT OR REPLACE INTO plugin_kv(plugin_id,key,value) "
+                "VALUES('synthetic','key','1')"
             )
             await connection.execute(
-                "INSERT OR REPLACE INTO plugin_kv VALUES('synthetic','key','2')"
+                "INSERT OR REPLACE INTO plugin_kv(plugin_id,key,value) "
+                "VALUES('synthetic','key','2')"
             )
         async with bound.read() as connection:
             assert (await connection.execute_fetchall("SELECT value FROM plugin_kv"))[0][0] == "2"
@@ -483,7 +486,10 @@ async def test_composite_keys_allow_same_plugin_keys_and_reject_cross_workspace_
     with pytest.raises(psycopg.errors.ForeignKeyViolation):
         async with bounds[0].write() as connection:
             await connection.execute(
-                "INSERT INTO note_revision VALUES(?,1,'body','edit','synthetic',1)", (other,)
+                "INSERT INTO note_revision(note_id,version,body,change_kind,changed_by,"
+                "changed_at) "
+                "VALUES(?,1,'body','edit','synthetic',1)",
+                (other,),
             )
 
 
@@ -662,7 +668,9 @@ async def test_cancelled_writer_rolls_back_and_pool_context_does_not_leak(pg):
 
     async def cancelled():
         async with bounds[0].write() as connection:
-            await connection.execute("INSERT INTO setting VALUES('cancelled','synthetic')")
+            await connection.execute(
+                "INSERT INTO setting(key,value) VALUES('cancelled','synthetic')"
+            )
             bounds[0].emit("note.saved", "cancelled", 1)
             started.set()
             await asyncio.Event().wait()
@@ -683,20 +691,6 @@ async def test_cancelled_writer_rolls_back_and_pool_context_does_not_leak(pg):
 
 
 async def test_runtime_rejects_admin_role_and_direct_cross_workspace_writes(pg):
-    async with await psycopg.AsyncConnection.connect(
-        os.environ["SPUNTO_TEST_POSTGRES_ADMIN_URL"]
-    ) as conn:
-        for table, columns in _COLUMNS.items():
-            rows = await (
-                await conn.execute(
-                    "SELECT column_name FROM information_schema.columns "
-                    "WHERE table_schema='spunto' "
-                    "AND table_name=%s AND column_name NOT IN ('workspace_id','rowid') "
-                    "ORDER BY ordinal_position",
-                    (table,),
-                )
-            ).fetchall()
-            assert [row[0] for row in rows] == columns, table
     from spunto.errors import OperatorError
 
     _, bounds, users, spaces, runtime = pg
@@ -786,3 +780,36 @@ async def test_decision_manager_paginates_prioritizes_due_and_stays_in_its_works
     finally:
         for host in hosts:
             await host.close()
+
+
+async def test_postgres_named_insert_and_event_contract(pg):
+    from store_contract import assert_event_behavior, assert_insert_behavior
+
+    _, bounds, users, _, _ = pg
+    await assert_insert_behavior(
+        bounds[0], Principal(users[0], "session", "Synthetic", "full", private_ok=True)
+    )
+    await assert_event_behavior(bounds[0])
+
+
+async def test_scoped_pgvector_search_ranks_inside_labels_and_collection(pg):
+    from test_vectors import Embeddings
+
+    _, bounds, users, _, _ = pg
+    first, second = [notes(bound, user) for bound, user in zip(bounds, users, strict=True)]
+    for _ in range(55):
+        await first.create("Coffee repeated distractor #other")
+    target = await first.create("Tea and the requested plan #focus/child")
+    await second.create("Coffee in another workspace #focus")
+    index = VectorIndex(bounds[0], Embeddings())
+    await index.sync_routes({"ask": "local"})
+    await index.backfill()
+    assert [row["id"] for row in await index.nearest(text="coffee", labels=["focus"])] == [
+        target["id"]
+    ]
+    assert [row["id"] for row in await index.nearest(text="coffee", note_ids=[target["id"]])] == [
+        target["id"]
+    ]
+    assert (await first.search("plan", mode="keyword", note_ids=[target["id"]]))["hits"][0][
+        "id"
+    ] == target["id"]

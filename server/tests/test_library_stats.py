@@ -87,6 +87,14 @@ async def test_counts_status_labels_tasks_and_rolling_time_boundaries(host, monk
         await conn.execute("UPDATE note SET origin='external' WHERE id=?", (external["id"],))
         await conn.execute("UPDATE note SET machine=1 WHERE id=?", (machine["id"],))
 
+    # This fixture supplies an explicit catalog, which never publishes bundled
+    # metadata through the operator dispatcher. Inspect the summary in its context.
+    context = ctx(host)
+    await library_stats.summary(context)
+    links = context._response_details["destinations"]
+    assert {row["id"] for row in (await notes.list(links["3"]))["notes"]} == {first["id"]}
+    assert len((await notes.list(links["2"]))["notes"]) == 5
+
     async def no_bodies(*args, **kwargs):
         raise AssertionError("Stats must not serialize note content")
 

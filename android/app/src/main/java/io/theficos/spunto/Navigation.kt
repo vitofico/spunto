@@ -45,6 +45,8 @@ fun routeTitle(context:Context,route:String):String?=when {
  else -> existingRouteTitle(context,route)
 }
 private fun existingRouteTitle(context:Context,route:String):String?=when(route) {
+ "library-transfer" -> context.getString(R.string.local_library_title)
+ "repairs" -> context.getString(R.string.repairs_title)
  "settings" -> context.getString(R.string.core_settings); "appearance" -> context.getString(R.string.core_appearance); "plugins" -> context.getString(R.string.core_plugins); "ask" -> context.getString(R.string.core_ask_notes)
  WorkspaceModelsRoute -> context.getString(R.string.settings_ai_models)
  ActivityRoute -> context.getString(R.string.shared_activity_title)

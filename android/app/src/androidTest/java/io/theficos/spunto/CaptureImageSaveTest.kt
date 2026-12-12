@@ -32,7 +32,8 @@ class CaptureImageSaveTest {
  @get:Rule val compose=createComposeRule(effectContext=StandardTestDispatcher())
  @Test fun imageOnlyCaptureRestoresAfterReopeningAndSavesTheNote()=capture("",1,reopen=true)
  @Test fun textAndImagesCloseOnlyAfterTheWholeCaptureCommits()=capture("Synthetic quick capture",2)
- private fun capture(body:String,count:Int,reopen:Boolean=false) {
+ @Test fun removingTheMiddlePhotoPreservesTheOtherTwoAcrossReopen()=capture("Synthetic selected photos",2,reopen=true,removeMiddle=true)
+ private fun capture(body:String,count:Int,reopen:Boolean=false,removeMiddle:Boolean=false) {
   val context=InstrumentationRegistry.getInstrumentation().targetContext
   check(context.packageName=="io.theficos.spunto.debug")
   val model=SpuntoViewModel(context.applicationContext as SpuntoApplication)
@@ -78,11 +79,18 @@ class CaptureImageSaveTest {
    compose.waitUntil(10_000) {compose.onAllNodes(hasContentDescription(add) and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
    compose.onNodeWithContentDescription(text).assertTextEquals(body)
    // Exercise the matched accessible actions without depending on keyboard animation coordinates.
-   repeat(count) {index ->
+   repeat(count+if(removeMiddle) 1 else 0) {index ->
     compose.onNodeWithContentDescription(add).performSemanticsAction(SemanticsActions.OnClick)
     val attached=context.resources.getQuantityString(R.plurals.core_images_to_attach,index+1,index+1)
     // Compose can be idle while the picker copy is still running on Dispatchers.IO.
     compose.waitUntil(10_000) {compose.onAllNodesWithText(attached).fetchSemanticsNodes().size==1}
+   }
+   if(removeMiddle) {
+    val middle=runBlocking {model.repository.dao.draftImageSnapshots(key)[1]}
+    compose.onNodeWithContentDescription(context.getString(R.string.image_remove,2)).performSemanticsAction(SemanticsActions.OnClick)
+    compose.waitUntil(10_000) {runBlocking {model.repository.dao.draftImageSnapshots(key).size==count}}
+    assertFalse(File(middle.localPath).exists())
+    assertTrue(runBlocking {model.repository.dao.draftImageSnapshots(key).none {it.id==middle.id}})
    }
    val attached=context.resources.getQuantityString(R.plurals.core_images_to_attach,count,count)
    if(reopen) {

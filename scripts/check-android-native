@@ -2,6 +2,64 @@
 # Run the native suite locally on a deliberately selected disposable emulator.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
+verify_app_lock() {
+  local results=$1
+  python3 - "$results" <<'PYTHON'
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+expected = {
+    "no-pin": {"backExitsLockScreenWhenPhoneAuthenticationIsUnavailable"},
+    "with-pin": {"launcherAndSelectionStayLockedWithoutCreatingNotesAndWidgetTextStaysHidden",
+                 "actualSystemCredentialCancellationAndSuccessfulPinUnlock",
+                 "unsavedShareDraftSurvivesRelockAndIsAbsentFromLockedAccessibilityWindows",
+                 "cancellingSettingsAuthenticationDoesNotExitOrChangeSetting"},
+}
+for mode, required in expected.items():
+    passed = set()
+    for report in (Path(sys.argv[1]) / mode).rglob("TEST-*.xml"):
+        for case in ET.parse(report).iter("testcase"):
+            if case.get("classname", "").endswith(".AppLockTest") and not any(
+                case.find(tag) is not None for tag in ("error", "failure", "skipped")
+            ):
+                passed.add(case.get("name"))
+    assert required <= passed, f"{mode}: missing successful lock tests {required - passed}"
+PYTHON
+}
+
+if [[ "${1:-}" == --verify-ci-reports ]]; then
+  root=${2:?expected artifact directory}
+  merged=$(mktemp -d)
+  trap 'rm -rf "$merged"' EXIT
+  mkdir "$merged/no-pin"
+  for index in 0 1 2; do
+    report="$root/android-native-validation-$index/_temp/spunto-native-junit"
+    test -n "$(find "$report/no-pin" -name 'TEST-*.xml' -print -quit)"
+    cp -R "$report/no-pin" "$merged/no-pin/$index"
+    if [[ "$index" == 0 ]]; then cp -R "$report/with-pin" "$merged/with-pin"; fi
+  done
+  # Fail closed if a runner ignores the shard options or a report is empty.
+  python3 - "$merged/no-pin" <<'PYTHON'
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+seen = set()
+for directory in sorted(Path(sys.argv[1]).iterdir()):
+    cases = {(case.attrib["classname"], case.attrib["name"])
+             for report in directory.rglob("TEST-*.xml")
+             for case in ET.parse(report).iter("testcase")}
+    if not cases or seen.intersection(cases):
+        raise SystemExit(f"Empty or overlapping native test reports for shard {directory.name}")
+    seen.update(cases)
+print(f"Verified {len(seen)} distinct native cases across emulator shards")
+PYTHON
+  verify_app_lock "$merged"
+  exit 0
+fi
+
 if [[ "${ANDROID_SERIAL:-}" != emulator-* ]]; then
   echo 'Set ANDROID_SERIAL=emulator-<port> to a disposable emulator; physical devices are refused.' >&2
   exit 2
@@ -29,8 +87,18 @@ if [[ "${1:-}" == "--ci-app-lock" ]]; then
   gradle=(./gradlew --no-daemon --max-workers=2 --no-parallel --no-watch-fs)
   args=(-Pandroid.testInstrumentationRunnerArguments.spuntoAppLockDisposable=yes
         -Pandroid.testInstrumentationRunnerArguments.notAnnotation=io.theficos.spunto.ManualFixture)
-  "${gradle[@]}" "${args[@]}" :app:connectedDebugAndroidTest
+  # Shard the ordinary suite only. Always run the four PIN cases together.
+  count=${NATIVE_SHARDS:-1}
+  index=${NATIVE_SHARD:-0}
+  [[ "$count:$index" =~ ^(1:0|3:[012])$ ]]
+  shard=()
+  if [[ "$count" != 1 ]]; then
+    shard=("-Pandroid.testInstrumentationRunnerArguments.numShards=$count"
+           "-Pandroid.testInstrumentationRunnerArguments.shardIndex=$index")
+  fi
+  "${gradle[@]}" "${args[@]}" "${shard[@]}" :app:connectedDebugAndroidTest
   cp -R app/build/outputs/androidTest-results/connected "$results/no-pin"
+  if [[ "$index" != 0 ]]; then exit 0; fi
   # This synthetic credential belongs only to the workflow's new emulator.
   pin=258036
   enrolled=$("${adb_command[@]}" shell locksettings set-pin "$pin")
@@ -43,28 +111,8 @@ if [[ "${1:-}" == "--ci-app-lock" ]]; then
     "-Pandroid.testInstrumentationRunnerArguments.class=$cases" :app:connectedDebugAndroidTest || pin_result=$?
   cp -R app/build/outputs/androidTest-results/connected "$results/with-pin"
   if [[ "$pin_result" != 0 ]]; then exit "$pin_result"; fi
-  python3 - "$results" <<'PYTHON'
-import sys
-import xml.etree.ElementTree as ET
-from pathlib import Path
-
-expected = {
-    "no-pin": {"backExitsLockScreenWhenPhoneAuthenticationIsUnavailable"},
-    "with-pin": {"launcherAndSelectionStayLockedWithoutCreatingNotesAndWidgetTextStaysHidden",
-                 "actualSystemCredentialCancellationAndSuccessfulPinUnlock",
-                 "unsavedShareDraftSurvivesRelockAndIsAbsentFromLockedAccessibilityWindows",
-                 "cancellingSettingsAuthenticationDoesNotExitOrChangeSetting"},
-}
-for mode, required in expected.items():
-    passed = set()
-    for report in (Path(sys.argv[1]) / mode).rglob("TEST-*.xml"):
-        for case in ET.parse(report).iter("testcase"):
-            if case.get("classname", "").endswith(".AppLockTest") and not any(
-                case.find(tag) is not None for tag in ("error", "failure", "skipped")
-            ):
-                passed.add(case.get("name"))
-    assert required <= passed, f"{mode}: missing successful lock tests {required - passed}"
-PYTHON
+  # Unsharded CI also works without the aggregate workflow job.
+  if [[ "$count" == 1 ]]; then verify_app_lock "$results"; fi
   exit 0
 fi
 scripts/dgradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest

@@ -87,7 +87,14 @@ jobs:
             ${{ runner.temp }}/spunto-server-build.log
           retention-days: 7
 
-  android-native:
+  native-shard:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
+    env:
+      NATIVE_SHARD: ${{ matrix.shard }}
+      NATIVE_SHARDS: ${{ strategy.job-total }}
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     defaults:
@@ -210,7 +217,8 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: android-native-validation
+          name: android-native-validation-${{ matrix.shard }}
+          overwrite: true
           path: |
             android/**/build/reports/
             android/**/build/test-results/
@@ -220,3 +228,27 @@ jobs:
             ${{ runner.temp }}/spunto-emulator-checks.log
             ${{ runner.temp }}/spunto-avds.log
           retention-days: 7
+
+
+  # Preserve the aggregate check and require the original lock assertions
+  # across all shards, including the dedicated PIN pass on shard zero.
+  android-native:
+    needs: native-shard
+    if: always() && !cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Require all emulator jobs
+        env:
+          RESULT: ${{ needs.native-shard.result }}
+        run: test "$RESULT" = success
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.release_source }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: android-native-validation-*
+          path: ${{ runner.temp }}/native-reports
+      - name: Check both app-lock modes and every shard
+        run: scripts/check-android-native --verify-ci-reports "$RUNNER_TEMP/native-reports"

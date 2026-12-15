@@ -3,9 +3,6 @@
     <string name="local_saved_queries">Ricerche salvate</string>
     <string name="local_query_name">Dai un nome alla ricerca</string>
     <string name="local_open_note">Queste impostazioni si applicano alle note aperte. Le anteprime restano compatte.</string>
-    <string name="local_words">Suggerisci la parola successiva sul telefono</string>
-    <string name="local_words_detail">Sperimentale. Impara frasi ricorrenti dalle note personali recenti nella lingua scelta. Esclude le note private. Non invia nulla.</string>
-    <string name="local_reset">Disattiva e dimentica gli esempi precedenti</string>
     <string name="local_plugin_find">Cerca un plugin per nome o funzione</string>
     <string name="local_no_plugin">Nessun plugin corrispondente</string>
     <string name="local_viewer">Accesso in sola lettura in questo spazio</string>

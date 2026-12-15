@@ -29,5 +29,4 @@
  <string name="local_library_failed">No se completó la transferencia. Comprueba que la biblioteca no esté vinculada, los archivos estén disponibles y el archivo sea válido. Se conservan las notas existentes.</string>
  <string name="local_library_empty_required">La restauración requiere una biblioteca vacía sin cuenta ni servidor vinculado.</string>
  <string name="shared_note_browser">Notas compartidas en el navegador</string>
- <string name="local_writing_metrics">Aceptadas %1$d de %2$d sugerencias · último modelo en %3$d ms. Los recuentos se quedan en el teléfono.</string>
 </resources>

@@ -29,5 +29,4 @@
  <string name="local_library_failed">Übertragung fehlgeschlagen. Ungekoppelte Bibliothek, verfügbare Medien und gültiges Archiv prüfen. Vorhandene Notizen bleiben erhalten.</string>
  <string name="local_library_empty_required">Die Wiederherstellung erfordert eine leere Bibliothek ohne Konto oder Serverbindung.</string>
  <string name="shared_note_browser">Geteilte Notizen im Browser</string>
- <string name="local_writing_metrics">%1$d von %2$d Vorschlägen angenommen · letzter Modellaufbau %3$d ms. Zähler bleiben auf diesem Telefon.</string>
 </resources>

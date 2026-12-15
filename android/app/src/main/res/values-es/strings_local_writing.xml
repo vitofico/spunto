@@ -3,9 +3,6 @@
     <string name="local_saved_queries">Búsquedas guardadas</string>
     <string name="local_query_name">Nombre de la búsqueda</string>
     <string name="local_open_note">Estos ajustes se aplican a las notas abiertas. Las vistas previas siguen siendo compactas.</string>
-    <string name="local_words">Sugerir la palabra siguiente en este teléfono</string>
-    <string name="local_words_detail">Experimental. Aprende frases repetidas de notas personales recientes en el idioma elegido. Excluye notas privadas. No envía nada.</string>
-    <string name="local_reset">Desactivar y olvidar los ejemplos anteriores</string>
     <string name="local_plugin_find">Buscar complemento por nombre o función</string>
     <string name="local_no_plugin">Ningún complemento coincide</string>
     <string name="local_viewer">Solo lectura en este espacio</string>

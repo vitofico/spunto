@@ -1,7 +1,6 @@
 package io.theficos.spunto
 
 import io.theficos.spunto.core.model.Note
-import io.theficos.spunto.core.model.WordSuggestions
 import io.theficos.spunto.core.design.noteLinkIds
 import io.theficos.spunto.data.local.AttachmentEntity
 import io.theficos.spunto.data.local.CreatedRange
@@ -47,16 +46,5 @@ class NativeReviewContractsTest {
   assertEquals(listOf("first","second","third"),groups.map {it.noteId})
   assertTrue(groups.first().conflict);assertEquals(listOf(file),groups[1].attachments)
   assertEquals(listOf("second","third"),repairGroups(mapOf("third" to "not_found"),emptyList(),listOf(file)).map {it.noteId})
- }
- @Test fun localWordModelsStaySeparatedInEveryLanguageAndRequireRepeatedContext() {
-  val examples=mapOf("en-US" to "the quiet garden and the quiet garden", "it-IT" to "il giardino verde e il giardino verde", "es-ES" to "el jardín verde y el jardín verde", "fr-FR" to "le jardin calme avec le jardin calme", "de-DE" to "der ruhige garten und der ruhige garten")
-  for((language,sentence) in examples) {
-   val model=WordSuggestions.build(examples.values.toList()+examples.values,language.take(2))
-   val prefix=sentence.substringBefore(' ')+" "
-   assertEquals(sentence.split(' ')[1],model.after(prefix))
-   assertNull(model.after(prefix.trim()))
-  }
-  assertNull(WordSuggestions.build(listOf("una con","una con"),"it").after("una "))
-  assertNull(WordSuggestions.build(listOf("the unique phrase"),"en").after("the "))
  }
 }

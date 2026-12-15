@@ -97,9 +97,7 @@ The pairing QR scanner opens in a cancellable native sheet and decodes frames lo
 
 The scanner uses the existing Camera1 platform API without new dependencies. Its camera menu lists only cameras Android exposes to that API; manufacturer-hidden physical lenses are unavailable. Emulator and synthetic tests cover control policy, rotation/focus mapping, bounded decoding and stale-result rejection. Autofocus and lens behavior still require validation on the actual phone, including Motorola Edge 40, in portrait/landscape and normal/low light.
 
-## Local writing and search options
-
-Next-word suggestions are available only in legacy single-owner replicas. In **Settings → Appearance**, explicitly choose English, Italian, Spanish, German or French as the writing language. Each library keeps its own preferences, independent of the interface language. A temporary index reads at most 128 recent eligible typed notes, up to 2,048 characters each. It uses simple language cues and needs the same phrase in at least two distinct notes. Private, shared and machine-written material is excluded. It sends no requests. Reset switches it off and excludes earlier examples. Hosted workspaces are outside this pilot. Accuracy for mixed-language text and typing speed on physical phones still need evaluation.
+## Local search options
 
 In Search, turn on **Temporary search** before typing to skip new local history. Connected searches still go to the server. **Save search** keeps a local name, terms and date filters for the current library. Open it again to run a fresh search. Opening **Shared with me** on a hosted account requires a browser session and a connection. Individual grants stay outside space sync.
 

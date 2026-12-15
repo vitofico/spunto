@@ -73,12 +73,6 @@ data class RankedNote(@Embedded val note: NoteEntity, val info: ByteArray)
 data class SlipNoteRow(val id:String,val body:String,val createdAt:Long,val privateNote:Boolean,val archived:Boolean,val trashed:Boolean)
 @Dao
 interface SpuntoDao {
- @Query("""SELECT substr(body,1,2048) FROM notes
-           WHERE privateNote=0 AND machine=0 AND trashed=0 AND archived=0 AND origin='owner'
-             AND updatedViaAgent=0 AND conflictOf IS NULL AND sourceUrl IS NULL AND createdAt>:after
-             AND sourceKind IN ('android','web') AND sourceRef IS NULL
-           ORDER BY pinned DESC, createdAt DESC, id DESC LIMIT 128""")
- fun wordSamples(after:Long): Flow<List<String>>
  @Query("SELECT * FROM notes ORDER BY pinned DESC, createdAt DESC") fun notes(): Flow<List<NoteEntity>>
  @Query("SELECT * FROM notes WHERE trashed=0 AND archived=0 ORDER BY pinned DESC, createdAt DESC") fun paging(): PagingSource<Int,NoteEntity>
  @RawQuery(observedEntities=[NoteEntity::class,LabelEntity::class,ViewMembershipEntity::class]) fun filteredPaging(query:SupportSQLiteQuery):PagingSource<Int,NoteEntity>

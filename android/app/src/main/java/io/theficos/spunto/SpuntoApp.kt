@@ -275,7 +275,7 @@ import kotlinx.serialization.json.*
       val selected=resolveThemeSelection(requestedTheme,choice,appearanceManifest?.catalog)
       applyDeviceTheme(model.container.preferences,requestedTheme,choice,selected,manifestFingerprint,clearWallpaper=true);theme=requestedTheme;accent=choice;themeOverride=true;wallpaper=false
      },instanceName=appearanceManifest?.let { value -> value.catalog.cards.firstOrNull { it.id==value.instance.id }?.name } ?: builtInThemes.firstOrNull { it.id==instance?.string("id") }?.name ?: defaultTheme.name,readingFace=readingFace,readingSize=readingSize,onReadingFace={readingFace=it;model.container.preferences.edit().putString("reading-face",it).apply()},onReadingSize={readingSize=it;model.container.preferences.edit().putString("reading-size",it).apply()},backgroundStyle=backgroundStyle,onBackgroundStyle={backgroundStyle=it;model.container.preferences.edit().putString("background-style",it).apply()},
-      dailyEntrySettings={DailyEntrySettings(model)},writingOptions={ LocalWordSettings(model) },compactCapture=compactCapture,onCompactCapture={
+      dailyEntrySettings={DailyEntrySettings(model)},compactCapture=compactCapture,onCompactCapture={
        compactCapture=it
        model.container.preferences.edit().putBoolean("quick-capture-compact",it).apply()
       })

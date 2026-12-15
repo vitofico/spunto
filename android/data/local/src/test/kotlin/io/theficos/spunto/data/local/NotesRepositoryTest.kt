@@ -445,20 +445,4 @@ class NotesRepositoryTest {
    assertEquals(notes,repo.dao.all());assertEquals(history,repo.dao.history(id).first());assertEquals(outbox,repo.dao.outbox());assertEquals(cached,repo.dao.output("suggestion",proposal))
   }
  }
-
-
- @Test fun wordSamplesExcludePrivateAndNonOwnerWriting()=runBlocking {
-  val sample=Note(uuidV7(),"Owner words",createdAt=1234L)
-  repo.putNote(sample)
-  listOf(sample.copy(privateNote=true),sample.copy(trashed=true),sample.copy(machine=true),
-   sample.copy(archived=true),sample.copy(updatedViaAgent=true),sample.copy(origin="agent"),
-   sample.copy(conflictOf=sample.id),sample.copy(sourceUrl="https://example.test/"),sample.copy(createdAt=100L))
-   .forEach {repo.putNote(it.copy(id=uuidV7(),body="Excluded words"))}
-  for(source in listOf("share","selection","plugin","api","agent","import")) {
-   repo.putNote(sample.copy(id=uuidV7(),body="Excluded even without URL",sourceKind=source,sourceUrl=null))
-  }
-  repo.putNote(sample.copy(id=uuidV7(),body="Voice input",sourceRef="dictation"))
-  repo.putNote(sample.copy(id=uuidV7(),body="Web words",createdAt=1235L,sourceKind="web"))
-  assertEquals(listOf("Web words","Owner words"),repo.dao.wordSamples(100L).first())
- }
 }

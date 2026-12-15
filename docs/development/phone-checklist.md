@@ -44,10 +44,6 @@ These are pending physical-device checks, not a phone acceptance result. Use the
 - At 200% font size and with TalkBack, check capture, search, note actions, plugin permissions, recording controls and playback. Record clipped controls, missing names or focus traps.
 - Exercise a real text share, image share, camera capture, launcher shortcut, Quick Settings tile and widget using synthetic content. Confirm cancelling a capture leaves no unintended note.
 
-## Local next-word suggestions
-
-Use a legacy single-owner replica. Explicitly choose English, Italian, Spanish, German or French. Check that repetition within one eligible note produces no suggestion. Repeat the phrase in a second distinct eligible note and check that it becomes available. Switch libraries and confirm each retains its own preference. Confirm that hosted spaces offer no suggestions.
-
 ## Performance evidence
 
 Record perceived slow paths for cold opening to a usable keyboard, warm capture, share capture, Save-to-card and offline keyword search. Numeric acceptance still needs the reference-phone harness: cold-to-typing ≤1 second (p95 ≤1.5 seconds), warm/share ≤300 ms, Save commit and card acknowledgement ≤50 ms, local search p95 ≤200 ms and first 10,000-note Wi-Fi sync ≤30 seconds. Battery and speech-quality targets also need physical-device measurements; emulator timings and manual stopwatch checks do not certify them.

@@ -658,9 +658,6 @@ import kotlinx.coroutines.flow.flowOf
       }
      }
     }
-    if(focused && prefix==null && tools && (plainCapture || writingNoteId!=null)) {
-     LocalWordSuggestion(model,value,privateCapture || existingPrivate) {applyEdit(it)}
-    }
    }
   }
   ComposerToolbar(leading=writing?.button,tools={

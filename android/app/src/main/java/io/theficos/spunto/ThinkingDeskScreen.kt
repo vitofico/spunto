@@ -6,6 +6,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import java.text.Normalizer
+import java.text.Collator
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -28,6 +32,20 @@ internal fun thinkingDeskAvailable(manifest: JsonObject, owner: Boolean): Boolea
 }
 
 internal data class SavedThinkingDesk(val title: String, val args: JsonObject)
+
+private val accents = Regex("\\p{M}")
+private fun String.foldDeskTitle() = Normalizer.normalize(lowercase(), Normalizer.Form.NFD).replace(accents, "")
+
+internal fun List<SavedThinkingDesk>.matchingDesks(filter: String, alphabetical: Boolean): List<SavedThinkingDesk> {
+    val words = filter.trim().foldDeskTitle().split(Regex("\\s+"))
+    val matches = this.filter { desk ->
+        val title = desk.title.foldDeskTitle()
+        words.all { title.contains(it) }
+    }
+    if (!alphabetical) return matches
+    val collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
+    return matches.sortedWith { a,b -> collator.compare(a.title, b.title) }
+}
 
 internal data class ThinkingDeskIndex(
     val newTitle: String,
@@ -91,6 +109,7 @@ internal class ThinkingDeskSession {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun ThinkingDeskScreen(model: SpuntoViewModel, session: ThinkingDeskSession, onNote: (String) -> Unit) {
     val resources = LocalContext.current.resources
     val scope = rememberCoroutineScope()
@@ -120,14 +139,37 @@ internal class ThinkingDeskSession {
                 Text(resources.getString(R.string.settings_thinking_desk_resume),
                     modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                 Button(onClick = { runDesk(index.newArgs) }, enabled = online && !session.busy) { Text(index.newTitle) }
-                for (desk in index.desks) {
+                var filter by remember { mutableStateOf("") }
+                var alphabetical by remember { mutableStateOf(false) }
+                val focus = remember { FocusRequester() }
+                val matches = remember(index,filter,alphabetical) { index.desks.matchingDesks(filter,alphabetical) }
+                OutlinedTextField(
+                    value=filter, onValueChange={filter=it}, singleLine=true,
+                    label={ Text(resources.getString(R.string.thinking_desk_search)) },
+                    modifier=Modifier.fillMaxWidth().focusRequester(focus),
+                )
+                FlowRow(horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
+                    if (filter.isNotEmpty()) TextButton(onClick={filter=""; focus.requestFocus()}) {
+                        Text(resources.getString(R.string.thinking_clear))
+                    }
+                    FilterChip(selected=alphabetical, onClick={alphabetical=!alphabetical},
+                        label={Text(resources.getString(R.string.thinking_desk_alpha))})
+                    TextButton(onClick={runDesk(JsonObject(emptyMap()))}, enabled=online && !session.busy) {
+                        Text(resources.getString(R.string.thinking_refresh))
+                    }
+                }
+                Text(if (matches.isEmpty()) resources.getString(R.string.thinking_desk_empty)
+                    else "${matches.size} / ${index.desks.size}" + if (index.more!=null) "+" else "",
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color=MaterialTheme.colorScheme.onSurfaceVariant, style=MaterialTheme.typography.bodySmall)
+                for (desk in matches) {
                     OutlinedCard(onClick = { runDesk(desk.args) }, enabled = online && !session.busy,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                         Text(desk.title, Modifier.padding(SpuntoSpacing.s16), style = MaterialTheme.typography.titleMedium)
                     }
                 }
                 index.more?.let { (title, args) ->
-                    TextButton(onClick = { runDesk(args) }, enabled = online && !session.busy) { Text(title) }
+                    TextButton(onClick = { runDesk(args) }, enabled = online && !session.busy) { Text(if (session.busy) resources.getString(R.string.plugin_working) else title) }
                 }
             } else {
                 session.result?.let { result ->

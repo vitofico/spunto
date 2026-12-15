@@ -84,6 +84,9 @@ class NoteReaderUxTest {
   fun tap(text:String,at:(TextLayoutResult)->Offset):TextRange {
    compose.waitUntil(10_000) {compose.onAllNodes(editableNote).fetchSemanticsNodes().isNotEmpty()}
    val node=compose.onNodeWithText(text,useUnmergedTree=true);val layouts=mutableListOf<TextLayoutResult>()
+   // The reader options and a closing IME can put the last line below the viewport.
+   androidx.test.espresso.Espresso.closeSoftKeyboard()
+   node.performScrollTo().assertIsDisplayed()
    node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) {it(layouts)}
    node.performTouchInput {click(at(layouts.first()))}
    compose.waitUntil(10_000) {compose.onAllNodes(hasContentDescription("Note text") and isEnabled() and isFocused()).fetchSemanticsNodes().isNotEmpty()}

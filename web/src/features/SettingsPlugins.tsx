@@ -518,8 +518,30 @@ export function PluginManager() {
     select: (data) => localizeCatalog(data),
   });
   const [filter, setFilter] = useState("");
-  const needle = fold(filter.trim());
-  const [onlyOn, setOnlyOn] = useState(false);
+  const words = fold(filter.trim()).split(/\s+/);
+  const [state, setState] = useState("all");
+  const [category, setCategory] = useState("");
+  const [scope, setScope] = useState("");
+  const [alphabetical, setAlphabetical] = useState(false);
+  const narrowed = Boolean(
+    category || scope || state !== "all" || filter.trim(),
+  );
+  const reset = () => {
+    setState("all");
+    setFilter("");
+    setCategory("");
+    setScope("");
+  };
+  const categories = [
+    "capture",
+    "organize",
+    "recall",
+    "develop",
+    "agents",
+    "data",
+  ];
+  const groupOf = (p: Plugin) =>
+    p.category === "look" ? "data" : (p.category ?? "data");
   const [enable, setEnable] = useState<Plugin | null>(null);
   const opener = useRef<HTMLElement>(null);
   const [action, switchOff, switchOn] = useSwitchOff(setEnable);
@@ -527,12 +549,40 @@ export function PluginManager() {
     query.data?.plugins.filter(
       (p) => p.category !== "look" || p.state === "removed",
     ) ?? [];
-  const matches = (p: Plugin) =>
-    (!onlyOn || p.switch === "on") &&
-    (!needle || fold(p.name + " " + (p.description ?? "")).includes(needle));
+  const filtered = plugins.filter((p) => {
+    if (category && category !== groupOf(p)) return false;
+    if (scope === "device" && p.kind !== "device") return false;
+    if (scope === "operator" && p.origin !== "operator") return false;
+    if (
+      (scope === "ai" || scope === "net") &&
+      !p.permissions?.some((value) => value.startsWith(scope + "."))
+    )
+      return false;
+    if (!filter.trim()) return true;
+    const text = fold(
+      [
+        p.id,
+        p.name,
+        p.description,
+        t(`category.${groupOf(p)}`),
+        ...(p.permissions ?? []),
+      ].join(" "),
+    );
+    return words.every((word) => text.includes(word));
+  });
+  const on = (p: Plugin) => p.switch === "on" && p.state !== "removed";
+  const needsAttention = (p: Plugin) =>
+    p.state === "waiting" || p.state === "failed";
+  const results = filtered.filter(
+    (p) =>
+      state === "all" ||
+      (state === "attention" ? needsAttention(p) : on(p) === (state === "on")),
+  );
+  if (alphabetical)
+    results.sort((a, b) => a.name.localeCompare(b.name, getLanguage()));
   const pendingEnable = plugins.find((p) => p.id === enable?.id);
   const canConfirmEnable = pendingEnable && canConfirmPlugin(pendingEnable);
-  const enabled = plugins.filter((p) => p.switch === "on").length;
+  const enabled = filtered.filter(on).length;
   const aiOff = aiIsOff(plugins);
   const summary = aiOff ? null : aiSummary(plugins);
   return (
@@ -566,158 +616,211 @@ export function PluginManager() {
         />
       </label>
       <div className={styles.segments}>
-        <button aria-pressed={!onlyOn} onClick={() => setOnlyOn(false)}>
+        <button aria-pressed={state === "all"} onClick={() => setState("all")}>
           {t("settingsplugins.all")}
-          {plugins.length}
+          {filtered.length}
         </button>
-        <button aria-pressed={onlyOn} onClick={() => setOnlyOn(true)}>
+        <button aria-pressed={state === "on"} onClick={() => setState("on")}>
           {t("settingsplugins.on")}
           {enabled}
         </button>
+        <button aria-pressed={state === "off"} onClick={() => setState("off")}>
+          {t("uxsettings.off")} {filtered.length - enabled}
+        </button>
+        {(state === "attention" || filtered.some(needsAttention)) && (
+          <button
+            aria-pressed={state === "attention"}
+            onClick={() => setState("attention")}
+          >
+            {t("uxsettings.attention")} {filtered.filter(needsAttention).length}
+          </button>
+        )}
       </div>
+      <details>
+        <summary>
+          {t("uxsettings.filters")}
+          {(category || scope || alphabetical) && " •"}
+        </summary>
+        <label className={styles.formField}>
+          {t("uxsettings.category")}
+          <select
+            className="field"
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+          >
+            <option value="">{t("uxsettings.all")}</option>
+            {categories.map((group) => (
+              <option key={group} value={group}>
+                {t(`category.${group}`)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className={styles.formField}>
+          {t("uxsettings.scope")}
+          <select
+            className="field"
+            value={scope}
+            onChange={(e) => setScope(e.target.value)}
+          >
+            <option value="">{t("uxsettings.all")}</option>
+            <option value="device">Android</option>
+            <option value="ai">{t("settings.ai")}</option>
+            <option value="net">{t("uxsettings.network")}</option>
+            <option value="operator">{t("uxsettings.operator")}</option>
+          </select>
+        </label>
+        <label className={styles.row}>
+          <input
+            type="checkbox"
+            checked={alphabetical}
+            onChange={(e) => setAlphabetical(e.target.checked)}
+          />
+          {t("uxsettings.alpha")}
+        </label>
+      </details>
       {query.isPending && <p>{t("settingsplugins.loading_plugins")}</p>}
-      {needle && query.data && !plugins.some(matches) && (
-        <p role="status">{t("settingsplugins.no_match")}</p>
+      {query.data && narrowed && (
+        <div className={styles.between}>
+          <span role="status">
+            {results.length
+              ? t("uxsettings.results") + " · " + results.length
+              : t("settingsplugins.no_match")}
+          </span>
+          <button onClick={reset}>{t("uxsettings.reset")}</button>
+        </div>
       )}
-      {["capture", "organize", "recall", "develop", "agents", "data"].map(
-        (category) => {
-          const all = plugins.filter(
-            (p) =>
-              (p.category === "look" && p.state === "removed"
-                ? "data"
-                : (p.category ?? "data")) === category,
-          );
-          const items = all.filter(matches);
-          if (!items.length) return null;
-          return (
-            <section key={category}>
-              <h2 className="overline">
-                {t("settingsplugins.category_count", {
-                  category: t(`category.${category}`),
-                  enabled: all.filter((p) => p.switch === "on").length,
-                  total: all.length,
-                })}
-              </h2>
-              <ul className={styles.list}>
-                {items.map((p) => {
-                  const unavailable = p.switch !== "on" && !pluginCanEnable(p);
-                  const hasSettings =
-                    p.state !== "removed" &&
-                    (p.has_settings ||
-                      Object.keys(p.settings ?? {}).length > 0 ||
-                      Object.keys(p.secrets ?? {}).length > 0 ||
-                      (isBundledPlugin(p) && p.id === "translate"));
-                  return (
-                    <li
-                      className={`${styles.plugin} ${styles.rowLink} ${unavailable ? styles.pluginUnavailable : ""}`}
-                      key={p.id}
-                    >
-                      <div className={styles.between}>
-                        <div>
-                          <strong>
-                            <Link
-                              href={`/settings/plugins/${encodeURIComponent(p.id)}`}
-                            >
-                              {p.name}
-                              {hasSettings && (
-                                <small className={styles.facts}>
-                                  {" "}
-                                  · {t("settingsplugins.settings")}
-                                </small>
-                              )}
-                            </Link>
-                          </strong>
-                          {p.kind === "device" && (
-                            <small className={styles.facts}>
-                              {" "}
-                              {t("settingsplugins.android")}
-                            </small>
+      {categories.map((category) => {
+        const items = results.filter((p) => groupOf(p) === category);
+        if (!items.length) return null;
+        return (
+          <section key={category}>
+            <h2 className="overline">
+              {t("settingsplugins.category_count", {
+                category: t(`category.${category}`),
+                enabled: items.filter(on).length,
+                total: items.length,
+              })}
+            </h2>
+            <ul className={styles.list}>
+              {items.map((p) => {
+                const unavailable = p.switch !== "on" && !pluginCanEnable(p);
+                const hasSettings =
+                  p.state !== "removed" &&
+                  (p.has_settings ||
+                    Object.keys(p.settings ?? {}).length > 0 ||
+                    Object.keys(p.secrets ?? {}).length > 0 ||
+                    (isBundledPlugin(p) && p.id === "translate"));
+                return (
+                  <li
+                    className={`${styles.plugin} ${styles.rowLink} ${unavailable ? styles.pluginUnavailable : ""}`}
+                    key={p.id}
+                  >
+                    <div className={styles.between}>
+                      <div>
+                        <strong>
+                          <Link
+                            href={`/settings/plugins/${encodeURIComponent(p.id)}`}
+                          >
+                            {p.name}
+                            {hasSettings && (
+                              <small className={styles.facts}>
+                                {" "}
+                                · {t("settingsplugins.settings")}
+                              </small>
+                            )}
+                          </Link>
+                        </strong>
+                        {p.kind === "device" && (
+                          <small className={styles.facts}>
+                            {" "}
+                            {t("settingsplugins.android")}
+                          </small>
+                        )}
+                        <p>{p.description}</p>
+                        <div className={styles.facts}>
+                          <span>
+                            {p.origin === "bundled"
+                              ? pluginFacts(p)
+                              : `${pluginOrigin(p)} · ${pluginFacts(p)}`}
+                          </span>
+                          {p.state === "waiting" && !aiOff && (
+                            <>
+                              {" · "}
+                              <Link href="/settings/ai">
+                                {t("settingsplugins.ai_settings")}
+                              </Link>
+                            </>
                           )}
-                          <p>{p.description}</p>
-                          <div className={styles.facts}>
-                            <span>
-                              {p.origin === "bundled"
-                                ? pluginFacts(p)
-                                : `${pluginOrigin(p)} · ${pluginFacts(p)}`}
-                            </span>
-                            {p.state === "waiting" && !aiOff && (
-                              <>
-                                {" · "}
-                                <Link href="/settings/ai">
-                                  {t("settingsplugins.ai_settings")}
-                                </Link>
-                              </>
-                            )}
-                            {p.state === "failed" && (
-                              <>
-                                {t("settingsplugins.paused_after_failed_runs")}
-                                <Link href="/status">
-                                  {t("settingsplugins.details")}
-                                </Link>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                        <div className={styles.actions}>
-                          {p.pinned_by_env ? (
-                            <div className={styles.pinnedActions}>
-                              <span className={styles.facts}>
-                                {t("settingsplugins.set_in_the_environment")}{" "}
-                                {p.switch === "on"
-                                  ? t("settingsplugins.on_3")
-                                  : t("aisettings.off")}
-                              </span>
-                              {canReviewPinned(p) && (
-                                <button
-                                  disabled={action.isPending}
-                                  aria-label={t("quiet.review_plugin", {
-                                    plugin: p.name,
-                                  })}
-                                  onClick={(e) => {
-                                    opener.current = e.currentTarget;
-                                    action.reset();
-                                    setEnable(p);
-                                  }}
-                                >
-                                  {t("quiet.review_plugin", { plugin: p.name })}
-                                </button>
-                              )}
-                            </div>
-                          ) : p.state === "removed" ? (
-                            <span className={styles.facts}>
-                              {t("settingsplugins.removed_off")}
-                            </span>
-                          ) : (
-                            <input
-                              type="checkbox"
-                              role="switch"
-                              aria-label={t("settingsplugins.enable_value1", {
-                                value1: p.name,
-                              })}
-                              className={styles.switch}
-                              checked={p.switch === "on"}
-                              disabled={
-                                action.isPending ||
-                                (p.switch !== "on" && !pluginCanEnable(p))
-                              }
-                              onChange={(e) => {
-                                if (e.target.checked) {
-                                  opener.current = e.currentTarget;
-                                  switchOn(p, () => setEnable(null));
-                                } else switchOff(p);
-                              }}
-                            />
+                          {p.state === "failed" && (
+                            <>
+                              {t("settingsplugins.paused_after_failed_runs")}
+                              <Link href="/status">
+                                {t("settingsplugins.details")}
+                              </Link>
+                            </>
                           )}
                         </div>
                       </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          );
-        },
-      )}
+                      <div className={styles.actions}>
+                        {p.pinned_by_env ? (
+                          <div className={styles.pinnedActions}>
+                            <span className={styles.facts}>
+                              {t("settingsplugins.set_in_the_environment")}{" "}
+                              {p.switch === "on"
+                                ? t("settingsplugins.on_3")
+                                : t("aisettings.off")}
+                            </span>
+                            {canReviewPinned(p) && (
+                              <button
+                                disabled={action.isPending}
+                                aria-label={t("quiet.review_plugin", {
+                                  plugin: p.name,
+                                })}
+                                onClick={(e) => {
+                                  opener.current = e.currentTarget;
+                                  action.reset();
+                                  setEnable(p);
+                                }}
+                              >
+                                {t("quiet.review_plugin", { plugin: p.name })}
+                              </button>
+                            )}
+                          </div>
+                        ) : p.state === "removed" ? (
+                          <span className={styles.facts}>
+                            {t("settingsplugins.removed_off")}
+                          </span>
+                        ) : (
+                          <input
+                            type="checkbox"
+                            role="switch"
+                            aria-label={t("settingsplugins.enable_value1", {
+                              value1: p.name,
+                            })}
+                            className={styles.switch}
+                            checked={p.switch === "on"}
+                            disabled={
+                              action.isPending ||
+                              (p.switch !== "on" && !pluginCanEnable(p))
+                            }
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                opener.current = e.currentTarget;
+                                switchOn(p, () => setEnable(null));
+                              } else switchOff(p);
+                            }}
+                          />
+                        )}
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        );
+      })}
       <ErrorLine error={query.error} />
       {canConfirmEnable && pendingEnable && (
         <PermissionDialog

@@ -4,6 +4,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import io.theficos.spunto.core.design.SpuntoTheme
@@ -23,7 +25,11 @@ class LabelsSheetTest {
   val draft=mutableStateOf("Synthetic draft remains exactly here")
   compose.setContent {SpuntoTheme("carta","light") {if(open.value) LabelsSheet(LabelsNavigationSnapshot("timeline",labels,manifest()),{routes+=it},{routes+="settings"},{management++},{management++},{open.value=false})}}
   compose.onNodeWithText("Find a label").performTextInput("SPUNTO")
-  compose.onNode(hasSetTextAction()).assertTextEquals("SPUNTO")
+  compose.onNode(hasSetTextAction()).assert(
+   SemanticsMatcher.expectValue(SemanticsProperties.EditableText,AnnotatedString("SPUNTO"))
+  ).assert(hasText("Find a label"))
+  compose.onNodeWithText("All notes").assertIsSelected()
+  compose.onNodeWithText("Archive").assertDoesNotExist()
   androidx.test.espresso.Espresso.closeSoftKeyboard()
   // The IME changes the lazy viewport; each row must be scrolled into view before checking it.
   for(tag in listOf("label:project","label:project/spunto")) {

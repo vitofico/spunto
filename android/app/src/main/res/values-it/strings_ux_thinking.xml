@@ -1,0 +1,22 @@
+<resources>
+    <string name="thinking_desk_search">Cerca tra i tavoli caricati</string>
+    <string name="thinking_desk_alpha">Ordina A–Z</string>
+    <string name="thinking_desk_empty">Nessuna corrispondenza tra i tavoli caricati. Prova con meno parole.</string>
+    <string name="thinking_clear">Cancella ricerca</string>
+    <string name="thinking_refresh">Aggiorna</string>
+    <string name="thinking_reuse">Riutilizza messaggio</string>
+    <string name="thinking_copy">Copia messaggio</string>
+    <string name="thinking_failed">Copia non riuscita</string>
+    <string name="thinking_top">Inizio conversazione</string>
+    <string name="thinking_turn">Messaggio %1$d</string>
+    <string name="thinking_locked">Inizia una nuova conversazione per cambiare modello.</string>
+    <string name="thinking_external">Esterno</string>
+    <string name="thinking_over">Caratteri oltre il limite: %1$d</string>
+    <string name="thinking_reset">Azzera filtri</string>
+    <string name="thinking_filters">Filtri</string>
+    <string name="thinking_page">Pagina %1$d</string>
+    <string name="thinking_previous">Pagina precedente</string>
+    <string name="thinking_results">Risultati in questa pagina: %1$d</string>
+    <string name="thinking_applied">Risultati per “%1$s”</string>
+    <string name="thinking_wording">Scrivi manualmente</string>
+</resources>

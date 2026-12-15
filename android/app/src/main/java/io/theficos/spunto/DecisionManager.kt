@@ -6,6 +6,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -47,8 +51,10 @@ internal fun DecisionManager(model: SpuntoViewModel, noteId: String?, onDetail: 
     var query by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
     var due by remember { mutableStateOf(false) }
-    var cursor by remember { mutableStateOf("") }
-    var outcomeCursor by remember { mutableStateOf("") }
+    var pages by remember(auth,epoch,noteId) { mutableStateOf(emptyList<String>()) }
+    var outcomePages by remember(auth,epoch,noteId) { mutableStateOf(emptyList<String>()) }
+    val cursor = pages.lastOrNull().orEmpty()
+    val outcomeCursor = outcomePages.lastOrNull().orEmpty()
     var detailDialog by remember(noteId) { mutableStateOf<JsonObject?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
     var running by remember { mutableStateOf(false) }
@@ -93,13 +99,24 @@ internal fun DecisionManager(model: SpuntoViewModel, noteId: String?, onDetail: 
     ) {
         if (noteId == null) {
             if (upgraded) {
+                Text(stringResource(R.string.decision_assisted_draft),Modifier.semantics { heading() },style=MaterialTheme.typography.titleMedium)
                 DecisionDraftFlow(model, null, onNote, onCreated = onDetail) { refresh++ }
+                HorizontalDivider()
+                Text(stringResource(R.string.thinking_filters),Modifier.semantics { heading() },style=MaterialTheme.typography.titleMedium)
                 OutlinedTextField(search, { search = it.take(200) }, label = { Text(stringResource(R.string.decision_search)) }, singleLine = true)
-                TextButton(onClick = { query = search.trim(); cursor = "" }) { Text(stringResource(R.string.core_search)) }
-                DecisionStatusFilter(status) { status = it; cursor = "" }
+                TextButton(onClick = { query = search.trim(); pages = emptyList() }) { Text(stringResource(R.string.core_search)) }
+                DecisionStatusFilter(status) { status = it; pages = emptyList() }
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Checkbox(due, { due = it; cursor = "" })
+                    Checkbox(due, { due = it; pages = emptyList() })
                     Text(stringResource(R.string.decision_only_due))
+                }
+                if (search.isNotEmpty() || query.isNotEmpty() || due || status.isNotEmpty()) {
+                    TextButton(onClick={ search="";query="";due=false;status="";pages=emptyList() }) {
+                        Text(stringResource(R.string.thinking_reset))
+                    }
+                }
+                if (query.isNotBlank() && search.trim()!=query) {
+                    Text(stringResource(R.string.thinking_applied,query),style=MaterialTheme.typography.bodySmall)
                 }
             } else DecisionRecordAction(model)
         }
@@ -136,13 +153,15 @@ internal fun DecisionManager(model: SpuntoViewModel, noteId: String?, onDetail: 
                 outcomes.forEach { outcome ->
                     DecisionManagerReference(model, outcome.string("id"), outcome.string("reason"), onNote)
                 }
-                if (outcomeCursor.isNotEmpty()) TextButton(onClick = { outcomeCursor = "" }) {
-                    Text(stringResource(R.string.decision_first_page))
+                if (outcomeCursor.isNotEmpty()) {
+                    Text(stringResource(R.string.thinking_page,outcomePages.size+1))
+                    TextButton(onClick={outcomePages=emptyList()}) { Text(stringResource(R.string.decision_first_page)) }
+                    if(outcomePages.size>1) TextButton(onClick={outcomePages=outcomePages.dropLast(1)}) { Text(stringResource(R.string.thinking_previous)) }
                 }
                 val more = components.firstNotNullOfOrNull {
                     (it["args"] as? JsonObject)?.string("outcome_cursor")?.takeIf(String::isNotBlank)
                 }
-                more?.let { TextButton(onClick = { outcomeCursor = it }) { Text(stringResource(R.string.decision_more_outcomes)) } }
+                more?.let { TextButton(onClick = { outcomePages = outcomePages + it }) { Text(stringResource(R.string.decision_more_outcomes)) } }
                 TextButton(onClick = { onEdit(noteId) }) { Text(stringResource(R.string.decision_edit_original)) }
                 val watch = components.firstOrNull {
                     (it["args"] as? JsonObject)?.string("operation") == "watch"
@@ -159,21 +178,31 @@ internal fun DecisionManager(model: SpuntoViewModel, noteId: String?, onDetail: 
                         Text(stringResource(R.string.decision_review_settings))
                     }
                 }
-                TextButton(onClick = { trash = true }) { Text(stringResource(R.string.decision_trash)) }
+                HorizontalDivider()
+                TextButton(onClick = { trash = true }, colors=ButtonDefaults.textButtonColors(contentColor=MaterialTheme.colorScheme.error)) {
+                    Text(stringResource(R.string.decision_trash))
+                }
             } else if (statusText.isNotBlank()) Text(statusText)
         } else if (response != null) {
             components.firstOrNull { it.string("type") == "text" }?.let { Text(it.string("text")) }
-            for (reference in components.firstOrNull { it.string("type") == "notes" }?.objects("items").orEmpty()) {
+            val references=components.firstOrNull { it.string("type") == "notes" }?.objects("items").orEmpty()
+            val next = components.firstNotNullOfOrNull {
+                (it["args"] as? JsonObject)?.string("cursor")?.takeIf(String::isNotBlank)
+            }
+            if(references.isNotEmpty()) Text(
+                stringResource(R.string.thinking_results,references.size) +
+                    (if(cursor.isNotEmpty() || next!=null) " · "+stringResource(R.string.thinking_page,pages.size+1) else ""),
+                Modifier.semantics { liveRegion=LiveRegionMode.Polite }, style=MaterialTheme.typography.bodySmall,
+            )
+            for (reference in references) {
                 val id = reference.string("id")
                 if (id.isNotEmpty()) Box(Modifier.testTag("decision-list-row:$id")) {
                     DecisionManagerReference(model, id, reference.string("reason"), onDetail)
                 }
             }
-            if (cursor.isNotEmpty()) TextButton(onClick = { cursor = "" }) { Text(stringResource(R.string.decision_first_page)) }
-            val next = components.firstNotNullOfOrNull {
-                (it["args"] as? JsonObject)?.string("cursor")?.takeIf(String::isNotBlank)
-            }
-            next?.let { TextButton(onClick = { cursor = it }) { Text(stringResource(R.string.decision_more_decisions)) } }
+            if (cursor.isNotEmpty()) TextButton(onClick = { pages = emptyList() }) { Text(stringResource(R.string.decision_first_page)) }
+            if (pages.size > 1) TextButton(onClick={pages=pages.dropLast(1)}) {Text(stringResource(R.string.thinking_previous))}
+            next?.let { TextButton(onClick = { pages = pages + it }) { Text(stringResource(R.string.decision_more_decisions)) } }
         }
     }
     detailDialog?.let { output ->
@@ -181,7 +210,10 @@ internal fun DecisionManager(model: SpuntoViewModel, noteId: String?, onDetail: 
     }
     if (trash && noteId != null) {
         AlertDialog(onDismissRequest = { trash = false }, title = { Text(stringResource(R.string.decision_trash)) },
-            text = { Text(stringResource(R.string.decision_trash_explanation)) },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(original?.title.orEmpty().ifBlank { stringResource(R.string.core_untitled) }, style=MaterialTheme.typography.titleSmall)
+                Text(stringResource(R.string.decision_trash_explanation))
+            } },
             confirmButton = { TextButton(onClick = {
                 scope.launchWhenDecisionTrashed(model, noteId, onBack)
                 trash = false
@@ -249,6 +281,12 @@ private fun DecisionDraftFlow(model: SpuntoViewModel, noteId: String?, onNote: (
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var updateTitle by remember { mutableStateOf<String?>(null) }
+    val length = phrase.codePointCount(0,phrase.length)
+    val canContinue = !busy && online && (noteId!=null || phrase.isNotBlank()) && length<=500
+    val fallback = resources.getString(R.string.core_untitled)
+    fun JsonObject.displayTitle() = string("title").trim().ifBlank {
+        string("passage").trim().take(64).ifBlank { fallback }
+    }
 
     fun prepare(target: String? = noteId, title: String? = null) {
         val updating = target != null && noteId == null
@@ -279,11 +317,14 @@ private fun DecisionDraftFlow(model: SpuntoViewModel, noteId: String?, onNote: (
 
     Column(verticalArrangement = Arrangement.spacedBy(SpuntoSpacing.s8)) {
         if (candidate == null) {
-        OutlinedTextField(phrase, { phrase = it.take(500); answer = null; candidate = null; error = "" },
+        OutlinedTextField(phrase, { phrase = it; answer = null; candidate = null; error = "" },
             label = { Text(stringResource(if (noteId == null) R.string.decision_phrase else R.string.decision_since_focus)) },
             enabled = !busy, modifier = Modifier.fillMaxWidth(),
+            maxLines=4,
+            isError=length>500 || (noteId==null && length>0 && phrase.isBlank()),
+            supportingText={if (length>0) Text("$length / 500")},
         )
-        Button(enabled = !busy && online && (noteId != null || phrase.isNotBlank()), onClick = {
+        Button(enabled = canContinue, onClick = {
             if (!available) {
                 prepare()
             } else {
@@ -312,28 +353,35 @@ private fun DecisionDraftFlow(model: SpuntoViewModel, noteId: String?, onNote: (
             }
         }) { Text(stringResource(if (noteId == null) R.string.decision_continue_flow else R.string.decision_what_happened)) }
         }
+        if (available && noteId==null && answer==null && candidate==null && error.isBlank()) {
+            TextButton(enabled=canContinue, onClick={ prepare() }) { Text(stringResource(R.string.thinking_wording)) }
+        }
         if (!available) TextButton(onClick = { model.pluginWeb("/settings/plugins/note-assist") }, enabled = online) {
             Text(stringResource(R.string.decision_enable_assist))
         }
         answer?.string("message")?.takeIf(String::isNotBlank)?.let { Text(it) }
-        val matches = answer?.objects("matches").orEmpty()
-        if (matches.isNotEmpty()) Text(stringResource(R.string.decision_related_decisions))
+        val matches = if (candidate == null) answer?.objects("matches").orEmpty() else emptyList()
+        if (matches.isNotEmpty()) Text(stringResource(R.string.decision_related_decisions)+" · "+matches.size)
         for (match in matches) {
             ResultNoteLink(
-                stringResource(R.string.decision_update_match, match.string("title")),
+                stringResource(R.string.decision_update_match, match.displayTitle()),
                 match.string("passage"),
-            ) { if (!busy) prepare(match.string("id"), match.string("title")) }
+            ) { if (!busy) prepare(match.string("id"), match.displayTitle()) }
         }
         val sources = answer?.objects("sources").orEmpty()
-        if (sources.isNotEmpty()) Text(stringResource(R.string.decision_evidence))
-        for (source in sources) {
+        var showSources by remember(answer) {mutableStateOf(true)}
+        if (sources.isNotEmpty()) TextButton(onClick={showSources=!showSources}) {
+            Text(stringResource(R.string.decision_evidence)+" · "+sources.size+" · "+
+                stringResource(if(showSources) R.string.core_hide else R.string.core_show_more))
+        }
+        if (showSources) for (source in sources) {
             val supports = (source["supports"] as? JsonArray).orEmpty().map { (it as? JsonPrimitive)?.contentOrNull }
             val labels = listOfNotNull(
                 stringResource(R.string.decision_reason_evidence).takeIf { "reason" in supports },
                 stringResource(R.string.decision_questions).takeIf { "question" in supports },
             )
             if (labels.isNotEmpty()) Text(labels.joinToString(" · "), style = MaterialTheme.typography.labelSmall)
-            ResultNoteLink(source.string("title"), source.string("passage")) { onNote(source.string("id")) }
+            ResultNoteLink(source.displayTitle(), source.string("passage")) { onNote(source.string("id")) }
         }
         if (candidate == null && (answer != null || error.isNotBlank())) {
             val hasDraft = answer?.get("draft") is JsonObject

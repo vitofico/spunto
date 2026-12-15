@@ -288,18 +288,30 @@ internal fun DraftWritingFooter(
                         Row {
                             DraftWritingAction.entries.forEach { action ->
                                 val target = picked ?: DraftWritingTarget.from(snapshot, action)
-                                ComposerTrayAction(action.icon, action.title, enabled && target.accepts(action)) {
-                                    val current = editor()
-                                    val selected = picked ?: DraftWritingTarget.from(current, action)
-                                    if (selected.original == current.text && selected.accepts(action)) {
-                                        section = null
-                                        if (action.input == null) start(DraftWritingStage.Pending(action, selected, ""))
-                                        else stage = DraftWritingStage.Prompt(action, selected)
+                                Column(Modifier.weight(1f)) {
+                                    ComposerTrayAction(action.icon, action.title, enabled && target.accepts(action), showLabel=true) {
+                                        val current = editor()
+                                        val selected = picked ?: DraftWritingTarget.from(current, action)
+                                        if (selected.original == current.text && selected.accepts(action)) {
+                                            section = null
+                                            if (action.input == null) start(DraftWritingStage.Pending(action, selected, ""))
+                                            else stage = DraftWritingStage.Prompt(action, selected)
+                                        }
                                     }
                                 }
                             }
                         }
-                        val selected = DraftWritingTarget.from(snapshot, DraftWritingAction.Polish).source
+                        val selected = (picked ?: DraftWritingTarget.from(snapshot, DraftWritingAction.Polish)).source
+                        val caret = picked==null && snapshot.selection.collapsed
+                        if(caret) {
+                            Text(stringResource(R.string.writing_help)+" · "+stringResource(R.string.fmt_none),
+                                style=MaterialTheme.typography.bodySmall)
+                        }
+                        if(selected.isNotEmpty()) {
+                            val scopeName = if(caret) stringResource(R.string.fmt_rest)+" · "+stringResource(R.string.fmt_draft)
+                                else stringResource(R.string.fmt_selection)
+                            Text(scopeName+" · "+stringResource(R.string.fmt_chars)+": "+selected.codePointCount(0,selected.length)+" / "+WritingSourceLimit,style=MaterialTheme.typography.bodySmall)
+                        }
                         if (picked == null && selected.codePointCount(0, selected.length) > WritingSourceLimit) {
                             Text(stringResource(R.string.writing_select_shorter), style = MaterialTheme.typography.bodySmall)
                             if (snapshot.selection.collapsed) {
@@ -324,9 +336,14 @@ internal fun DraftWritingFooter(
                     } else Text(stringResource(R.string.core_ask_connect), style = MaterialTheme.typography.bodySmall)
                     is DraftWritingStage.Prompt -> {
                         val sourceAvailable = shown.target.isSourceAvailable(editor().text)
+                        if(shown.action==DraftWritingAction.Write && shown.target.source.isEmpty())
+                            Text(stringResource(R.string.fmt_none),style=MaterialTheme.typography.bodySmall)
+                        val remaining = shown.action.inputLimit-shown.input.codePointCount(0,shown.input.length)
                         OutlinedTextField(
                             value = shown.input,
-                            onValueChange = { if (it.codePointCount(0, it.length) <= shown.action.inputLimit) stage = shown.copy(input = it) },
+                            onValueChange = { stage = shown.copy(input = it) },
+                            isError=remaining<0,
+                            supportingText={Text(stringResource(if(remaining<0) R.string.fmt_excess else R.string.fmt_remaining)+": "+kotlin.math.abs(remaining))},
                             modifier = Modifier.fillMaxWidth().onFocusChanged { promptFocused = it.isFocused },
                             label = { Text(stringResource(checkNotNull(shown.action.input))) },
                             singleLine = shown.action == DraftWritingAction.Translate,
@@ -341,7 +358,7 @@ internal fun DraftWritingFooter(
                                 Text(stringResource(R.string.core_back))
                             }
                             TextButton(
-                                enabled = enabled && online && sourceAvailable && shown.input.isNotBlank(),
+                                enabled = enabled && online && sourceAvailable && remaining>=0 && shown.input.isNotBlank(),
                                 onClick = {
                                     if (shown.target.isSourceAvailable(editor().text)) {
                                         start(DraftWritingStage.Pending(shown.action, shown.target, shown.input.trim()))
@@ -362,6 +379,13 @@ internal fun DraftWritingFooter(
                             if (changes) TextChangePreview(shown.target.source,shown.text)
                             else Text(shown.text, style = MaterialTheme.typography.bodyMedium)
                             if (shown.target.start != shown.target.end) {
+                                var original by remember(shown) {mutableStateOf(false)}
+                                val previous = shown.target.source
+                                TextButton(onClick={original=!original}) {
+                                    Text(stringResource(if(original) R.string.core_show_less else R.string.fmt_original)+" · "+
+                                        stringResource(R.string.fmt_chars)+": "+previous.codePointCount(0,previous.length)+" → "+shown.text.codePointCount(0,shown.text.length))
+                                }
+                                if(original) Text(previous,style=MaterialTheme.typography.bodyMedium)
                                 TextButton(onClick={changes=!changes;scope.launch {scrollState.scrollTo(0)}}) {
                                     Text(stringResource(if(changes) R.string.capture_plain_text else R.string.capture_changes))
                                 }

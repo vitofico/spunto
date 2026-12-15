@@ -3,6 +3,7 @@ import { getLanguage, t, useLanguage } from "../lib/i18n";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Link } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { fold } from "../lib/text";
 import { api } from "../lib/api";
 import { useHosted, useWorkspaceRole } from "../lib/query";
 import type {
@@ -81,7 +82,13 @@ function AIModelSettings({
     saved: selection.selections,
     selections: selection.selections,
   }));
-  const dirty = !sameSelections(draft.selections, draft.saved);
+  const changed = capabilities().filter(
+    ([key]) => !sameModel(draft.selections[key], draft.saved[key]),
+  );
+  const dirty = changed.length > 0;
+  const [filters, setFilters] = useState<Partial<Record<AICapability, string>>>(
+    {},
+  );
   useEffect(() => {
     setDraft((previous) =>
       sameSelections(previous.selections, previous.saved)
@@ -260,6 +267,33 @@ function AIModelSettings({
             groups.get(label)!.push({ profile: profile.name, model });
           }
         }
+        const previous = draft.saved[capability] ?? inherited;
+        const edited = !sameModel(override, draft.saved[capability]);
+        const eligible = Array.from(groups.values()).reduce(
+          (sum, entries) => sum + entries.length,
+          0,
+        );
+        const searchable = canManage && eligible > 8;
+        const filter = filters[capability] ?? "";
+        const term = searchable ? fold(filter.trim()) : "";
+        const setFilter = (value: string) =>
+          setFilters((previous) => ({ ...previous, [capability]: value }));
+        let count = 0;
+        for (const [label, entries] of groups) {
+          const visible = entries.filter(({ profile, model }) => {
+            const match =
+              !term ||
+              fold(
+                [label, profile, model.id, modelLabel(model.id, model)].join(
+                  " ",
+                ),
+              ).includes(term);
+            if (match) count++;
+            return match || sameModel(override, { profile, model: model.id });
+          });
+          if (visible.length) groups.set(label, visible);
+          else groups.delete(label);
+        }
         const unlisted =
           !!effective &&
           !!profileInventory &&
@@ -272,7 +306,37 @@ function AIModelSettings({
           >
             <label htmlFor={`ai-model-${capability}`}>
               {t("aisettings.model_label", { capability: title })}
+              {edited && <span aria-hidden="true"> •</span>}
             </label>
+            {searchable && (
+              <details>
+                <summary>
+                  {t("uxsettings.model")} · {eligible}
+                </summary>
+                <input
+                  type="search"
+                  className="field"
+                  aria-label={t("uxsettings.model") + " · " + title}
+                  value={filter}
+                  onChange={(event) => setFilter(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") event.preventDefault();
+                  }}
+                />
+              </details>
+            )}
+            {term && (
+              <div className={styles.between}>
+                <small role="status">
+                  {count
+                    ? t("uxsettings.results") + " · " + count
+                    : t("uxsettings.no_match")}
+                </small>
+                <button type="button" onClick={() => setFilter("")}>
+                  {t("uxsettings.clear")}
+                </button>
+              </div>
+            )}
             <select
               className="field"
               id={`ai-model-${capability}`}
@@ -336,6 +400,33 @@ function AIModelSettings({
                 </optgroup>
               ))}
             </select>
+            {edited && canManage && (
+              <div className={styles.between}>
+                <small>
+                  {t("uxsettings.was")} ·{" "}
+                  {previous
+                    ? previous.model + " · " + previous.profile
+                    : t("aisettings.off")}
+                </small>
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label={t("uxsettings.undo") + " · " + title}
+                  onClick={() => {
+                    setDraft((prev) => {
+                      const selections = { ...prev.selections };
+                      const saved = prev.saved[capability];
+                      if (saved) selections[capability] = saved;
+                      else delete selections[capability];
+                      return { ...prev, selections };
+                    });
+                    save.reset();
+                  }}
+                >
+                  {t("uxsettings.undo")}
+                </button>
+              </div>
+            )}
             {effective && (
               <small>
                 {modelLabel(effective.model, model)} {t("aisettings.at")}
@@ -395,6 +486,19 @@ function AIModelSettings({
             <button
               type="button"
               disabled={busy}
+              onClick={() => {
+                setDraft((prev) => ({ ...prev, selections: prev.saved }));
+                save.reset();
+                reload.reset();
+              }}
+            >
+              {t("uxsettings.revert")}
+            </button>
+          )}
+          {dirty && (
+            <button
+              type="button"
+              disabled={busy}
               onClick={() => reload.mutate()}
             >
               {reload.isPending
@@ -404,7 +508,11 @@ function AIModelSettings({
           )}
         </div>
       )}
-      {dirty && <p role="status">{t("aisettings.changes_are_not_saved")}</p>}
+      {dirty && (
+        <p role="status">
+          {t("uxsettings.changes")} · {changed.length}
+        </p>
+      )}
       {save.isSuccess && (
         <p role="status">{t("aisettings.model_choices_saved")}</p>
       )}

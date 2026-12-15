@@ -219,3 +219,42 @@ it("shows the plain-HTTP band where the password is typed", async () => {
   render(<AuthPage band={<div className="banner">Not encrypted</div>} />);
   expect(await screen.findByText("Not encrypted")).toBeTruthy();
 });
+
+it("conceals the password again when leaving the tab or submitting the form", async () => {
+  render(<AuthPage />);
+  const user = userEvent.setup();
+  const password = await screen.findByLabelText("Password");
+  await user.type(password, "fixture");
+  const show = () =>
+    user.click(screen.getByRole("button", { name: "Show password" }));
+  await show();
+  expect(password.getAttribute("type")).toBe("text");
+  window.dispatchEvent(new Event("pagehide"));
+  await waitFor(() => expect(password.getAttribute("type")).toBe("password"));
+  await show();
+  await user.click(screen.getByRole("button", { name: "Sign in" }));
+  expect(password.getAttribute("type")).toBe("password");
+});
+
+it("focuses mismatched confirmation and clears the stale warning while correcting it", async () => {
+  vi.mocked(api.authOptions).mockResolvedValue({
+    mode: "hosted",
+    password_enabled: true,
+    registration_enabled: true,
+  });
+  render(<AuthPage />);
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("button", { name: "Create an account" }),
+  );
+  await user.type(screen.getByLabelText("Username"), "Example");
+  await user.type(screen.getByLabelText("Password"), "fixture password");
+  const confirmation = screen.getByLabelText("Confirm password");
+  await user.type(confirmation, "different password");
+  await user.click(screen.getByRole("button", { name: "Create account" }));
+  expect(document.activeElement).toBe(confirmation);
+  expect(confirmation.getAttribute("aria-invalid")).toBe("true");
+  await user.clear(confirmation);
+  expect(confirmation.hasAttribute("aria-invalid")).toBe(false);
+  expect(screen.getByRole("alert").textContent).toBe("");
+});

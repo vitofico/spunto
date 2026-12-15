@@ -1,0 +1,22 @@
+<resources>
+    <string name="thinking_desk_search">Buscar en las mesas cargadas</string>
+    <string name="thinking_desk_alpha">Ordenar de A a Z</string>
+    <string name="thinking_desk_empty">No hay coincidencias entre las mesas cargadas. Prueba con menos palabras.</string>
+    <string name="thinking_clear">Borrar búsqueda</string>
+    <string name="thinking_refresh">Actualizar</string>
+    <string name="thinking_reuse">Reutilizar mensaje</string>
+    <string name="thinking_copy">Copiar mensaje</string>
+    <string name="thinking_failed">No se pudo copiar</string>
+    <string name="thinking_top">Inicio de la conversación</string>
+    <string name="thinking_turn">Mensaje %1$d</string>
+    <string name="thinking_locked">Inicia una conversación nueva para cambiar el modelo.</string>
+    <string name="thinking_external">Externo</string>
+    <string name="thinking_over">Caracteres por encima del límite: %1$d</string>
+    <string name="thinking_reset">Borrar filtros</string>
+    <string name="thinking_filters">Filtros</string>
+    <string name="thinking_page">Página %1$d</string>
+    <string name="thinking_previous">Página anterior</string>
+    <string name="thinking_results">Resultados en esta página: %1$d</string>
+    <string name="thinking_applied">Resultados de «%1$s»</string>
+    <string name="thinking_wording">Escribir manualmente</string>
+</resources>

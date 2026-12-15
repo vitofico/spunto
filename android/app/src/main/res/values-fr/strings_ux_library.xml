@@ -1,0 +1,23 @@
+<resources>
+    <string name="library_month">Ce mois-ci</string>
+    <string name="library_start">Effacer la date de début</string>
+    <string name="library_end">Effacer la date de fin</string>
+    <string name="library_swap">Inverser les dates</string>
+    <string name="library_days">Jours (UTC)</string>
+    <string name="library_widen">Rechercher à toutes les dates</string>
+    <string name="library_duplicate">Une recherche enregistrée porte déjà ce nom.</string>
+    <string name="library_quota">Supprimez une recherche enregistrée pour libérer de la place.</string>
+    <string name="library_remove">Supprimer cette recherche enregistrée ?</string>
+    <string name="library_filter">Filtrer les recherches enregistrées</string>
+    <string name="library_selected">Sélectionnées</string>
+    <string name="library_reset">Effacer la sélection</string>
+    <string name="library_full">Désélectionnez une note pour en ajouter une autre.</string>
+    <string name="library_loaded">Résultats affichés</string>
+    <string name="library_missing">Aucune collection correspondante</string>
+    <string name="library_first">Placer en premier</string>
+    <string name="library_last">Placer en dernier</string>
+    <string name="library_dirty">Modifications non enregistrées</string>
+    <string name="library_rename">Renommer</string>
+    <string name="library_yesterday">Hier</string>
+    <string name="library_long">Réduisez votre recherche à 500 caractères.</string>
+</resources>

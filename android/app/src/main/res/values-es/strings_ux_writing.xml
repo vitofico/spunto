@@ -1,0 +1,36 @@
+<resources>
+    <string name="fmt_format">Dar formato</string>
+    <string name="fmt_bold">Negrita</string>
+    <string name="fmt_italic">Cursiva</string>
+    <string name="fmt_code">Código en línea</string>
+    <string name="fmt_fence">Bloque de código</string>
+    <string name="fmt_heading">Título</string>
+    <string name="fmt_subheading">Subtítulo</string>
+    <string name="fmt_quote">Cita</string>
+    <string name="fmt_plain">Quitar prefijo</string>
+    <string name="fmt_bullets">Viñetas</string>
+    <string name="fmt_numbers">Lista numerada</string>
+    <string name="fmt_tasks">Lista de tareas</string>
+    <string name="fmt_toggle">Alternar tareas</string>
+    <string name="fmt_date">Insertar fecha</string>
+    <string name="fmt_time">Insertar hora</string>
+    <string name="fmt_selection">Selección</string>
+    <string name="fmt_draft">Borrador completo</string>
+    <string name="fmt_chars">Caracteres</string>
+    <string name="fmt_words">Palabras</string>
+    <string name="fmt_saved">Plantilla guardada en este dispositivo.</string>
+    <string name="fmt_duplicate">Plantilla ya guardada.</string>
+    <string name="fmt_find">Buscar plantilla</string>
+    <string name="fmt_reset">Sin resultados · Mostrar todo</string>
+    <string name="fmt_confirm">Confirmar eliminación</string>
+    <string name="fmt_preview">Vista previa</string>
+    <string name="fmt_excess">Caracteres de más</string>
+    <string name="fmt_remaining">Caracteres restantes</string>
+    <string name="fmt_original">Texto original</string>
+    <string name="fmt_edit_prompt">Descartar imagen y editar descripción</string>
+    <string name="fmt_example">Usar ejemplo</string>
+    <string name="fmt_sample">Un dibujo a lápiz de un faro en una costa rocosa</string>
+    <string name="fmt_select">Primero selecciona texto.</string>
+    <string name="fmt_rest">Otras herramientas</string>
+    <string name="fmt_none">No se envía el texto del borrador.</string>
+</resources>

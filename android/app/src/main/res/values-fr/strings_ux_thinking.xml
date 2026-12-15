@@ -1,0 +1,22 @@
+<resources>
+    <string name="thinking_desk_search">Rechercher dans les bureaux chargés</string>
+    <string name="thinking_desk_alpha">Trier de A à Z</string>
+    <string name="thinking_desk_empty">Aucun bureau chargé ne correspond. Essayez moins de mots.</string>
+    <string name="thinking_clear">Effacer la recherche</string>
+    <string name="thinking_refresh">Actualiser</string>
+    <string name="thinking_reuse">Réutiliser le message</string>
+    <string name="thinking_copy">Copier le message</string>
+    <string name="thinking_failed">Échec de la copie</string>
+    <string name="thinking_top">Début de la conversation</string>
+    <string name="thinking_turn">Message %1$d</string>
+    <string name="thinking_locked">Démarrez une nouvelle conversation pour changer de modèle.</string>
+    <string name="thinking_external">Externe</string>
+    <string name="thinking_over">Caractères en trop : %1$d</string>
+    <string name="thinking_reset">Réinitialiser les filtres</string>
+    <string name="thinking_filters">Filtres</string>
+    <string name="thinking_page">Page %1$d</string>
+    <string name="thinking_previous">Page précédente</string>
+    <string name="thinking_results">Résultats sur cette page : %1$d</string>
+    <string name="thinking_applied">Résultats pour « %1$s »</string>
+    <string name="thinking_wording">Rédiger manuellement</string>
+</resources>

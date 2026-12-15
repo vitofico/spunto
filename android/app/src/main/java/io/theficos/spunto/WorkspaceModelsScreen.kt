@@ -19,11 +19,14 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.theficos.spunto.data.sync.*
+import io.theficos.spunto.core.model.fold
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 internal const val WorkspaceModelsRoute = "ai-models"
+
+private const val ModelSearchThreshold = 8
 
 private val capabilityLabels = mapOf(
     "chat" to R.string.settings_chat,
@@ -140,12 +143,28 @@ internal fun WorkspaceModelsEditor(
                 val effective = selected ?: snapshot.defaults[capability]
                 val options = available?.optionsFor(capability, effective, snapshot.defaults[capability]).orEmpty()
                 val summary = modelSummary(snapshot, effective, options.firstOrNull { it.choice == effective }, capability)
+                val current = if (selected == null) stringResource(R.string.models_default, summary) else summary
+                val count = if (options.size > ModelSearchThreshold) " · " + stringResource(R.string.uxsettings_options) + " · " + options.size else ""
+                val edited = selected != snapshot.selections[capability]
                 SettingsRow(
-                    title = stringResource(title),
-                    summary = if (selected == null) stringResource(R.string.models_default, summary) else summary,
+                    title = stringResource(title) + if (edited) " •" else "",
+                    summary = current + count,
                     enabled = online && !busy && !stale && (options.isNotEmpty() || selected != null),
                     opensPage = true, onClick = { picker = capability },
                 )
+                if (edited) {
+                    val previous = snapshot.selections[capability] ?: snapshot.defaults[capability]
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val was = previous?.let { it.model + " · " + it.profile } ?: stringResource(R.string.models_off)
+                        Text(stringResource(R.string.uxsettings_was) + " · " + was, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        TextButton(enabled = !busy, onClick = {
+                            val savedChoice = snapshot.selections[capability]
+                            choices = if (savedChoice == null) choices - capability else choices + (capability to savedChoice)
+                            success = false
+                            if (!stale) error = ""
+                        }) { Text(stringResource(R.string.uxsettings_undo) + " · " + stringResource(title)) }
+                    }
+                }
             }
             if (choices["embed"] != snapshot.selections["embed"]) {
                 Text(stringResource(R.string.models_embedding_rebuild), Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
@@ -165,6 +184,16 @@ internal fun WorkspaceModelsEditor(
         }
         Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (snapshot?.canManage == true && snapshot.revision != null) {
+                if (dirty) {
+                    val changed = capabilityLabels.keys.count { choices[it] != snapshot.selections[it] }
+                    Text(stringResource(R.string.uxsettings_changes) + " · " + changed,
+                        Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium)
+                    TextButton(enabled = !busy, onClick = {
+                        choices = snapshot.selections
+                        success = false
+                        if (!stale) error = ""
+                    }) { Text(stringResource(R.string.uxsettings_revert)) }
+                }
                 Button(enabled = online && dirty && !busy && !stale, onClick = {
                     if (busy) return@Button
                     busy = true
@@ -195,11 +224,29 @@ internal fun WorkspaceModelsEditor(
     val capability = picker
     if (online && capability != null && snapshot != null) {
         val options = available?.optionsFor(capability, choices[capability] ?: snapshot.defaults[capability], snapshot.defaults[capability]).orEmpty()
+        var filter by remember(capability) { mutableStateOf("") }
+        val term = if (options.size > ModelSearchThreshold) fold(filter.trim()) else ""
+        val results = if (term.isEmpty()) emptySet() else options.filterTo(mutableSetOf()) {
+            fold(listOfNotNull(it.choice.profile, it.choice.model, it.upstreamModel).joinToString(" ")).contains(term)
+        }
+        val visible = if (term.isEmpty()) options else options.filter { it in results || it.choice == choices[capability] }
         AlertDialog(
             onDismissRequest = { picker = null },
             title = { Text(stringResource(capabilityLabels.getValue(capability))) },
             text = {
                 LazyColumn(Modifier.selectableGroup()) {
+                    if (options.size > ModelSearchThreshold) item {
+                        OutlinedTextField(filter, { filter = it }, Modifier.fillMaxWidth(), singleLine = true,
+                            label = { Text(stringResource(R.string.uxsettings_model)) },
+                            trailingIcon = {
+                                if (filter.isNotEmpty()) TextButton(onClick = { filter = "" }) { Text(stringResource(R.string.uxsettings_clear)) }
+                            })
+                        if (term.isNotEmpty()) {
+                            Text(if (results.isEmpty()) stringResource(R.string.uxsettings_no_match)
+                                else stringResource(R.string.uxsettings_results) + " · " + results.size,
+                                Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                     item {
                         val default = snapshot.defaults[capability]
                         ModelChoiceRow(
@@ -211,7 +258,7 @@ internal fun WorkspaceModelsEditor(
                             success = false
                         }
                     }
-                    items(options) { option ->
+                    items(visible) { option ->
                         ModelChoiceRow(modelSummary(snapshot, option.choice, option, capability), choices[capability] == option.choice) {
                             choices = choices + (capability to option.choice)
                             picker = null

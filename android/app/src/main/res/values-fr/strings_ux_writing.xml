@@ -1,0 +1,36 @@
+<resources>
+    <string name="fmt_format">Mise en forme</string>
+    <string name="fmt_bold">Gras</string>
+    <string name="fmt_italic">Italique</string>
+    <string name="fmt_code">Code en ligne</string>
+    <string name="fmt_fence">Bloc de code</string>
+    <string name="fmt_heading">Titre</string>
+    <string name="fmt_subheading">Sous-titre</string>
+    <string name="fmt_quote">Citation</string>
+    <string name="fmt_plain">Retirer le préfixe</string>
+    <string name="fmt_bullets">Puces</string>
+    <string name="fmt_numbers">Liste numérotée</string>
+    <string name="fmt_tasks">Liste de tâches</string>
+    <string name="fmt_toggle">Inverser les cases</string>
+    <string name="fmt_date">Insérer la date</string>
+    <string name="fmt_time">Insérer l’heure</string>
+    <string name="fmt_selection">Sélection</string>
+    <string name="fmt_draft">Brouillon entier</string>
+    <string name="fmt_chars">Caractères</string>
+    <string name="fmt_words">Mots</string>
+    <string name="fmt_saved">Modèle enregistré sur cet appareil.</string>
+    <string name="fmt_duplicate">Modèle déjà enregistré.</string>
+    <string name="fmt_find">Chercher un modèle</string>
+    <string name="fmt_reset">Aucun résultat · Tout afficher</string>
+    <string name="fmt_confirm">Confirmer la suppression</string>
+    <string name="fmt_preview">Aperçu</string>
+    <string name="fmt_excess">Caractères en trop</string>
+    <string name="fmt_remaining">Caractères restants</string>
+    <string name="fmt_original">Texte d’origine</string>
+    <string name="fmt_edit_prompt">Supprimer l’image et modifier la description</string>
+    <string name="fmt_example">Utiliser l’exemple</string>
+    <string name="fmt_sample">Un phare sur une côte rocheuse, dessiné au crayon</string>
+    <string name="fmt_select">Sélectionnez d’abord du texte.</string>
+    <string name="fmt_rest">Autres outils</string>
+    <string name="fmt_none">Le texte du brouillon n’est pas envoyé.</string>
+</resources>

@@ -399,6 +399,21 @@ it("retries a failed first question with the same model and locality", async () 
   expect(request.mock.calls[1][1]?.body).toEqual(
     request.mock.calls[0][1]?.body,
   );
+  await screen.findByRole("button", { name: "Try again" });
+  const field = screen.getByLabelText("Your message") as HTMLTextAreaElement;
+  fireEvent.change(field, { target: { value: "Private follow-up" } });
+  fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
+  expect(model.value).toBe("offline");
+  expect(field.value).toBe("Private follow-up");
+  expect(model.disabled).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await screen.findByRole("button", { name: "Try again" });
+  expect(request.mock.calls[2][1]?.body).toMatchObject({
+    question: "Private follow-up",
+    chat_model: "offline",
+    chat_model_local_only: true,
+  });
+  fireEvent.change(field, { target: { value: "" } });
   fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
   expect(model.value).toBe("");
 });
@@ -418,4 +433,51 @@ it("keeps copying available after the actual answer save deadline", async () => 
     (screen.getByRole("button", { name: "Copy text" }) as HTMLButtonElement)
       .disabled,
   ).toBe(false);
+});
+
+it("reuses a prompt without sending and keeps a new draft when resetting the thread", () => {
+  const request = vi.spyOn(api, "request");
+  open();
+  fireEvent.click(screen.getByText("Message 1"));
+  fireEvent.click(screen.getByRole("button", { name: "Reuse message" }));
+  const field = screen.getByLabelText("Your message") as HTMLTextAreaElement;
+  expect(field.value).toBe("First question?");
+  expect(document.activeElement).toBe(field);
+  fireEvent.change(field, { target: { value: "A draft" } });
+  fireEvent.click(screen.getByText("Message 1"));
+  expect(
+    (screen.getByRole("button", { name: "Reuse message" }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
+  expect(field.value).toBe("A draft");
+  expect(request).not.toHaveBeenCalled();
+});
+it("counts trimmed code points, preserves Return and submits with Control+Enter", async () => {
+  const request = vi
+    .spyOn(api, "request")
+    .mockResolvedValueOnce(answer(2, "Next answer"));
+  open();
+  const field = screen.getByLabelText("Your message");
+  const long = "💡".repeat(500);
+  fireEvent.change(field, { target: { value: " " + long + "a " } });
+  expect(screen.getByText(/Characters over the limit: 1/)).toBeTruthy();
+  fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+  fireEvent.change(field, { target: { value: " " + long + " " } });
+  expect(screen.getByText("500 / 500")).toBeTruthy();
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(request).not.toHaveBeenCalled();
+  fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+  await screen.findByText("Next answer");
+  expect(request.mock.calls[0][1]?.body).toMatchObject({ question: long });
+});
+it("removes stale retry when a failed question is edited", async () => {
+  vi.spyOn(api, "request").mockRejectedValueOnce(new Error("Failed"));
+  open();
+  send();
+  await screen.findByRole("button", { name: "Try again" });
+  fireEvent.change(screen.getByLabelText("Your message"), {
+    target: { value: "A changed question" },
+  });
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 });

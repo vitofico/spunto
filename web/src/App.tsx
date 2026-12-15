@@ -1,3 +1,5 @@
+import { flushSync } from "react-dom";
+import { LabelBrowser } from "./components/core/LabelBrowser";
 import { t, useLanguage } from "./lib/i18n";
 import {
   Component,
@@ -15,7 +17,6 @@ import { useLocationProperty } from "wouter/use-browser-location";
 import {
   useAuth,
   useCaptureOutbox,
-  useLabels,
   useApiQuery,
   api,
   useLiveChanges,
@@ -229,7 +230,6 @@ function Rail({
   useLanguage();
   const [location] = useLocation();
   const hosted = useHosted();
-  const labels = useLabels();
   const plugins = usePlugins();
   const role = useWorkspaceRole();
   const thinkingDesk =
@@ -415,45 +415,10 @@ function Rail({
             <pages.PluginRailViews close={close} />
           </Suspense>
         )}
-        <div className="label-tree">
-          <div className="overline" tabIndex={-1}>
-            {t("app.labels")}
-          </div>
-          <nav>
-            {labels.data?.labels.map((label) => (
-              <Link
-                key={label.path}
-                href={"/l/" + label.path}
-                aria-label={`#${label.path} · ${notes(label.count)}`}
-                onClick={close}
-                aria-current={
-                  location === "/l/" + label.path ? "page" : undefined
-                }
-                style={{
-                  paddingLeft:
-                    12 + Math.min(label.path.split("/").length - 1, 4) * 12,
-                }}
-              >
-                <span>#</span>
-                <span>{label.path.split("/").at(-1)}</span>
-                <span className="count">{label.count}</span>
-              </Link>
-            ))}
-            {labels.data?.labels.length === 0 && (
-              <p className="muted">{t("app.labels_appear_as_you_type_them")}</p>
-            )}
-            {labels.isPending && (
-              <p className="muted" role="status">
-                {t("app.loading_labels")}
-              </p>
-            )}
-            {labels.error && (
-              <p className="error" role="alert">
-                {t("app.could_not_load_labels")}
-              </p>
-            )}
-          </nav>
-        </div>
+        <LabelBrowser
+          close={close}
+          active={location.startsWith("/l/") ? decoded(location.slice(3)) : ""}
+        />
         <div className="rail-foot">
           <nav>
             <AccountIdentityLink close={close} />
@@ -898,13 +863,13 @@ export default function App() {
         if (e.key === "l") {
           e.preventDefault();
           if (matchMedia("(min-width: 1024px)").matches) {
-            setCollapsed(false);
-            requestAnimationFrame(() =>
-              (
-                document.querySelector<HTMLElement>(".label-tree a") ??
-                document.querySelector<HTMLElement>(".label-tree .overline")
-              )?.focus(),
-            );
+            // The first link must be visible before WebKit will focus it.
+            flushSync(() => setCollapsed(false));
+            (
+              document.querySelector<HTMLElement>(".label-tree a") ??
+              document.querySelector<HTMLElement>(".label-tree input") ??
+              document.querySelector<HTMLElement>(".label-tree .overline")
+            )?.focus();
           } else {
             rememberFocus();
             setRailOpen(true);

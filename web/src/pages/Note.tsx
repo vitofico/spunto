@@ -1,6 +1,9 @@
+import { defaults, Reader } from "../components/core/Reader";
+import { wordCount } from "../components/core/reading";
+import styles from "../components/core/Reading.module.css";
 import { getLanguage, t, useLanguage } from "../lib/i18n";
 import { NotePanel } from "../features/NotePluginPanel";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearch } from "wouter";
 import {
   useNote,
@@ -195,12 +198,38 @@ function Conflict({
     </section>
   );
 }
-function History({ note, revisions }: { note: Note; revisions: Revision[] }) {
+function RevisionText({ body }: { body: string }) {
+  const [open, setOpen] = useState(false);
+  const words = useMemo(() => wordCount(body), [body]);
+  return (
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className={styles.versionToggle}>
+        {t("reading.full")} · {t("reading.words")}{" "}
+        {words.toLocaleString(getLanguage())}
+      </summary>
+      {open && <p className={styles.version}>{body}</p>}
+    </details>
+  );
+}
+function History({
+  note,
+  revisions,
+  restoring,
+  restore,
+}: {
+  note: Note;
+  revisions: Revision[];
+  restoring: boolean;
+  restore: (revision: Revision, opener: HTMLElement) => Promise<void>;
+}) {
   useLanguage();
-  const [confirm, dialog] = useConfirm();
-  const toast = useToast();
   return (
     <>
+      <p className="muted" role="status">
+        {revisions.length
+          ? t("reading.versions") + " · " + revisions.length
+          : t("reading.empty")}
+      </p>
       {revisions.map((revision, index) => (
         <div className="history-item" key={revision.version}>
           <div className="row">
@@ -213,64 +242,36 @@ function History({ note, revisions }: { note: Note; revisions: Revision[] }) {
                 <> · {t("note.note_accepted")}</>
               )}
             </span>
-            {revision.version !== note.version && (
-              <button
-                className="button"
-                onClick={async (e) => {
-                  try {
-                    const opener = e.currentTarget;
-                    const current = await api.note(note.id);
-                    if (
-                      !(await confirm({
-                        opener,
-                        title: t("note.restore_this_version"),
-                        body: (
-                          <>
-                            <p>{t("note.the_current_text_stays_in_history")}</p>
-                            <NoteDiff
-                              before={current.body}
-                              after={revision.body}
-                            />
-                          </>
-                        ),
-                        confirmLabel: t("note.restore"),
-                      }))
-                    )
-                      return;
-                    await api.restoreRevision(
-                      note.id,
-                      revision.version,
-                      current.version,
-                    );
-                    await invalidateContent();
-                    toast.show({ message: t("note.version_restored") });
-                  } catch (error) {
-                    if (
-                      error instanceof ApiError &&
-                      (error.status === 409 || error.status === 412)
-                    ) {
-                      await invalidateContent();
-                      toast.show({ message: t("recovery.restore_changed") });
-                    } else toast.show({ message: failure(error) });
+            {revision.version !== note.version &&
+              revision.body === note.body && (
+                <span className="muted">{t("reading.same")}</span>
+              )}
+            {revision.version !== note.version &&
+              revision.body !== note.body && (
+                <button
+                  className="button"
+                  aria-disabled={restoring}
+                  onClick={(event) =>
+                    void restore(revision, event.currentTarget)
                   }
-                }}
-              >
-                {t("note.restore")}
-              </button>
-            )}
+                >
+                  {t("note.restore")}
+                </button>
+              )}
           </div>
+          <RevisionText body={revision.body} />
           <NoteDiff
             before={revisions[index + 1]?.body ?? ""}
             after={revision.body}
           />
         </div>
       ))}
-      {dialog}
     </>
   );
 }
 function NoteEditor({ note }: { note: NoteDetail }) {
   useLanguage();
+  const [options, setOptions] = useState(defaults);
   const trashed = note.trashed;
   const [editing, setEditing] = useState(
     () =>
@@ -334,6 +335,49 @@ function NoteEditor({ note }: { note: NoteDetail }) {
   const showHistory = params.get("history") === "1";
   const [historyOpen, setHistoryOpen] = useState(showHistory);
   const revisions = useHistory(note.id, historyOpen);
+  // History is unmounted when collapsed. Keep the lock and dialog on the open note.
+  const [restoring, setRestoring] = useState(false);
+  async function restore(revision: Revision, opener: HTMLElement) {
+    if (restoring) return;
+    setRestoring(true);
+    try {
+      const current = await api.note(note.id);
+      if (!opener.isConnected) return;
+      if (
+        !(await confirm({
+          opener,
+          title: t("note.restore_this_version"),
+          body: (
+            <>
+              <p>
+                {t("note.version_value1", {
+                  value1: revision.version,
+                })}{" "}
+                · {new Date(revision.changed_at).toLocaleString(getLanguage())}
+              </p>
+              <p>{t("note.the_current_text_stays_in_history")}</p>
+              <NoteDiff before={current.body} after={revision.body} />
+            </>
+          ),
+          confirmLabel: t("note.restore"),
+        }))
+      )
+        return;
+      await api.restoreRevision(note.id, revision.version, current.version);
+      await invalidateContent();
+      toast.show({ message: t("note.version_restored") });
+    } catch (error) {
+      if (
+        error instanceof ApiError &&
+        (error.status === 409 || error.status === 412)
+      ) {
+        await invalidateContent();
+        toast.show({ message: t("recovery.restore_changed") });
+      } else toast.show({ message: failure(error) });
+    } finally {
+      setRestoring(false);
+    }
+  }
   const labelChanges = (note.suggestions ?? []).filter(
     (item) => item.action === "add_label" && item.receipt?.undoable,
   );
@@ -656,40 +700,49 @@ function NoteEditor({ note }: { note: NoteDetail }) {
           autoFocus
         />
       ) : (
-        <div
-          ref={article}
-          className={trashed ? undefined : "note-read"}
-          onClick={(e) => {
-            const target = e.target as HTMLElement;
-            if (
-              trashed ||
-              target.closest("a,input,button,summary") ||
-              window.getSelection()?.isCollapsed === false
-            )
-              return;
-            setCaret(
-              sourceOffset(e.currentTarget, e.clientX, e.clientY, draft.body),
-            );
-            setEditing(true);
-          }}
+        <Reader
+          note={note}
+          body={draft.body}
+          options={options}
+          setOptions={setOptions}
+          openHistory={openHistory}
         >
-          <NoteBody
-            note={note}
-            links={links}
-            body={
-              draft.body.length === note.body.length ? draft.body : undefined
-            }
-            onCheckbox={
-              trashed
-                ? undefined
-                : (offset) => {
-                    draft.setBody(toggleRenderedCheckbox(draft.body, offset));
-                    // A second tick during the first save goes out right after it.
-                    void draft.save().then(() => draft.save());
-                  }
-            }
-          />
-        </div>
+          <div
+            ref={article}
+            className={trashed || options.mode ? undefined : "note-read"}
+            onClick={(e) => {
+              const target = e.target as HTMLElement;
+              if (
+                trashed ||
+                options.mode ||
+                target.closest("a,input,button,summary") ||
+                window.getSelection()?.isCollapsed === false
+              )
+                return;
+              setCaret(
+                sourceOffset(e.currentTarget, e.clientX, e.clientY, draft.body),
+              );
+              setEditing(true);
+            }}
+          >
+            <NoteBody
+              note={note}
+              links={links}
+              body={
+                draft.body.length === note.body.length ? draft.body : undefined
+              }
+              onCheckbox={
+                trashed || options.mode
+                  ? undefined
+                  : (offset) => {
+                      draft.setBody(toggleRenderedCheckbox(draft.body, offset));
+                      // A second tick during the first save goes out right after it.
+                      void draft.save().then(() => draft.save());
+                    }
+              }
+            />
+          </div>
+        </Reader>
       )}
       <p
         className={"saved-line" + (draft.state === "error" ? " error" : "")}
@@ -720,7 +773,7 @@ function NoteEditor({ note }: { note: NoteDetail }) {
         blocked={trashed || editing || linkDraftBlocked}
         online={online}
       />
-      {!trashed && <SuggestionLine note={note} />}
+      {!trashed && !options.mode && <SuggestionLine note={note} />}
       <DecisionNoteActions note={note} editing={editing || linkDraftBlocked} />
       {note.private && (
         <p className="muted">
@@ -745,11 +798,18 @@ function NoteEditor({ note }: { note: NoteDetail }) {
           <>
             {!trashed && <AppliedLabelChanges items={labelChanges} />}
             {revisions.isPending ? (
-              <p className="muted">{t("note.loading_history")}</p>
+              <p className="muted" role="status">
+                {t("note.loading_history")}
+              </p>
             ) : revisions.error ? (
               <p className="error">{revisions.error.message}</p>
             ) : (
-              <History note={note} revisions={revisions.data ?? []} />
+              <History
+                note={note}
+                revisions={revisions.data ?? []}
+                restoring={restoring}
+                restore={restore}
+              />
             )}
           </>
         )}
@@ -860,12 +920,25 @@ function CopyConflict({ note, original }: { note: Note; original: string }) {
     />
   );
 }
+function Viewer({ note }: { note: Note }) {
+  const [options, setOptions] = useState(defaults);
+  return (
+    <Reader
+      note={note}
+      body={note.body}
+      options={options}
+      setOptions={setOptions}
+    >
+      <NoteBody note={note} />
+    </Reader>
+  );
+}
 export default function NotePage({ id }: { id: string }) {
   useLanguage();
   const role = useWorkspaceRole();
   const note = useNote(id);
   return note.isPending ? (
-    <p className="page-status" role="status">
+    <p className="page-status" role="status" aria-live="polite">
       {t("note.opening_note")}
     </p>
   ) : note.error instanceof ApiError && note.error.status === 404 ? (
@@ -878,7 +951,7 @@ export default function NotePage({ id }: { id: string }) {
     <div className="note-page">
       <Back />
       <p className="muted">{t("collaboration.can_view")}</p>
-      <NoteBody note={note.data} />
+      <Viewer key={id} note={note.data} />
     </div>
   ) : (
     <NoteEditor key={id} note={note.data} />

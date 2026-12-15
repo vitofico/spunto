@@ -43,3 +43,54 @@ it("submits the selected note while a background sync refetches the list", async
   expect(onSelect).toHaveBeenCalledWith(note);
   client.clear();
 });
+
+it("keeps batch notes visible across searches and supports removal and reset", async () => {
+  const fixtures = ["Train", "Boat", "Bike"].map(
+    (title) =>
+      ({
+        title,
+        body: title + "\nTravel",
+        id: title,
+        version: 1,
+        labels: ["transport"],
+        archived: title === "Train",
+        created_at: "2026-01-01T10:00:00Z",
+      }) as Note,
+  );
+  vi.spyOn(api, "search").mockImplementation(async (query) => ({
+    hits: fixtures.filter((note) => note.title.startsWith(query)),
+    semantic: "off",
+    next_cursor: null,
+  }));
+  const client = new QueryClient();
+  render(
+    <QueryClientProvider client={client}>
+      <NotePicker
+        exclude={[]}
+        action="Add"
+        busy={false}
+        onSelectMany={vi.fn()}
+        maxSelection={2}
+      />
+    </QueryClientProvider>,
+  );
+  await userEvent.click(
+    await screen.findByRole("checkbox", { name: /Train.*Archived.*transport/ }),
+  );
+  await userEvent.type(screen.getByRole("searchbox"), "B");
+  await userEvent.click(await screen.findByRole("checkbox", { name: /Boat/ }));
+  expect(screen.getByRole("checkbox", { name: /Bike/ })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Remove Train" }));
+  await userEvent.click(screen.getByRole("checkbox", { name: /Bike/ }));
+  await userEvent.click(
+    screen.getByRole("button", { name: "Clear selection" }),
+  );
+  expect(screen.getByRole("button", { name: "Add" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  client.clear();
+});

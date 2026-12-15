@@ -47,7 +47,7 @@ it("lists real settings destinations, identifies the current one and resets the 
 
 it("keeps a newly released update unread until the page is opened and remembers it after remount", () => {
   const key = "spunto:whats-new-seen";
-  const previousUpdate = "2026-12-12-writing-and-recovery";
+  const previousUpdate = "2026-12-12-generated-images";
   localStorage.setItem(key, previousUpdate);
   try {
     const { rerender, unmount } = render(<SettingsPage section="profile" />);
@@ -63,6 +63,9 @@ it("keeps a newly released update unread until the page is opened and remembers 
 
     rerender(<SettingsPage section="whats-new" />);
     expect(screen.getByRole("heading", { name: "What’s new" })).toBeTruthy();
+    expect(
+      screen.getByRole("heading", { name: "Write, read and find notes" }),
+    ).toBeTruthy();
     expect(
       screen.getByRole("heading", { name: "Create an image for a note" }),
     ).toBeTruthy();
@@ -88,7 +91,7 @@ it("keeps a newly released update unread until the page is opened and remembers 
         name: "Review agent edits and find the right note tools",
       }),
     ).toBeTruthy();
-    expect(localStorage.getItem(key)).toBe("2026-12-12-generated-images");
+    expect(localStorage.getItem(key)).toBe("2026-12-15-unified");
     unmount();
 
     render(<SettingsPage section="profile" />);

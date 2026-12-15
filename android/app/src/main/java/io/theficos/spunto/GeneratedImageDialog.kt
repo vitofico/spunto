@@ -112,10 +112,17 @@ internal fun GeneratedImageDialog(
                 if(shown!=null) {
                     Image(shown.bitmap.asImageBitmap(),alt.ifBlank {stringResource(R.string.image_preview)},
                         Modifier.fillMaxWidth().heightIn(max=300.dp))
+                    if(caption.isNotBlank()) Text(caption.trim(),style=MaterialTheme.typography.bodySmall)
+                    var showPrompt by remember(shown) { mutableStateOf(false) }
+                    TextButton(onClick={showPrompt=!showPrompt}) {
+                        Text(stringResource(if(showPrompt) R.string.core_show_less else R.string.image_prompt)+" · "+model?.profile+" · "+model?.model)
+                    }
+                    if(showPrompt) Text(prompt.trim(),style=MaterialTheme.typography.bodySmall)
                     OutlinedTextField(alt,{alt=it},label={Text(stringResource(R.string.image_alt))},
                         enabled=ready,singleLine=true,modifier=Modifier.fillMaxWidth())
                     OutlinedTextField(caption,{caption=it},label={Text(stringResource(R.string.image_caption))},
                         enabled=ready,singleLine=true,modifier=Modifier.fillMaxWidth())
+                    TextButton(onClick={result=null;problem=0},enabled=ready) {Text(stringResource(R.string.fmt_edit_prompt))}
                     TextButton(onClick={result=null;alt="";caption="";problem=0},enabled=ready) {
                         Text(stringResource(R.string.image_discard))
                     }
@@ -126,8 +133,12 @@ internal fun GeneratedImageDialog(
                     if(model.leavesNetwork) Text(stringResource(R.string.image_external),color=MaterialTheme.colorScheme.primary)
                     OutlinedTextField(prompt,{prompt=it},enabled=ready,
                         label={Text(stringResource(R.string.image_prompt))},minLines=3,maxLines=6,
-                        isError=length>4000,supportingText={Text(length.toString()+" / 4000")},
+                        isError=length>4000,supportingText={Text(if(length>4000) stringResource(R.string.fmt_excess)+": "+(length-4000) else length.toString()+" / 4000")},
                         modifier=Modifier.fillMaxWidth())
+                    if(prompt.isEmpty()) {
+                        val example=stringResource(R.string.fmt_sample)
+                        TextButton(onClick={prompt=example},enabled=ready) {Text(stringResource(R.string.fmt_example))}
+                    }
                     ModelChoices(loaded,model,ready,{selected=it;problem=0}) {
                         perform(Action.Default) {catalog=loaded.copy(default=makeDefault(model))}
                     }

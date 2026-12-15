@@ -30,6 +30,14 @@ class LabelsNavigationTest {
   assertEquals(3,rows.first {it.key=="project"}.count);assertTrue(rows.first {it.key=="project"}.hasChildren)
   assertEquals(listOf("project/spunto"),rows.filter {it.selected}.map {it.key});assertEquals(1,rows.last().depth)
  }
+ @Test fun partialTermsFindNestedLabelsAndFlatPopularityKeepsOnlyMatches() {
+  val query="#SPUN proj"
+  assertEquals(listOf("project","project/spunto"),labelSheetRows(labels,query,null).map {it.key})
+  assertEquals(listOf("project/spunto"),labelSheetRows(labels,query,null,true).map {it.key})
+  val ranked=labelSheetRows(labels,"","ideas",true)
+  assertEquals(listOf("project","project/other","project/spunto","ideas"),ranked.map {it.key})
+  assertTrue(ranked.last().selected)
+ }
  @Test fun childSearchKeepsOnlyRealAncestorContextAndDoesNotInventCounts() {
   assertEquals(listOf("project","project/spunto"),labelSheetRows(labels,"#SPUNTO",null).map {it.key})
   assertEquals(3,labelSheetRows(labels,"spunto",null).first().count)

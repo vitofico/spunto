@@ -270,7 +270,7 @@ kbd {
   flex-direction: column;
   gap: var(--s-2);
 }
-/* The inline padding matches the label tree's base indent in App.tsx. */
+/* The inline padding matches the label tree's base indent in LabelBrowser.tsx. */
 .rail nav :is(a, .rail-action) {
   color: var(--ink-2);
   padding: var(--s-8) var(--s-12);
@@ -320,9 +320,53 @@ kbd {
 }
 .label-tree {
   flex: 1 1 auto;
-  min-height: 0;
+  min-height: 12rem;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  padding: 3px;
+}
+.label-filter {
+  display: flex;
+  border-bottom: 1px solid var(--field);
+  align-items: center;
+  gap: var(--s-4);
+}
+.label-filter input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  border: 0;
+  min-height: 44px;
+}
+.label-filter input::-webkit-search-cancel-button {
+  display: none;
+}
+.label-filter button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  color: var(--ink-2);
+}
+.label-order {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  font-size: var(--t-meta-size);
+  color: var(--ink-2);
+  min-height: 44px;
+  cursor: pointer;
+}
+.label-order input {
+  accent-color: var(--accent);
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+}
+.label-tree .muted {
+  font-size: var(--t-meta-size);
 }
 .label-tree a .count {
   margin-left: auto;
@@ -2097,21 +2141,17 @@ mark[data-match] {
 .note-pane .entry + .entry {
   border-top: 1px solid var(--rule);
 }
-.note-pane .entry .time {
-  position: absolute;
-  clip-path: inset(50%);
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  padding: 0;
+/* A preview with no standalone title still needs a visible link. */
+.note-pane .entry-main > .time {
+  position: static;
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  margin-bottom: var(--s-4);
+  overflow-wrap: anywhere;
 }
-.note-pane .entry .time:focus-visible {
-  left: 0;
-  clip-path: none;
-  width: auto;
-  height: auto;
-  z-index: 2;
-  background: var(--paper);
+.entry:has(.entry-main > .time) .entry-meta > time {
+  display: none;
 }
 .entry-title {
   font: 400 1.03125rem/1.4375rem var(--f-serif);

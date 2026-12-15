@@ -1,0 +1,9 @@
+<resources>
+    <string name="nav_clear">Labelsuche löschen</string>
+    <string name="nav_popular">Meiste Notizen zuerst</string>
+    <string name="nav_shown">Angezeigte Labels: %1$d</string>
+    <string name="nav_title">Notizen schreiben, lesen und finden</string>
+    <string name="nav_body">Formatiere markierten Text, öffne eine Notiz im Lesemodus oder finde verschachtelte Labels mit Wörtern aus ihrem Pfad. Sortiere Labels nach Anzahl der Notizen, um häufige Themen wiederzufinden.</string>
+    <string name="nav_fonttitle">Angenehmer lesen</string>
+    <string name="nav_fontbody">Unter Erscheinungsbild kannst du Schriftarten ausprobieren und alle Leseeinstellungen auf einmal zurücksetzen.</string>
+</resources>

@@ -1,0 +1,21 @@
+<resources>
+    <string name="journey_topics">Topics</string>
+    <string name="journey_show">Show password</string>
+    <string name="journey_hide">Hide password</string>
+    <string name="journey_private">Keep this code private. Use it only on your own phone.</string>
+    <string name="journey_scan">On the web, open Settings → Devices → Pair an Android device.</string>
+    <string name="journey_received">Code received. Check the server address before pairing.</string>
+    <string name="journey_clear">Clear code</string>
+    <string name="journey_filter">Filter activity</string>
+    <string name="journey_refresh">Refresh</string>
+    <string name="journey_all">All events</string>
+    <string name="journey_shared">Shared notes</string>
+    <string name="journey_created">New notes</string>
+    <string name="journey_joined">Space invitations</string>
+    <string name="journey_unread">Unread only</string>
+    <string name="journey_first">Unread first</string>
+    <string name="journey_mark">Mark as read</string>
+    <string name="journey_scope">Unread in loaded activity</string>
+    <string name="journey_none">No matches in loaded activity.</string>
+    <string name="journey_reset">Clear filters</string>
+</resources>

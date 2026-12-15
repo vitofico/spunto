@@ -749,3 +749,90 @@ it("previews history restoration against the reviewed head and supplies its vers
   await screen.findByText(/Open Restore again/);
   expect(restore).toHaveBeenCalledTimes(1);
 });
+
+it("protects the body and tasks while reading, then resets temporary typography", async () => {
+  const note = tasks();
+  vi.spyOn(api, "note").mockResolvedValue(note);
+  render(<NotePage id={note.id} />, { wrapper: Wrapper });
+  fireEvent.click(await screen.findByText("Reading options"));
+  const mode = await screen.findByRole("checkbox", { name: "Reading mode" });
+  fireEvent.click(mode);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Larger text" }));
+  const task = screen.getByRole("checkbox", {
+    name: "one",
+  }) as HTMLInputElement;
+  expect(task.disabled).toBe(true);
+  expect(task.closest("[data-large]")).toBeTruthy();
+  fireEvent.click(task.closest(".note-body")!);
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.getByText("0 of 2 done")).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Reset reading options" }),
+  );
+  expect(
+    (screen.getByRole("checkbox", { name: "one" }) as HTMLInputElement)
+      .disabled,
+  ).toBe(false);
+  expect(document.querySelector("[data-large]")).toBeNull();
+});
+it("folds excess labels and preserves a task completion summary", async () => {
+  const note = tasks();
+  note.labels = ["one", "two", "three", "four", "five"];
+  note.body = note.body.replaceAll("[ ]", "[x]");
+  render(<NoteCard note={note} />, { wrapper: Wrapper });
+  const toggle = await screen.findByRole("button", { name: "More labels +1" });
+  expect(screen.queryByRole("link", { name: "five" })).toBeNull();
+  expect(screen.getByText("✓ 2 of 2 done")).toBeTruthy();
+  fireEvent.click(toggle);
+  expect(screen.getByRole("link", { name: "five" }).getAttribute("href")).toBe(
+    "/l/five",
+  );
+  fireEvent.click(toggle);
+  expect(screen.queryByRole("link", { name: "five" })).toBeNull();
+});
+it("does not offer to restore older identical text", async () => {
+  const note = fixture({ version: 3 });
+  vi.spyOn(api, "note").mockResolvedValue(note);
+  vi.mocked(api.history).mockResolvedValue([
+    { version: 1, body: note.body, changed_at: note.created_at },
+  ] as Revision[]);
+  render(<NotePage id={note.id} />, { wrapper: Wrapper });
+  fireEvent.click(await screen.findByText("Revision history"));
+  expect(await screen.findByText("Same text as now")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
+});
+
+it("keeps restoration locked after closing and reopening history until the write settles", async () => {
+  const note = fixture({ version: 3 });
+  vi.spyOn(api, "note").mockResolvedValue(note);
+  vi.mocked(api.history).mockResolvedValue([
+    { version: 1, body: "older", changed_at: note.created_at },
+  ] as Revision[]);
+  const pending = deferred<Note>();
+  const restore = vi
+    .spyOn(api, "restoreRevision")
+    .mockReturnValue(pending.promise);
+  render(<NotePage id={note.id} />, { wrapper: Wrapper });
+  const summary = await screen.findByText("Revision history");
+  fireEvent.click(summary);
+  fireEvent.click(await screen.findByRole("button", { name: "Restore" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Restore this version?",
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Restore" }));
+  await waitFor(() => expect(restore).toHaveBeenCalledTimes(1));
+  fireEvent.click(summary);
+  await waitFor(() =>
+    expect(document.querySelector(".history-item")).toBeNull(),
+  );
+  fireEvent.click(summary);
+  const locked = await screen.findByRole("button", { name: "Restore" });
+  expect(locked.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(locked);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await act(async () => pending.resolve(note));
+  await waitFor(() =>
+    expect(locked.getAttribute("aria-disabled")).toBe("false"),
+  );
+  expect(restore).toHaveBeenCalledTimes(1);
+});

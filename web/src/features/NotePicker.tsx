@@ -4,6 +4,8 @@ import { api } from "../lib/api";
 import { getLanguage, t, useLanguage } from "../lib/i18n";
 import { searchExcerpt } from "../lib/searchExcerpt";
 import type { Note } from "../lib/types";
+import { terms, highlight } from "./LibraryMatches";
+import library from "./Library.module.css";
 import styles from "./Feature.module.css";
 
 export function NotePicker({
@@ -58,6 +60,7 @@ export function NotePicker({
         page.hits.filter((note) => !exclude.includes(note.id)),
       )
     : [];
+  const words = terms(query);
   const target = choices.find(
     (note) => note.id === selected?.id && note.version === selected.version,
   );
@@ -73,20 +76,75 @@ export function NotePicker({
       }}
     >
       <label htmlFor={id}>{t("notepicker.search")}</label>
-      <input
-        id={id}
-        type="search"
-        className="field"
-        maxLength={200}
-        autoComplete="off"
-        autoFocus
-        disabled={busy}
-        value={input}
-        onChange={(event) => {
-          setInput(event.target.value);
-          setSelected(undefined);
-        }}
-      />
+      <div className={library.query}>
+        <input
+          id={id}
+          type="search"
+          className="field"
+          autoComplete="off"
+          autoFocus
+          disabled={busy}
+          value={input}
+          onChange={(event) => {
+            if (Array.from(event.target.value).length > 500) return;
+            setInput(event.target.value);
+            setSelected(undefined);
+          }}
+        />
+        {input && (
+          <button
+            disabled={busy}
+            type="button"
+            aria-label={t("library.clear")}
+            onClick={() => {
+              setInput("");
+              setSelected(undefined);
+              document.getElementById(id)?.focus();
+            }}
+          >
+            ×
+          </button>
+        )}
+      </div>
+      {onSelectMany && (
+        <div>
+          <small role="status">
+            {t("library.selected")} · {batch.length} / {maxSelection}
+            {batch.length >= maxSelection && " · " + t("library.full")}
+          </small>
+          {!!batch.length && (
+            <div className={library.actions}>
+              {batch.map((item) => (
+                <button
+                  type="button"
+                  disabled={busy}
+                  key={item.id}
+                  aria-label={t("schemaform.remove_value1", {
+                    value1: item.title || t("vocabulary.untitled_note"),
+                  })}
+                  onClick={() =>
+                    setBatch(batch.filter((note) => note.id !== item.id))
+                  }
+                >
+                  <span className={library.short}>
+                    {item.title || t("vocabulary.untitled_note")}
+                  </span>{" "}
+                  ×
+                </button>
+              ))}
+              {batch.length > 1 && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setBatch([])}
+                >
+                  {t("library.reset")}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
       {(!current || notes.isPending) && (
         <p role="status">{t("timeline.loading_notes")}</p>
       )}
@@ -115,6 +173,10 @@ export function NotePicker({
           <legend>
             {query ? t("notepicker.matches") : t("notepicker.recent")}
           </legend>
+          <small role="status">
+            {t("library.loaded")} · {choices.length}
+            {notes.hasNextPage ? "+" : ""}
+          </small>
           {choices.map((note) => (
             <label key={note.id}>
               <input
@@ -144,8 +206,27 @@ export function NotePicker({
                 }}
               />
               <span>
-                <strong>{note.title || t("vocabulary.untitled_note")}</strong>
-                <small>{searchExcerpt(note.body, [], 150)}</small>
+                <strong>
+                  {highlight(
+                    note.title || t("vocabulary.untitled_note"),
+                    words,
+                  )}
+                </strong>
+                <small>
+                  {highlight(
+                    searchExcerpt(note.body, words, 150, note.title),
+                    words,
+                  )}
+                </small>
+                {note.archived && <small>{t("slots.archived")}</small>}
+                {!!note.labels?.length && (
+                  <small>
+                    {note.labels
+                      .slice(0, 3)
+                      .map((label) => "#" + label)
+                      .join(" ")}
+                  </small>
+                )}
                 <small>
                   {new Date(note.created_at).toLocaleString(getLanguage(), {
                     dateStyle: "medium",

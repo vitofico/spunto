@@ -73,6 +73,8 @@ export default function AskConversation({
       true;
   const limit = modern ? 2000 : 500;
   const [draft, setDraft] = useState("");
+  const draftLength = [...draft.trim()].length;
+  const start = useRef<HTMLDivElement>(null);
   const [selection, setSelection] = useState<{
     model: string;
     localOnly: boolean;
@@ -116,7 +118,8 @@ export default function AskConversation({
     clearHandle(continuation.current);
     continuation.current = undefined;
     setTurns([]);
-    setSelection(undefined);
+    // A retained prompt must keep its model and local-only constraint together.
+    if (!keepDraft || !draft) setSelection(undefined);
     if (!keepDraft) setDraft("");
     setPending(null);
     setFailure(null);
@@ -242,6 +245,11 @@ export default function AskConversation({
       if (alive.current && attempt === revision.current) setPending(null);
     }
   }
+  const defaultOption = models.data && (
+    <option value="">
+      {t("ask.default_model", { model: models.data.default_model })}
+    </option>
+  );
   const empty = turns.length === 0 && !pending;
   const starters = empty && (
     <div className={chatStyles.starters} aria-label={t("ask.try_message")}>
@@ -308,7 +316,7 @@ export default function AskConversation({
         {page ? backLink : <div>{introduction}</div>}
         <button
           onClick={() => {
-            discard(failure?.stale === true);
+            discard(true);
             requestAnimationFrame(() => input.current?.focus());
           }}
         >
@@ -323,7 +331,11 @@ export default function AskConversation({
       )}
       <div className={page ? chatStyles.transcript : undefined} ref={scroll}>
         {page && (
-          <div className={empty ? chatStyles.welcome : chatStyles.threadTitle}>
+          <div
+            ref={start}
+            tabIndex={-1}
+            className={empty ? chatStyles.welcome : chatStyles.threadTitle}
+          >
             <span className={chatStyles.mark}>
               <Icon name="ask" />
             </span>
@@ -352,14 +364,28 @@ export default function AskConversation({
           <p className={chatStyles.temporary}>{t("ask.temporary")}</p>
         )}
         <div role="log" aria-live="polite" aria-busy={pending !== null}>
-          {turns.map((turn) => (
+          {turns.map((turn, index) => (
             <article
               key={turn.id}
               tabIndex={-1}
               ref={turn.id === turns.at(-1)?.id ? latest : undefined}
             >
               {turn.question && (
-                <h3 className={chatStyles.question}>{turn.question}</h3>
+                <>
+                  <h3 className={chatStyles.question}>{turn.question}</h3>
+                  <MessageActions
+                    message={turn.question}
+                    number={index + 1}
+                    reuse={
+                      enabled && !draft && !pending
+                        ? () => {
+                            setDraft(turn.question);
+                            input.current?.focus();
+                          }
+                        : undefined
+                    }
+                  />
+                </>
               )}
               {!askWriteAction(turn.value) && (
                 <VocabularyOutput
@@ -442,15 +468,35 @@ export default function AskConversation({
         {failure && (
           <div role="alert">
             <p className="error">{failure.error}</p>
-            {!failure.stale && <p>{t("ask.retry_hint")}</p>}
-            <button
-              onClick={() =>
-                failure.stale ? discard(true) : void submit(failure.question)
-              }
-            >
-              {t(failure.stale ? "ask.new_conversation" : "ask.retry")}
-            </button>
+            {failure.stale ? (
+              <button onClick={() => discard(true)}>
+                {t("ask.new_conversation")}
+              </button>
+            ) : (
+              draft === failure.question && (
+                <>
+                  <p>{t("ask.retry_hint")}</p>
+                  <button
+                    disabled={!online || !enabled || models.isLoading}
+                    onClick={() => void submit(failure.question)}
+                  >
+                    {t("ask.retry")}
+                  </button>
+                </>
+              )
+            )}
           </div>
+        )}
+        {page && turns.length > 1 && (
+          <button
+            className={chatStyles.latest}
+            onClick={() => {
+              scroll.current?.scrollTo(0, 0);
+              start.current?.focus({ preventScroll: true });
+            }}
+          >
+            {t("thinking.top")}
+          </button>
         )}
         {turns.length > 0 && !pending && (
           <button
@@ -469,8 +515,7 @@ export default function AskConversation({
         className={chatStyles.composer}
         onSubmit={(event) => {
           event.preventDefault();
-          if (draft.trim() && [...draft.trim()].length <= limit)
-            void submit(draft.trim());
+          if (draft.trim() && draftLength <= limit) void submit(draft.trim());
         }}
       >
         {page && externalHost && (
@@ -494,13 +539,32 @@ export default function AskConversation({
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             disabled={!enabled || !!pending}
+            aria-invalid={draftLength > limit}
+            aria-keyshortcuts="Control+Enter Meta+Enter"
+            onKeyDown={(event) => {
+              if (
+                event.key === "Enter" &&
+                (event.ctrlKey || event.metaKey) &&
+                !event.nativeEvent.isComposing
+              ) {
+                event.preventDefault();
+                if (!event.repeat && draftLength > 0 && draftLength <= limit)
+                  void submit(draft.trim());
+              }
+            }}
             rows={page ? 2 : 3}
           />
         </label>
         {!page && starters}
-        {[...draft.trim()].length > limit && (
+        {draftLength > 0 && draftLength <= limit && (
+          <small className="muted">
+            {draftLength} / {limit}
+          </small>
+        )}
+        {draftLength > limit && (
           <p role="alert">
-            {t(modern ? "ask.message_limit" : "ask.question_limit")}
+            {t(modern ? "ask.message_limit" : "ask.question_limit")}{" "}
+            {t("thinking.over", { n: draftLength - limit })}
           </p>
         )}
         <div className={chatStyles.composerActions}>
@@ -525,21 +589,32 @@ export default function AskConversation({
                   );
                 }}
               >
-                <option value="">
-                  {t("ask.default_model", {
-                    model: models.data.default_model,
-                  })}
-                </option>
+                {models.data.external ? (
+                  <optgroup label={t("thinking.external")}>
+                    {defaultOption}
+                  </optgroup>
+                ) : (
+                  defaultOption
+                )}
                 {models.data.models
                   .filter((model) => model !== models.data.default_model)
                   .map((model) => (
                     <option key={model} value={model}>
                       {model}
+                      {models.data.external_models?.includes(model)
+                        ? " · " + t("thinking.external")
+                        : ""}
                     </option>
                   ))}
               </select>
             </label>
           )}
+          {modern &&
+            models.data &&
+            models.data.models?.length > 1 &&
+            turns.length > 0 && (
+              <small className="muted">{t("thinking.locked")}</small>
+            )}
           {modern && (
             <label className={chatStyles.onlyNotes}>
               <input
@@ -560,7 +635,7 @@ export default function AskConversation({
               !!pending ||
               !!failure?.stale ||
               !draft.trim() ||
-              [...draft.trim()].length > limit ||
+              draftLength > limit ||
               !online
             }
           >
@@ -579,6 +654,44 @@ export default function AskConversation({
         </button>
       )}
     </section>
+  );
+}
+function MessageActions({
+  number,
+  message,
+  reuse,
+}: {
+  number: number;
+  message: string;
+  reuse?: () => void;
+}) {
+  const [copied, setCopied] = useState<boolean>();
+  useEffect(() => {
+    if (copied === undefined) return;
+    const timer = setTimeout(() => setCopied(undefined), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return (
+    <details className={chatStyles.messageActions}>
+      <summary>{t("thinking.turn", { n: number })}</summary>
+      <button onClick={() => void copyText(message).then(setCopied)}>
+        {t("thinking.copy")}
+      </button>
+      <button
+        disabled={!reuse}
+        onClick={(event) => {
+          event.currentTarget.closest("details")?.removeAttribute("open");
+          reuse?.();
+        }}
+      >
+        {t("thinking.reuse")}
+      </button>
+      <span aria-live="polite">
+        {copied === undefined
+          ? ""
+          : t(copied ? "settingsaccess.copied" : "thinking.failed")}
+      </span>
+    </details>
   );
 }
 function TurnActions({

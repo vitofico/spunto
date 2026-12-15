@@ -50,16 +50,19 @@ internal fun noteExcerpt(body:String):String = titleOf(body.lines().dropWhile(St
  val context=LocalContext.current
  var all by remember {mutableStateOf(false)}
  val day=remember(locale) {DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)}
- Text(title.uppercase(locale),Modifier.padding(top=SpuntoSpacing.s16,bottom=SpuntoSpacing.s4).semantics {heading()},style=SpuntoType.overline,color=SpuntoColors.ink3)
+ Text(title.uppercase(locale)+" · "+notes.size,Modifier.padding(top=SpuntoSpacing.s16,bottom=SpuntoSpacing.s4).semantics {heading()},style=SpuntoType.overline,color=SpuntoColors.ink3)
  (if(all) notes else notes.take(FIRST)).forEachIndexed {index,note ->
   if(index>0) HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
   Column(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable(role=Role.Button) {onNote(note.id)}.padding(vertical=SpuntoSpacing.s8),verticalArrangement=Arrangement.Center) {
-   Row(horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s12)) {
-    Text(note.title.ifBlank {context.getString(R.string.core_untitled)},Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium.copy(fontWeight=FontWeight.Medium),maxLines=1,overflow=TextOverflow.Ellipsis)
-    Text(Instant.ofEpochMilli(note.updatedAt).atZone(ZoneId.systemDefault()).format(day),style=MaterialTheme.typography.bodySmall,color=SpuntoColors.ink3)
+   Text(note.title.ifBlank {context.getString(R.string.core_untitled)},Modifier.fillMaxWidth(),style=MaterialTheme.typography.bodyMedium.copy(fontWeight=FontWeight.Medium),maxLines=2,overflow=TextOverflow.Ellipsis)
+   val metadata=buildList {
+    add(Instant.ofEpochMilli(note.updatedAt).atZone(ZoneId.systemDefault()).format(day))
+    if(note.privateNote) add(context.getString(R.string.core_private))
+    if(note.archived) add(context.getString(R.string.core_archived))
    }
-   noteExcerpt(note.body).takeIf(String::isNotBlank)?.let {Text(it,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)}
+   Text(metadata.joinToString(" · "),style=MaterialTheme.typography.bodySmall,color=SpuntoColors.ink3)
+   noteExcerpt(note.body).takeIf(String::isNotBlank)?.let {Text(it,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)}
   }
  }
- if(!all && notes.size>FIRST) TextButton(onClick={all=true},contentPadding=PaddingValues(0.dp),modifier=Modifier.heightIn(min=48.dp)) {Text(context.getString(R.string.core_show_all,notes.size),style=MaterialTheme.typography.bodySmall,color=SpuntoColors.ink3)}
+ if(notes.size>FIRST) TextButton(onClick={all=!all},contentPadding=PaddingValues(0.dp),modifier=Modifier.heightIn(min=48.dp)) {Text(if(all) context.getString(R.string.core_show_less) else context.getString(R.string.core_show_all,notes.size),style=MaterialTheme.typography.bodySmall,color=SpuntoColors.ink3)}
 }

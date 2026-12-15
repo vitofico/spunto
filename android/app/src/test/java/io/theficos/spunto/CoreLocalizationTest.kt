@@ -34,6 +34,13 @@ class CoreLocalizationTest {
   }
   assertEquals("All notes",navigationTitle(context("pt"),"timeline",emptyList(),JsonObject(emptyMap())))
  }
+ @Test fun oldPinnedDatesRetainTheirYearWhileDailyNotesStayCompact() {
+  val context=context("en")
+  val today=LocalDate.of(2026,1,1)
+  val then=today.minusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+  assertTrue(entryTime(context,then,context.getString(R.string.core_pinned),today,ZoneOffset.UTC).contains("2025"))
+  assertEquals("00:00",entryTime(context,then,"Yesterday",today,ZoneOffset.UTC))
+ }
  @Test fun quantitiesAndFormattedAccessibilityKeepCountsAndSavedContent() {
   val context=context("es")
   assertEquals("1 imagen para adjuntar",context.resources.getQuantityString(R.plurals.core_images_to_attach,1,1))

@@ -5,6 +5,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AskConversationTest {
+ @Test fun anUnsentDraftKeepsItsLocalModelAcrossConversationReset() {
+  val local = AskModelChoice("on-device", localOnly=true)
+  assertEquals(local, local.retainedFor("Unsent question"))
+  assertNull(local.retainedFor(""))
+ }
+
  private fun output(vararg components:JsonObject)=buildJsonObject {put("ui",1);put("items",JsonArray(components.toList()))}
  private fun command(turn:Int)=buildJsonObject {put("type","command");put("id","ask");put("title","Ask a follow-up");put("args",buildJsonObject {put("conversation_id","opaque");put("after_turn",turn)})}
  @Test fun continuationSurvivesTheGenericCommandEnvelope() {

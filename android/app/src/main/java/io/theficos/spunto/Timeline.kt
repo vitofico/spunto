@@ -46,6 +46,7 @@ import io.theficos.spunto.core.plugins.*
 import io.theficos.spunto.data.local.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 import java.time.*
 import java.time.format.DateTimeFormatter
@@ -64,8 +65,15 @@ internal fun timelineGroup(context:Context,at:Long,today:LocalDate=LocalDate.now
  }
 }
 /** Under a day header an entry shows only its time; under a month or Pinned it shows the date too. */
-internal fun entryTime(context:Context,at:Long,group:String?,today:LocalDate=LocalDate.now(),zone:ZoneId=ZoneId.systemDefault()):String =
- if(group!=null && group!=context.getString(R.string.core_pinned) && ChronoUnit.DAYS.between(Instant.ofEpochMilli(at).atZone(zone).toLocalDate(),today) in 0L..6L) Instant.ofEpochMilli(at).atZone(zone).format(DateTimeFormatter.ofPattern("HH:mm")) else noteTime(at,context.resources.configuration.locales[0])
+internal fun entryTime(context:Context,at:Long,group:String?,today:LocalDate=LocalDate.now(),zone:ZoneId=ZoneId.systemDefault()):String {
+ val created=Instant.ofEpochMilli(at).atZone(zone)
+ val pattern=when {
+  group!=null && group!=context.getString(R.string.core_pinned) && ChronoUnit.DAYS.between(created.toLocalDate(),today) in 0L..6L -> "HH:mm"
+  created.year!=today.year -> "d MMM yyyy · HH:mm"
+  else -> "d MMM · HH:mm"
+ }
+ return created.format(DateTimeFormatter.ofPattern(pattern,context.resources.configuration.locales[0]))
+}
 internal data class TimelineRow(val header:String?,val index:Int,val group:String?)
 /** Headers go before the first entry of each group; pinned notes, which the list puts first, form their own group. */
 internal fun timelineRows(context:Context,notes:List<Note>,grouped:Boolean,today:LocalDate=LocalDate.now(),zone:ZoneId=ZoneId.systemDefault()):List<TimelineRow> {
@@ -84,6 +92,8 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
   labels(note.body).map { it.path.replace('/',' ') }.distinct().takeIf { it.isNotEmpty() }?.let { add(context.getString(R.string.core_entry_labels,it.joinToString(", "))) }
   if(note.pinned) add(context.getString(R.string.core_pinned))
   if(tasks.isNotEmpty()) add(context.getString(R.string.core_tasks_done,tasks.count { it.checked },tasks.size))
+  if(note.archived) add(context.getString(R.string.core_archived))
+  if(note.trashed) add(context.getString(R.string.core_in_trash))
   if(note.privateNote) add(context.getString(R.string.core_private))
   if(note.conflictOf!=null) add(context.getString(R.string.core_conflicted_copy))
   if(note.pending) add(context.getString(R.string.core_not_synced))
@@ -226,6 +236,7 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
 /** The paged entry list shared by the timeline and every filter: sticky headers, long-press actions, swipe to archive. */
 @Composable private fun NoteList(model:SpuntoViewModel,page:LazyPagingItems<NoteEntity>,grouped:Boolean,listState:LazyListState,onNote:(String)->Unit,restore:Boolean=false,notebook:Boolean=false,bottomPadding:Dp=SpuntoSpacing.s20,empty:@Composable ColumnScope.()->Unit,lead:LazyListScope.()->Unit={}) {
  val context=LocalContext.current
+ val scrollScope=rememberCoroutineScope()
  var actionsFor by remember { mutableStateOf<String?>(null) }
  // Rows and the notes they point at come from one snapshot, so a shrinking list never leaves a row past its end.
  val snapshot=page.itemSnapshotList.items
@@ -257,6 +268,9 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
     NoteEntry(model,note,onNote,entryTime(context,note.createdAt,row.group),onActions={ actionsFor=note.id },restore=restore,paneStart=row.index==0 || rows.any {it.header!=null && it.index==row.index},paneEnd=row.index==notes.lastIndex || rows.any {it.header!=null && it.index==row.index+1},notebook=notebook)
    }
   }
+  if(notes.size>=12 && page.loadState.append.endOfPaginationReached) item(key="reading-top") {
+   TextButton(onClick={scrollScope.launch {listState.scrollToItem(0)}},modifier=Modifier.heightIn(min=48.dp)) {Text(context.getString(R.string.reading_top))}
+  }
  }
  actionsFor?.let { id -> page.itemSnapshotList.items.firstOrNull { it.id==id }?.note() }?.let { note ->
   NoteActionsSheet(model,note,onDismiss={ actionsFor=null },onHistory={ model.historyFor.value=note.id;onNote(note.id) },onCommandResult={ model.remote.value=it })
@@ -277,21 +291,24 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
  val shape=RoundedCornerShape(topStart=topCorner,topEnd=topCorner,bottomStart=bottomCorner,bottomEnd=bottomCorner)
  fun archive(archived:Boolean) { model.flags(note.id,archived=archived);feedback.show(if(archived) context.getString(R.string.core_archived) else context.getString(R.string.core_unarchived),context.getString(R.string.core_undo)) { model.flags(note.id,archived=!archived) } }
  fun trash() { model.flags(note.id,trashed=true);feedback.show(context.getString(R.string.core_moved_trash),context.getString(R.string.core_undo)) { model.flags(note.id,trashed=false) } }
+ fun restoreFromTrash() {
+  model.flags(note.id,trashed=false)
+  feedback.show(context.getString(R.string.core_restored),context.getString(R.string.core_undo)) {model.flags(note.id,trashed=true)}
+ }
  val entry=@Composable {
   Column(Modifier.fillMaxWidth().padding(end=gutter).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerLow).combinedClickable(role=Role.Button,onClickLabel=context.getString(R.string.core_open),onLongClickLabel=context.getString(R.string.core_more_actions),onLongClick=onActions,onClick={ onNote(note.id) }).semantics {
    contentDescription=entryDescription(context,note,time ?: noteTime(note.createdAt,locale))
    customActions=(if(writable) listOf(
     CustomAccessibilityAction(if(note.pinned) context.getString(R.string.core_unpin) else context.getString(R.string.core_pin)) { model.flags(note.id,pinned=!note.pinned);true },
     CustomAccessibilityAction(if(note.archived) context.getString(R.string.core_unarchive) else context.getString(R.string.core_archive)) { archive(!note.archived);true },
-    if(note.trashed) CustomAccessibilityAction(context.getString(R.string.core_restore)) { model.flags(note.id,trashed=false);true } else CustomAccessibilityAction(context.getString(R.string.core_move_trash)) { trash();true },
+    if(note.trashed) CustomAccessibilityAction(context.getString(R.string.core_restore)) { restoreFromTrash();true } else CustomAccessibilityAction(context.getString(R.string.core_move_trash)) { trash();true },
    ) else emptyList())+listOfNotNull(onActions?.let { CustomAccessibilityAction(context.getString(R.string.core_more_actions)) { it();true } })
   }.padding(horizontal=if(notebook) 12.dp else 16.dp,vertical=if(notebook) 8.dp else 12.dp),verticalArrangement=Arrangement.spacedBy(if(notebook) 4.dp else 8.dp)) {
    val preview=remember(note.body,note.title) {notePreview(note.body,note.title)}
    val previewActions=@Composable {
     if(note.pinned) Icon(painterResource(R.drawable.ic_pin),contentDescription=null,modifier=Modifier.size(14.dp),tint=SpuntoColors.ink3)
     if(note.pending) Text("◯",style=MaterialTheme.typography.labelSmall,color=SpuntoColors.ink3)
-    if(notebook && time!=null) Text(time,Modifier.padding(start=8.dp).clearAndSetSemantics {},style=MaterialTheme.typography.labelSmall,color=SpuntoColors.ink3)
-    if(!notebook && onActions!=null) IconButton(onClick=onActions,modifier=Modifier.size(40.dp)) {Icon(painterResource(R.drawable.ic_more),contentDescription=context.getString(R.string.core_more_actions),modifier=Modifier.size(18.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
+    if(onActions!=null) IconButton(onClick=onActions,modifier=Modifier.size(48.dp).semantics {stateDescription=note.title.ifBlank {context.getString(R.string.core_untitled)}}) {Icon(painterResource(R.drawable.ic_more),contentDescription=context.getString(R.string.core_more_actions),modifier=Modifier.size(18.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
    }
    val previewType=SpuntoType.copy(reading=SpuntoType.reading.copy(fontFamily=readingFont(),fontSize=17.sp,lineHeight=26.sp),readingSmall=SpuntoType.readingSmall.copy(fontSize=15.sp,lineHeight=22.sp))
    val hasPreviewTasks=remember(preview.body) {taskMarkers(preview.body).isNotEmpty()}
@@ -304,7 +321,7 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
    }
    if(preview.title!=null) {
     Row(verticalAlignment=Alignment.CenterVertically) {
-     Text(preview.title,Modifier.weight(1f),style=previewType.reading.copy(fontFamily=if(note.machine) uiFont() else readingFont(),
+     Text(preview.title,Modifier.weight(1f),maxLines=3,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=previewType.reading.copy(fontFamily=if(note.machine) uiFont() else readingFont(),
       fontWeight=if(notebook) FontWeight.SemiBold else previewType.reading.fontWeight))
      previewActions()
     }
@@ -315,10 +332,26 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
     }
     previewActions()
    }
+   val tasks=remember(note.body) {taskMarkers(note.body)}
+   val words=remember(note.body) {if(note.body.length>=400) readingWordCount(note.body) else 0}
+   val info=buildList {
+    if(time!=null) add(time)
+    if(note.archived) add(context.getString(R.string.core_archived))
+    if(note.trashed) add(context.getString(R.string.core_in_trash))
+    taskProgress(context,tasks)?.let {add(it)}
+    if(words>200) add(context.getString(R.string.reading_min,readingMinutes(words)))
+   }
+   if(info.isNotEmpty()) Text(info.joinToString(" · "),style=MaterialTheme.typography.labelSmall,color=SpuntoColors.ink3)
+   var all by rememberSaveable(note.id) {mutableStateOf(false)}
    if(preview.labels.isNotEmpty()) FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-    preview.labels.forEach {path -> Surface(color=MaterialTheme.colorScheme.secondaryContainer,contentColor=MaterialTheme.colorScheme.secondary,shape=RoundedCornerShape(50)) {
-     Text(path,Modifier.clickable(role=Role.Button) {nav.filter("label:$path")}.padding(horizontal=if(notebook) 8.dp else 12.dp,vertical=if(notebook) 5.dp else 7.dp),style=if(notebook) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium)
+    (if(all) preview.labels else preview.labels.take(4)).forEach {path -> Surface(color=MaterialTheme.colorScheme.secondaryContainer,contentColor=MaterialTheme.colorScheme.secondary,shape=RoundedCornerShape(50)) {
+     Box(Modifier.heightIn(min=44.dp).clickable(role=Role.Button,onClickLabel=context.getString(R.string.reading_label)) {nav.filter("label:"+labelKey(path))}.padding(horizontal=12.dp,vertical=4.dp),contentAlignment=Alignment.Center) {
+      Text(path,style=MaterialTheme.typography.labelMedium)
+     }
     } }
+    if(preview.labels.size>4) TextButton(onClick={all=!all}) {
+     Text(if(all) context.getString(R.string.core_show_less) else context.getString(R.string.reading_more)+" +"+(preview.labels.size-4))
+    }
    }
    if(meta.isNotBlank()) Text(meta,style=MaterialTheme.typography.labelSmall,color=SpuntoColors.ink3)
    val provenance=buildList {
@@ -332,7 +365,7 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
    }
    if(writable) Suggestions(model,note,onNote)
    if(note.machine) Text(context.getString(R.string.core_machine_written,note.sourceRef ?: context.getString(R.string.core_plugin_indefinite)),style=MaterialTheme.typography.bodySmall,color=SpuntoColors.ink3)
-   if(restore && writable) TextButton(onClick={ model.flags(note.id,trashed=false);feedback.show(context.getString(R.string.core_restored)) },modifier=Modifier.heightIn(min=48.dp)) { Text(context.getString(R.string.core_restore)) }
+   if((restore || note.trashed) && writable) TextButton(onClick=::restoreFromTrash,modifier=Modifier.heightIn(min=48.dp)) { Text(context.getString(R.string.core_restore)) }
    if(!paneEnd) HorizontalDivider(Modifier.padding(top=8.dp),color=MaterialTheme.colorScheme.outlineVariant)
   }
  }

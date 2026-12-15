@@ -107,7 +107,7 @@ fun hasOpenTasks(body:String)=taskMarkers(body).any {!it.checked}
   while(node!=null) { MarkdownBlock(node,body,tasks,machine,links,onToggle);node=node.next }
  }
 }
-internal fun markdownBodyStyle(machine:Boolean,ownerStyle:TextStyle):TextStyle =
+fun markdownBodyStyle(machine:Boolean,ownerStyle:TextStyle):TextStyle =
  if(machine) ownerStyle.copy(fontFamily=uiFont(),fontSize=17.sp,lineHeight=26.sp) else ownerStyle
 /** Labels are accent and filter by that label; links are ink with a rule-strong underline (03 §5.1), so the two stay distinct. */
 /** A link to another note is a chip: [chip] ink on a tint, named by [names] (what the target is called now) when the caller knows it, else by its saved caption. A clamped preview has no [icons]: Compose leaves inline content out past the first line of ellipsized text. */

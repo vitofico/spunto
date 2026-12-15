@@ -18,6 +18,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextDecoration
+import io.theficos.spunto.core.model.fold
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -42,6 +46,9 @@ internal fun applyWindowNightMode(context:Context,mode:String) {
 @Composable fun AppearanceScreen(theme:String,mode:String,black:Boolean,wallpaper:Boolean,onTheme:(String)->Unit,onMode:(String)->Unit,onBlack:(Boolean)->Unit,onWallpaper:(Boolean)->Unit,themeOverride:Boolean=true,onUseInstance:(()->Unit)?=null,catalog:ThemeCatalog=ThemeCatalog(builtInThemeCards,false),accent:String?=null,onAccent:((String?)->Unit)?=null,instanceName:String=defaultTheme.name,readingFace:String="serif",readingSize:String="M",onReadingFace:(String)->Unit={},onReadingSize:(String)->Unit={},backgroundStyle:String="woodgrain",onBackgroundStyle:(String)->Unit={},compactCapture:Boolean=false,onCompactCapture:(Boolean)->Unit={},dailyEntrySettings:(@Composable ()->Unit)?=null) {
  val resources=LocalContext.current.resources
  val dark=mode=="dark" || mode=="system" && isSystemInDarkTheme()
+ var themeSearch by rememberSaveable {mutableStateOf("")}
+ val offered=catalog.offered()
+ val choices=if(offered.size>8) offered.filter {fold(it.name).contains(fold(themeSearch.trim()))} else offered
  val selectedCard=catalog.cards.firstOrNull { it.id==theme && it.available }
  val selectedAccent=selectedCard?.accents?.firstOrNull { it.id==accent }?.id
  val accentChoices=themeAccentChoices(selectedCard)
@@ -83,21 +90,39 @@ internal fun applyWindowNightMode(context:Context,mode:String) {
   item {
    SettingsSection(resources.getString(R.string.settings_theme))
    if(selectedCard?.retired==true) Text(resources.getString(R.string.settings_using_theme,selectedCard.name),Modifier.padding(horizontal=SpuntoSpacing.s20),style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-   BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=SpuntoSpacing.s20,vertical=SpuntoSpacing.s8)) {
-    // Three cards across at ordinary phone widths; narrow windows retain readable names.
-    val gap=SpuntoSpacing.s8;val columns=if(maxWidth<300.dp) 2 else 3;val width=(maxWidth-gap*(columns-1))/columns-1.dp
-    FlowRow(Modifier.selectableGroup(),horizontalArrangement=Arrangement.spacedBy(gap),verticalArrangement=Arrangement.spacedBy(gap),maxItemsInEachRow=columns) {
-     catalog.offered().forEach { card -> ThemeChoiceCard(card,theme==card.id && card.available,if(card.available) builtInTokens[card.id]?.get(if(dark) "dark" else "light") ?: resolveThemeSelection(card.id,if(theme==card.id) accent else null,catalog).mode(dark) else null,Modifier.width(width),backgroundStyle) { onTheme(card.id) } }
-    }
-   }
-   if(onUseInstance!=null || themeOverride || accentChoices.isNotEmpty() && onAccent!=null) AppearanceGroup(Modifier.padding(top=SpuntoSpacing.s8)) {
+   if(onUseInstance!=null || themeOverride) AppearanceGroup(Modifier.padding(top=SpuntoSpacing.s8)) {
     if(onUseInstance!=null) SettingsSwitchRow(resources.getString(R.string.settings_only_on_this_phone),if(themeOverride) resources.getString(R.string.settings_other_devices_use ,instance) else resources.getString(R.string.settings_every_device_uses_change_it_for_all ,instance),themeOverride) { if(it) onTheme(theme) else onUseInstance() }
     else if(themeOverride) Text(resources.getString(R.string.settings_other_devices_use ,instance),Modifier.padding(horizontal=SpuntoSpacing.s16,vertical=SpuntoSpacing.s12),style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-    if(accentChoices.isNotEmpty() && onAccent!=null) {
-     AppearanceDivider()
-     Text(resources.getString(R.string.settings_accent),Modifier.padding(start=SpuntoSpacing.s16,end=SpuntoSpacing.s16,top=SpuntoSpacing.s12),style=MaterialTheme.typography.bodyLarge)
-     FlowRow(Modifier.padding(horizontal=SpuntoSpacing.s12).padding(bottom=SpuntoSpacing.s8),horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) { accentChoices.forEach { choice -> FilterChip(selected=selectedAccent==choice.id,onClick={onAccent(choice.id)},label={Text(if(choice.id==null) resources.getString(R.string.settings_default_accent) else choice.name)}) } }
+   }
+   Row(Modifier.fillMaxWidth().padding(horizontal=SpuntoSpacing.s20,vertical=SpuntoSpacing.s4),verticalAlignment=Alignment.CenterVertically) {
+    val accentName=selectedCard?.accents?.firstOrNull {it.id==selectedAccent}?.name
+    val summary=listOfNotNull(selectedCard?.name,accentName,resources.getString(if(dark) R.string.settings_dark else R.string.settings_light)).joinToString(" · ")
+    Text(summary,Modifier.weight(1f).semantics {liveRegion=LiveRegionMode.Polite},style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    if(theme!=defaultTheme.id) TextButton(onClick={themeSearch="";onTheme(defaultTheme.id)}) {Text(resources.getString(R.string.uxsettings_palette))}
+   }
+   if(offered.size>8) OutlinedTextField(themeSearch,{themeSearch=it},Modifier.fillMaxWidth().padding(horizontal=SpuntoSpacing.s20),singleLine=true,
+    label={Text(resources.getString(R.string.uxsettings_find_theme))},
+    trailingIcon={if(themeSearch.isNotEmpty()) TextButton(onClick={themeSearch=""}) {Text(resources.getString(R.string.uxsettings_clear))}})
+   if(choices.isEmpty()) Text(resources.getString(R.string.uxsettings_no_match),Modifier.padding(horizontal=SpuntoSpacing.s20).semantics {liveRegion=LiveRegionMode.Polite})
+   BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=SpuntoSpacing.s20,vertical=SpuntoSpacing.s8)) {
+    // Three cards across at ordinary phone widths; narrow windows retain readable names.
+    val gap=SpuntoSpacing.s8
+    val columns=(maxWidth.value/(98f*LocalDensity.current.fontScale.coerceAtLeast(1f))).toInt().coerceIn(1,5)
+    val width=(maxWidth-gap*(columns-1))/columns-1.dp
+    FlowRow(Modifier.selectableGroup(),horizontalArrangement=Arrangement.spacedBy(gap),verticalArrangement=Arrangement.spacedBy(gap),maxItemsInEachRow=columns) {
+     choices.forEach { card -> ThemeChoiceCard(card,theme==card.id && card.available,if(card.available) builtInTokens[card.id]?.get(if(dark) "dark" else "light") ?: resolveThemeSelection(card.id,if(theme==card.id) accent else null,catalog).mode(dark) else null,Modifier.width(width),backgroundStyle) { onTheme(card.id) } }
     }
+   }
+   if(accentChoices.isNotEmpty() && onAccent!=null) AppearanceGroup(Modifier.padding(top=SpuntoSpacing.s8)) {
+     Text(resources.getString(R.string.settings_accent),Modifier.padding(start=SpuntoSpacing.s16,end=SpuntoSpacing.s16,top=SpuntoSpacing.s12),style=MaterialTheme.typography.bodyLarge)
+     FlowRow(Modifier.padding(horizontal=SpuntoSpacing.s12).padding(bottom=SpuntoSpacing.s8),horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
+      accentChoices.forEach { choice ->
+       val swatch=resolveThemeSelection(theme,choice.id,catalog).mode(dark).getValue("accent")
+       FilterChip(selected=selectedAccent==choice.id,onClick={onAccent(choice.id)},
+        leadingIcon={Box(Modifier.size(14.dp).background(tokenColor(swatch),CircleShape).border(1.dp,MaterialTheme.colorScheme.outlineVariant,CircleShape))},
+        label={Text(if(choice.id==null) resources.getString(R.string.settings_default_accent) else choice.name)})
+      }
+     }
    }
   }
   item {
@@ -122,7 +147,15 @@ internal fun applyWindowNightMode(context:Context,mode:String) {
     Text(resources.getString(R.string.settings_text_size_3cc6e),Modifier.padding(start=SpuntoSpacing.s16,end=SpuntoSpacing.s16,top=SpuntoSpacing.s12),style=MaterialTheme.typography.bodyLarge)
     Segmented(listOf("S" to "S","M" to "M","L" to "L"),normalizedReadingSize(readingSize),onReadingSize)
    }
-   Text(resources.getString(R.string.settings_a_thought_worth_keeping_in_your_own),Modifier.padding(horizontal=SpuntoSpacing.s20,vertical=SpuntoSpacing.s16),style=spuntoType(readingFace,readingSize).reading)
+   Column(Modifier.fillMaxWidth().padding(horizontal=SpuntoSpacing.s20,vertical=SpuntoSpacing.s12),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
+    val face=normalizedReadingFace(readingFace)
+    val size=normalizedReadingSize(readingSize)
+    Text(resources.getString(R.string.settings_text_size,resources.getString(if(face=="sans") R.string.settings_sans else R.string.settings_serif),size),
+     Modifier.semantics {liveRegion=LiveRegionMode.Polite},style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(resources.getString(R.string.uxsettings_preview),style=spuntoType(face,size).reading.copy(fontWeight=androidx.compose.ui.text.font.FontWeight.Bold))
+    Text(resources.getString(R.string.settings_a_thought_worth_keeping_in_your_own),style=spuntoType(face,size).reading)
+    if(face!="serif" || size!="M") TextButton(onClick={onReadingFace("serif");onReadingSize("M")}) {Text(resources.getString(R.string.uxsettings_reset_font))}
+   }
   }
  }
 }
@@ -136,7 +169,7 @@ internal fun applyWindowNightMode(context:Context,mode:String) {
 }
 @Composable private fun Segmented(choices:List<Pair<String,String>>,selected:String,onSelect:(String)->Unit) {
  SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal=SpuntoSpacing.s12,vertical=SpuntoSpacing.s8)) {
-  choices.forEachIndexed { index,(value,label) -> SegmentedButton(selected=selected==value,onClick={onSelect(value)},shape=SegmentedButtonDefaults.itemShape(index,choices.size),icon={},colors=SegmentedButtonDefaults.colors(activeContainerColor=MaterialTheme.colorScheme.primary,activeContentColor=MaterialTheme.colorScheme.onPrimary)) { Text(label) } }
+  choices.forEachIndexed { index,(value,label) -> SegmentedButton(selected=selected==value,onClick={onSelect(value)},shape=SegmentedButtonDefaults.itemShape(index,choices.size),icon={},colors=SegmentedButtonDefaults.colors(activeContainerColor=MaterialTheme.colorScheme.primary,activeContentColor=MaterialTheme.colorScheme.onPrimary)) { Text(label,textDecoration=if(selected==value) TextDecoration.Underline else TextDecoration.None) } }
  }
 }
 /** Each miniature uses its own paper, ink and accent; the active accent frames the selected choice. */
@@ -162,7 +195,7 @@ internal fun applyWindowNightMode(context:Context,mode:String) {
   } else Box(Modifier.fillMaxWidth().heightIn(min=76.dp).padding(SpuntoSpacing.s12)) {
    Text(resources.getString(R.string.settings_unavailable ,boundedThemeText(if(card.localProblem!=null) resources.getString(R.string.settings_invalid_colour_pack) else card.reason ?: resources.getString(R.string.settings_colour_pack_is_unavailable))),style=MaterialTheme.typography.bodySmall,color=ink,maxLines=4,overflow=TextOverflow.Ellipsis)
   }
-  Text(card.name.ifBlank {resources.getString(R.string.settings_unavailable_colour_pack)},Modifier.fillMaxWidth().padding(horizontal=SpuntoSpacing.s12,vertical=SpuntoSpacing.s8),style=MaterialTheme.typography.labelLarge,color=ink,maxLines=1,overflow=TextOverflow.Ellipsis)
+  Text(card.name.ifBlank {resources.getString(R.string.settings_unavailable_colour_pack)},Modifier.fillMaxWidth().padding(horizontal=SpuntoSpacing.s12,vertical=SpuntoSpacing.s8),style=MaterialTheme.typography.labelLarge,color=ink,maxLines=3,overflow=TextOverflow.Ellipsis)
  }
 }
 

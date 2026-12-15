@@ -1,3 +1,5 @@
+import { duration, wordCount, taskSummary } from "./reading";
+import styles from "./Reading.module.css";
 import { getLanguage, t, useLanguage } from "../../lib/i18n";
 import DOMPurify from "dompurify";
 import {
@@ -381,12 +383,13 @@ export const NoteCard = memo(function NoteCard({
   note: Note;
   searchPreview?: { title: ReactNode; excerpt: ReactNode; meaning: boolean };
 }) {
-  useLanguage();
+  const locale = useLanguage();
   const canEdit = useWorkspaceRole() !== "viewer";
   const [, navigate] = useLocation();
   const toast = useToast();
   const flag = useNoteFlag();
   const article = useRef<HTMLElement>(null);
+  const [allLabels, setAllLabels] = useState(false);
   const [ticked, setTicked] = useState<string>();
   // A capture the server has not acknowledged yet (see useDraftEditor).
   const queued = note.id.startsWith("queued:");
@@ -430,14 +433,34 @@ export const NoteCard = memo(function NoteCard({
       toast.show({ message: failure(error) });
     });
   };
-  const time = new Date(note.created_at).toLocaleTimeString(getLanguage(), {
+  const words = useMemo(
+    () => (note.body.length >= 400 ? wordCount(note.body) : 0),
+    [note.body],
+  );
+  const progress = useMemo(
+    () => taskSummary(note.html, ticked ?? note.body),
+    [note.html, ticked, note.body, locale],
+  );
+  const labels = note.labels ?? [];
+  const created = new Date(note.created_at);
+  const time = created.toLocaleTimeString(getLanguage(), {
+    ...(note.pinned || searchPreview
+      ? ({
+          day: "numeric",
+          month: "short",
+          year:
+            created.getFullYear() === new Date().getFullYear()
+              ? undefined
+              : "numeric",
+        } as const)
+      : {}),
     hour: "numeric",
     minute: "2-digit",
   });
   return (
     <article
       ref={article}
-      className={"entry" + (queued ? " queued" : "")}
+      className={"entry " + styles.card + (queued ? " queued" : "")}
       data-machine={note.machine || undefined}
       data-note-id={queued ? undefined : note.id}
       aria-busy={queued || undefined}
@@ -486,7 +509,7 @@ export const NoteCard = memo(function NoteCard({
                 <Link
                   href={"/n/" + note.id}
                   className="time"
-                  aria-label={`${note.pinned ? t("notecard.pinned") : time}, ${title ?? name}`}
+                  aria-label={`${note.pinned ? t("notecard.pinned") + ", " : ""}${time}, ${title ?? name}`}
                 >
                   {title ?? time}
                 </Link>
@@ -504,15 +527,40 @@ export const NoteCard = memo(function NoteCard({
         {searchPreview?.meaning && (
           <span className="search-meaning">{t("search.similar_meaning")}</span>
         )}
-        {(note.labels ?? []).map((label) => (
+        <time className={styles.meta} dateTime={note.created_at}>
+          {time}
+        </time>
+        {progress && <span className={styles.meta}>{progress}</span>}
+        {words > 200 && <span className={styles.meta}>{duration(words)}</span>}
+        {note.archived && <span className="chip">{t("slots.archived")}</span>}
+        {note.trashed && <span className="chip">{t("note.in_trash")}</span>}
+        {note.trashed && canEdit && !queued && (
+          <button className="button" onClick={actions.trash}>
+            {t("note.restore")}
+          </button>
+        )}
+        {(allLabels ? labels : labels.slice(0, 4)).map((label) => (
           <Link
             key={label}
             className="label-pill"
+            title={t("reading.label") + " · " + label}
+            aria-description={t("reading.label")}
             href={"/l/" + encodeURIComponent(label)}
           >
             {label}
           </Link>
         ))}
+        {labels.length > 4 && (
+          <button
+            className="show-more"
+            aria-expanded={allLabels}
+            onClick={() => setAllLabels(!allLabels)}
+          >
+            {allLabels
+              ? t("notecard.show_less")
+              : t("reading.more") + " +" + (labels.length - 4)}
+          </button>
+        )}
         {note.private && (
           <span className="chip">
             <Icon name="lock" /> {t("note.private")}

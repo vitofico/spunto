@@ -15,6 +15,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import java.text.DateFormat
+import java.util.Date
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import io.theficos.spunto.core.design.SpuntoSpacing
@@ -22,6 +27,47 @@ import io.theficos.spunto.data.sync.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
+
+internal data class ActivityFilter(
+    val kind: String = "",
+    val unread: Boolean = false,
+    val unreadFirst: Boolean = false,
+) {
+    fun applyTo(events: List<SharedEvent>): List<SharedEvent> {
+        val visible = events.filter { (!unread || !it.read) && (kind.isEmpty() || kind == it.kind) }
+        return if (unreadFirst) visible.sortedBy { it.read } else visible
+    }
+}
+
+private val eventTypes = mapOf(
+    "" to R.string.journey_all,
+    "note_shared" to R.string.journey_shared,
+    "note_created" to R.string.journey_created,
+    "space_joined" to R.string.journey_joined,
+)
+
+@Composable private fun FilterOptions(filter: ActivityFilter, change: (ActivityFilter) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    var choose by remember { mutableStateOf(false) }
+    SettingsRow(stringResource(R.string.journey_filter), expanded = expanded, onClick = { expanded = !expanded })
+    if (expanded) {
+        Box {
+            SettingsRow(stringResource(eventTypes.getValue(filter.kind)), expanded = choose, onClick = { choose = true })
+            DropdownMenu(expanded = choose, onDismissRequest = { choose = false }) {
+                eventTypes.forEach { (kind, label) ->
+                    DropdownMenuItem(
+                        text = { Text(stringResource(label)) },
+                        modifier = Modifier.semantics { selected = kind == filter.kind },
+                        onClick = { change(filter.copy(kind = kind)); choose = false }
+                    )
+                }
+            }
+        }
+        SettingsSwitchRow(stringResource(R.string.journey_unread), null, filter.unread) { change(filter.copy(unread = it)) }
+        SettingsSwitchRow(stringResource(R.string.journey_first), null, filter.unreadFirst, enabled = !filter.unread) { change(filter.copy(unreadFirst = it)) }
+    }
+    if (filter != ActivityFilter()) SettingsRow(stringResource(R.string.journey_reset), onClick = { change(ActivityFilter()) })
+}
 
 @Composable internal fun SharedActivityScreen(model: SpuntoViewModel, openNote: (String) -> Unit) {
     val config by model.auth.collectAsState()
@@ -35,9 +81,13 @@ import kotlinx.coroutines.flow.first
         var busy by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
         var enabled by remember { mutableStateOf(alerts.enabled && alerts.allowed) }
-        fun run(action: suspend () -> Unit) {
+        var filter by remember { mutableStateOf(ActivityFilter()) }
+        var workingId by remember { mutableStateOf<String?>(null) }
+        val visible = remember(feed, filter) { filter.applyTo(feed?.notifications.orEmpty()) }
+        fun run(id: String? = null, action: suspend () -> Unit) {
             if (busy) return
             busy = true
+            workingId = id
             scope.launch {
                 try {
                     error = null
@@ -46,7 +96,7 @@ import kotlinx.coroutines.flow.first
                 catch (failure: Exception) {
                     feed = null
                     error = if (failure is ApiException) apiErrorMessage(context.resources, failure) else context.getString(R.string.sys_server_unreachable)
-                } finally { busy = false }
+                } finally { workingId = null; busy = false }
             }
         }
         fun refresh() = run { feed = alerts.api.sharedActivity() }
@@ -93,11 +143,25 @@ import kotlinx.coroutines.flow.first
                     run { alerts.api.followSharedSpace(follow); feed = alerts.api.sharedActivity() }
                 }
                 SettingsRow(stringResource(R.string.shared_activity_all), opensPage = true, onClick = { model.pluginWeb("/notifications") })
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                error?.let { SettingsRow(stringResource(R.string.core_ask_retry), it, onClick = ::refresh) }
+                if (busy && workingId == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                error?.let {
+                    Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+                        SettingsRow(stringResource(R.string.journey_refresh), it, enabled = !busy, onClick = ::refresh)
+                    }
+                }
+                if (current != null) {
+                    val unread = current.notifications.count { !it.read }
+                    SettingsRow(stringResource(R.string.journey_refresh),
+                        if (current.notifications.isEmpty()) null else stringResource(R.string.journey_scope) + " · " + unread,
+                        enabled = !busy, onClick = ::refresh)
+                    if (current.notifications.isNotEmpty()) {
+                        FilterOptions(filter) { filter = it }
+                        if (visible.isEmpty()) SettingsRow(stringResource(R.string.journey_none))
+                    }
+                }
                 if (current != null && current.notifications.isEmpty()) SettingsRow(stringResource(R.string.shared_activity_empty))
             }
-            items(feed?.notifications.orEmpty(), key = { it.id }) { event ->
+            items(visible, key = { it.id }) { event ->
                 val title = when (event.kind) {
                     "space_joined" -> R.string.shared_activity_joined
                     "note_shared" -> R.string.shared_activity_shared
@@ -105,19 +169,40 @@ import kotlinx.coroutines.flow.first
                     else -> R.string.shared_activity_title
                 }
                 val status = stringResource(if (event.read) R.string.shared_activity_read else R.string.shared_activity_unread)
-                SettingsRow(stringResource(title), listOf(event.workspaceName, noteTime(event.createdAt), status).filter(String::isNotBlank).joinToString(" · "), enabled = !busy, onClick = {
-                    run {
-                        alerts.api.readSharedEvent(event)
-                        feed = alerts.api.sharedActivity()
-                        event.noteId?.let { id ->
-                            if (feed?.notifications?.any { it.id == event.id } == true) {
-                                if (model.repository.observe(id).first() == null) model.synchronize().join()
-                                if (model.repository.observe(id).first() != null) openNote(id)
-                                else feedback.show(context.getString(R.string.settings_this_note_is_no_longer_available))
+                val time = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.MEDIUM).format(Date(event.createdAt))
+                val details = listOf(event.workspaceName, time, if(event.read) status else "● $status").filter(String::isNotBlank).joinToString(" · ")
+                val label = stringResource(title)
+                val color = if (event.read) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant
+                Column(Modifier.fillMaxWidth().background(color)) {
+                    SettingsRow(label, details, enabled = !busy, onClick = {
+                        run(event.id) {
+                            if (!event.read) alerts.api.readSharedEvent(event)
+                            feed = alerts.api.sharedActivity()
+                            event.noteId?.let { id ->
+                                if (feed?.notifications?.any { it.id == event.id } == true) {
+                                    if (model.repository.observe(id).first() == null) model.synchronize().join()
+                                    if (model.repository.observe(id).first() != null) openNote(id)
+                                    else feedback.show(context.getString(R.string.settings_this_note_is_no_longer_available))
+                                }
                             }
                         }
+                    })
+                    if (workingId == event.id) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    else if (!event.read) {
+                        val mark = stringResource(R.string.journey_mark)
+                        TextButton(
+                            enabled = !busy,
+                            modifier = Modifier.padding(horizontal = SpuntoSpacing.s12).heightIn(min = 48.dp)
+                                .semantics { contentDescription = "$mark · $label · $details" },
+                            onClick = {
+                                run(event.id) {
+                                    alerts.api.readSharedEvent(event)
+                                    feed = alerts.api.sharedActivity()
+                                }
+                            }
+                        ) { Text(mark) }
                     }
-                })
+                }
             }
         }
     }

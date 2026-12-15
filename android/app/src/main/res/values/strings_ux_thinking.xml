@@ -1,0 +1,22 @@
+<resources>
+    <string name="thinking_desk_search">Search loaded desks</string>
+    <string name="thinking_desk_alpha">Sort A–Z</string>
+    <string name="thinking_desk_empty">No loaded desk matches. Try fewer words.</string>
+    <string name="thinking_clear">Clear search</string>
+    <string name="thinking_refresh">Refresh</string>
+    <string name="thinking_reuse">Reuse message</string>
+    <string name="thinking_copy">Copy message</string>
+    <string name="thinking_failed">Copy failed</string>
+    <string name="thinking_top">Start of conversation</string>
+    <string name="thinking_turn">Message %1$d</string>
+    <string name="thinking_locked">Start a new conversation to change the model.</string>
+    <string name="thinking_external">External</string>
+    <string name="thinking_over">Characters over the limit: %1$d</string>
+    <string name="thinking_reset">Clear filters</string>
+    <string name="thinking_filters">Filters</string>
+    <string name="thinking_page">Page %1$d</string>
+    <string name="thinking_previous">Previous page</string>
+    <string name="thinking_results">Results on this page: %1$d</string>
+    <string name="thinking_applied">Showing results for “%1$s”</string>
+    <string name="thinking_wording">Write manually</string>
+</resources>

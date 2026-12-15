@@ -593,3 +593,36 @@ it("filters disabled plugins by description without changing any switch", async 
   expect(screen.getByText("Tool 14")).toBeTruthy();
   expect(api.enablePlugin).not.toHaveBeenCalled();
 });
+
+it("combines multi-word discovery with scope and state filters without toggling anything", async () => {
+  vi.mocked(api.catalog).mockResolvedValue(
+    catalog([
+      removed,
+      {
+        ...installed,
+        id: "voice-recorder",
+        name: "Café",
+        kind: "device",
+        origin: "operator",
+      },
+    ]),
+  );
+  renderPage("plugins");
+  await screen.findByText("Café");
+  const find = screen.getByRole("searchbox", {
+    name: "Find plugins by name or description",
+  });
+  fireEvent.change(find, { target: { value: "recorder cafe" } });
+  expect(screen.queryByText("Retained demo")).toBeNull();
+  fireEvent.click(screen.getByText("Filters"));
+  fireEvent.change(screen.getByLabelText("Plugin type"), {
+    target: { value: "device" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Off 1" }));
+  expect(screen.getByText("Café")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "On 0" }));
+  expect(screen.getByText("No matching plugins.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(screen.getByText("Retained demo")).toBeTruthy();
+  expect(api.enablePlugin).not.toHaveBeenCalled();
+});

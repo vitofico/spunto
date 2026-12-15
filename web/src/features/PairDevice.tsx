@@ -51,6 +51,8 @@ export function PairDevice() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copyStatus, setCopyStatus] = useState("");
+  const [concealed, conceal] = useState(false);
+  const [copying, setCopying] = useState(false);
   const [now, setNow] = useState(Date.now);
   const generation = useRef(0);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -71,6 +73,8 @@ export function PairDevice() {
     setPending(true);
     setError(null);
     setCopyStatus("");
+    setCopying(false);
+    conceal(false);
     try {
       const code = await api.createPairing();
       if (current !== generation.current) return;
@@ -102,7 +106,7 @@ export function PairDevice() {
           ? t("pairdevice.creating_code")
           : t("pairdevice.pair_an_android_device")}
       </button>
-      {error && <p role="alert">{error}</p>}
+      {error && !pairing && <p role="alert">{error}</p>}
       {pairing && (
         <Dialog
           title={t("pairdevice.pair_an_android_device")}
@@ -112,26 +116,51 @@ export function PairDevice() {
         >
           {expired ? (
             <>
-              <p>{t("pairdevice.this_pairing_code_expired")}</p>
+              <p role="status">{t("pairdevice.this_pairing_code_expired")}</p>
+              {error && (
+                <p role="alert" className="error">
+                  {error}
+                </p>
+              )}
               <button onClick={() => void create()} disabled={pending}>
-                {t("pairdevice.create_a_new_code")}
+                {pending
+                  ? t("pairdevice.creating_code")
+                  : t("pairdevice.create_a_new_code")}
               </button>
             </>
           ) : (
             <>
               <p>{t("pairdevice.open_spunto_on_your_phone_and_choose_scan")}</p>
-              <PairingQR payload={payload} />
-              <p>{t("pairdevice.connection", { url: pairing.public_url })}</p>
+              <p className="muted">{t("journey.private")}</p>
+              {concealed ? (
+                <button onClick={() => conceal(false)}>
+                  {t("journey.showqr")}
+                </button>
+              ) : (
+                <PairingQR payload={payload} />
+              )}
+              <p style={{ overflowWrap: "anywhere" }}>
+                {t("pairdevice.connection", { url: pairing.public_url })}
+              </p>
               <p>{t("pairdevice.expiry", { count: minutes })}</p>
+              <p>{t("journey.manual")}</p>
               <button
+                disabled={copying}
                 onClick={async () => {
                   if (Date.parse(pairing.expires_at) <= Date.now()) {
                     setNow(Date.now());
                     return;
                   }
+                  const current = generation.current;
+                  setCopying(true);
+                  setCopyStatus("");
+                  const copied = await copyText(payload);
+                  if (current !== generation.current) return;
+                  setCopying(false);
+                  conceal(copied);
                   setCopyStatus(
-                    (await copyText(payload))
-                      ? t("pairdevice.copied")
+                    copied
+                      ? t("pairdevice.copied") + " " + t("journey.paste")
                       : t("pairdevice.copy_failed_scan_the_code_instead"),
                   );
                 }}

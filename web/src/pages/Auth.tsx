@@ -37,9 +37,22 @@ export default function AuthPage({
   const [waitUntil, setWaitUntil] = useState(0);
   const [now, setNow] = useState(Date.now);
   const passwordField = useRef<HTMLInputElement>(null);
+  const confirmationField = useRef<HTMLInputElement>(null);
+  const [revealed, reveal] = useState(false);
+  useEffect(() => {
+    const hide = () => reveal(false);
+    document.addEventListener("visibilitychange", hide);
+    window.addEventListener("pagehide", hide);
+    return () => {
+      document.removeEventListener("visibilitychange", hide);
+      window.removeEventListener("pagehide", hide);
+    };
+  }, []);
   const codeField = useRef<HTMLInputElement>(null);
   // The field the last error is about, marked invalid and focused to retype.
-  const [invalid, setInvalid] = useState<"code" | "password" | null>(null);
+  const [invalid, setInvalid] = useState<
+    "code" | "password" | "confirmation" | null
+  >(null);
   const waiting = Math.ceil((waitUntil - now) / 1000);
   useEffect(() => {
     if (waitUntil <= Date.now()) return;
@@ -99,16 +112,25 @@ export default function AuthPage({
   return (
     <main className="auth">
       <form
+        aria-busy={busy}
+        onChange={() => {
+          if (waiting <= 0) {
+            setInvalid(null);
+            setError(null);
+          }
+        }}
         onSubmit={async (event) => {
           event.preventDefault();
-          if (!passwordEnabled || waiting > 0) return;
+          if (busy || !passwordEnabled || waiting > 0) return;
+          reveal(false);
           setError(null);
           setInvalid(null);
           if (registering && password !== confirmation) {
             setError(
               new LocalizedError("accountpanel.the_passwords_do_not_match"),
             );
-            setInvalid("password");
+            setInvalid("confirmation");
+            confirmationField.current?.focus();
             return;
           }
           if (new TextEncoder().encode(password).length > 1024) {
@@ -118,6 +140,7 @@ export default function AuthPage({
               ),
             );
             setInvalid("password");
+            passwordField.current?.focus();
             return;
           }
           setBusy(true);
@@ -181,6 +204,9 @@ export default function AuthPage({
                 ? t("auth.sign_in_to_spunto")
                 : t("auth.unlock_your_spunto")}
         </h1>
+        <p dir="ltr" className="muted" style={{ overflowWrap: "anywhere" }}>
+          {window.location.origin}
+        </p>
         {!setup && !options && !optionsError && (
           <p role="status">{t("auth.loading_sign_in_options")}</p>
         )}
@@ -202,7 +228,11 @@ export default function AuthPage({
             <label>
               {t("auth.setup_code")}
               <input
+                disabled={busy}
                 ref={codeField}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 className="field"
                 aria-invalid={invalid === "code" || undefined}
                 aria-describedby="auth-message"
@@ -237,6 +267,7 @@ export default function AuthPage({
               <label>
                 {t("accountpanel.username_2")}
                 <input
+                  disabled={busy}
                   className="field"
                   value={username}
                   onChange={(event) => setUsername(event.target.value)}
@@ -261,9 +292,13 @@ export default function AuthPage({
                 ? t("auth.choose_your_password")
                 : t("profilepanel.password")}
               <input
+                disabled={busy}
                 ref={passwordField}
                 className="field"
-                type="password"
+                type={revealed ? "text" : "password"}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 aria-invalid={invalid === "password" || undefined}
                 aria-describedby="auth-message"
                 value={password}
@@ -281,8 +316,15 @@ export default function AuthPage({
               <label>
                 {t("auth.confirm_password")}
                 <input
+                  disabled={busy}
                   className="field"
-                  type="password"
+                  type={revealed ? "text" : "password"}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  ref={confirmationField}
+                  aria-invalid={invalid === "confirmation" || undefined}
+                  aria-describedby="auth-message"
                   value={confirmation}
                   onChange={(event) => setConfirmation(event.target.value)}
                   autoComplete="new-password"
@@ -292,11 +334,27 @@ export default function AuthPage({
                 />
               </label>
             )}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => reveal(!revealed)}
+              style={{
+                alignSelf: "start",
+                minHeight: 44,
+                marginBlock: "calc(-1 * var(--s-8))",
+              }}
+            >
+              {revealed ? t("journey.hide") : t("journey.show")}
+            </button>
             {/* Always rendered, so a message never pushes the button down. */}
             <p id="auth-message" className="error auth-message" role="alert">
               {message}
             </p>
-            <button className="button primary" disabled={busy || waiting > 0}>
+            <button
+              aria-live="polite"
+              className="button primary"
+              disabled={busy || waiting > 0}
+            >
               {busy
                 ? t("auth.signing_in")
                 : setup
@@ -310,8 +368,9 @@ export default function AuthPage({
         {oidc && (
           <a
             className={passwordEnabled ? "button" : "button primary"}
-            href="/api/v1/auth/oidc/start"
-            onClick={startSSO}
+            href={busy ? undefined : "/api/v1/auth/oidc/start"}
+            aria-disabled={busy}
+            onClick={busy ? undefined : startSSO}
           >
             {options?.label
               ? t("auth.continue_with_value1", { value1: options.label })
@@ -322,8 +381,11 @@ export default function AuthPage({
           <button
             type="button"
             className="button"
+            disabled={busy}
             onClick={() => {
               setRegister(!registering);
+              reveal(false);
+              setInvalid(null);
               setPassword("");
               setConfirmation("");
               setError(null);

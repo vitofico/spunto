@@ -434,3 +434,33 @@ it("unmounts active generation when the composer becomes private", async () => {
   expect(request).toHaveBeenCalledTimes(2);
   expect(screen.queryByRole("dialog")).toBeNull();
 });
+it("keeps image descriptions and captions while revising a preview without re-submission", async () => {
+  render(wrap(<Composer />));
+  await preview();
+  expect(screen.getByText("Image description · cloud · ocean")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Caption"), {
+    target: { value: "A calm morning" },
+  });
+  expect(screen.getByText("A calm morning")).toBeTruthy();
+  fireEvent.click(button("Discard image and edit description"));
+  expect(input().value.trim()).toBe("a blue sailboat");
+  expect(release).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(upload).not.toHaveBeenCalled();
+  await generate();
+  await screen.findByRole("img", { name: "Generated image preview" });
+  expect(screen.getByDisplayValue("A calm morning")).toBeTruthy();
+});
+it("offers an example only when blank and reports exact Unicode overage", async () => {
+  render(wrap(<Composer />));
+  await open();
+  fireEvent.click(button("Use example"));
+  expect(input().value).toContain("lighthouse");
+  expect(screen.queryByRole("button", { name: "Use example" })).toBeNull();
+  fireEvent.change(input(), { target: { value: "🌗".repeat(4001) } });
+  expect(button("Create image").disabled).toBe(true);
+  expect(screen.getByRole("alert").textContent).toContain(
+    "Characters over limit: 1",
+  );
+  expect(request).toHaveBeenCalledTimes(1);
+});

@@ -1,0 +1,53 @@
+.tools,
+.options,
+.meta {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8) var(--s-16);
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.tools {
+  justify-content: space-between;
+}
+.filter summary {
+  cursor: pointer;
+  padding-block: var(--s-12);
+}
+.options {
+  margin-bottom: var(--s-12);
+}
+.options select {
+  width: auto;
+  max-width: 100%;
+}
+.options label {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  min-height: 48px;
+}
+.event {
+  border-block-start: 1px solid var(--rule);
+  padding-block: var(--s-12);
+}
+.event button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  min-height: 44px;
+}
+.meta {
+  margin-block-start: var(--s-8);
+  font: var(--t-meta) var(--f-sans);
+}
+.meta strong {
+  color: var(--accent);
+}
+.meta button {
+  margin-inline-start: auto;
+}
+
+.event[data-unread] > button {
+  font-weight: 600;
+}

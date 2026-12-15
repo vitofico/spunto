@@ -1,0 +1,21 @@
+<resources>
+    <string name="journey_topics">Rubriques</string>
+    <string name="journey_show">Afficher le mot de passe</string>
+    <string name="journey_hide">Masquer le mot de passe</string>
+    <string name="journey_private">Garde ce code secret. Utilise-le uniquement sur ton téléphone.</string>
+    <string name="journey_scan">Sur le web, ouvre Paramètres → Appareils → Associer un appareil Android.</string>
+    <string name="journey_received">Code reçu. Vérifie l’adresse du serveur avant l’association.</string>
+    <string name="journey_clear">Effacer le code</string>
+    <string name="journey_filter">Filtrer l’activité</string>
+    <string name="journey_refresh">Actualiser</string>
+    <string name="journey_all">Tous les événements</string>
+    <string name="journey_shared">Notes partagées</string>
+    <string name="journey_created">Nouvelles notes</string>
+    <string name="journey_joined">Invitations à des espaces</string>
+    <string name="journey_unread">Non lues uniquement</string>
+    <string name="journey_first">Non lues en premier</string>
+    <string name="journey_mark">Marquer comme lu</string>
+    <string name="journey_scope">Non lues parmi les activités chargées</string>
+    <string name="journey_none">Aucun résultat dans les activités chargées.</string>
+    <string name="journey_reset">Effacer les filtres</string>
+</resources>

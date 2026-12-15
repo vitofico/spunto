@@ -373,6 +373,25 @@
   white-space: pre-line;
 }
 
+.messageActions {
+  color: var(--ink-2);
+  margin-block: calc(-1 * var(--s-12)) var(--s-8);
+  text-align: end;
+  font-size: var(--t-ui-size);
+}
+.messageActions summary {
+  cursor: pointer;
+  width: fit-content;
+  margin-inline-start: auto;
+  padding-block: var(--s-12);
+}
+.messageActions button {
+  min-height: 44px;
+  margin-inline-start: var(--s-8);
+}
+.messageActions span {
+  display: block;
+}
 .sources {
   width: fit-content;
   max-width: 100%;

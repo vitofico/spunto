@@ -1,0 +1,36 @@
+<resources>
+    <string name="fmt_format">Text formatieren</string>
+    <string name="fmt_bold">Fett</string>
+    <string name="fmt_italic">Kursiv</string>
+    <string name="fmt_code">Inline-Code</string>
+    <string name="fmt_fence">Codeblock</string>
+    <string name="fmt_heading">Überschrift</string>
+    <string name="fmt_subheading">Unterüberschrift</string>
+    <string name="fmt_quote">Zitat</string>
+    <string name="fmt_plain">Präfix entfernen</string>
+    <string name="fmt_bullets">Aufzählung</string>
+    <string name="fmt_numbers">Nummerierte Liste</string>
+    <string name="fmt_tasks">Checkliste</string>
+    <string name="fmt_toggle">Aufgaben umschalten</string>
+    <string name="fmt_date">Datum einfügen</string>
+    <string name="fmt_time">Uhrzeit einfügen</string>
+    <string name="fmt_selection">Auswahl</string>
+    <string name="fmt_draft">Gesamter Entwurf</string>
+    <string name="fmt_chars">Zeichen</string>
+    <string name="fmt_words">Wörter</string>
+    <string name="fmt_saved">Vorlage auf diesem Gerät gespeichert.</string>
+    <string name="fmt_duplicate">Vorlage bereits gespeichert.</string>
+    <string name="fmt_find">Vorlage suchen</string>
+    <string name="fmt_reset">Keine Treffer · Alle anzeigen</string>
+    <string name="fmt_confirm">Entfernen bestätigen</string>
+    <string name="fmt_preview">Vorschau</string>
+    <string name="fmt_excess">Zeichen über dem Limit</string>
+    <string name="fmt_remaining">Zeichen übrig</string>
+    <string name="fmt_original">Originaltext</string>
+    <string name="fmt_edit_prompt">Bild verwerfen und Beschreibung bearbeiten</string>
+    <string name="fmt_example">Beispiel übernehmen</string>
+    <string name="fmt_sample">Eine Bleistiftzeichnung von einem Leuchtturm an einer Felsküste</string>
+    <string name="fmt_select">Wähle zuerst Text aus.</string>
+    <string name="fmt_rest">Andere Werkzeuge</string>
+    <string name="fmt_none">Der Entwurfstext wird nicht gesendet.</string>
+</resources>

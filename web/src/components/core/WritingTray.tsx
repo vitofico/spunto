@@ -350,6 +350,12 @@ function WritingTray({
       writingReplacement(job.target, current.text) !== null
     );
   }
+  const remaining =
+    stage.kind === "prompt"
+      ? (stage.job.action === "translate" ? 80 : 500) -
+        Array.from(stage.job.instruction ?? "").length
+      : 0;
+  const caret = snapshot.start === snapshot.end;
   const sourceAvailable = !job || canSend(snapshot, job);
   function retry(job: WritingJob) {
     if (editor.current && canSend(readEditor(editor.current), job))
@@ -418,6 +424,24 @@ function WritingTray({
                     ? t("writing.disclosure_host", { host })
                     : t("writing.disclosure")}
                 </p>
+                {caret && (
+                  <p className="muted">
+                    {t("writing.help")} · {t("fmt.none")}
+                  </p>
+                )}
+                {snapshot.text && (
+                  <p className="muted">
+                    {caret
+                      ? t("fmt.rest") + " · " + t("fmt.draft")
+                      : t("fmt.selection")}{" "}
+                    · {t("fmt.chars")}:{" "}
+                    {
+                      Array.from(writingTarget(snapshot, "polish").source)
+                        .length
+                    }{" "}
+                    / 2500
+                  </p>
+                )}
                 <div className={styles.actions}>
                   {actions.map(({ id, icon, label }) => (
                     <button
@@ -451,7 +475,7 @@ function WritingTray({
                       ) : (
                         <Icon name={icon} />
                       )}
-                      <span className={styles.tooltip} aria-hidden="true">
+                      <span className={styles.actionLabel} aria-hidden="true">
                         {t(label)}
                       </span>
                     </button>
@@ -503,9 +527,18 @@ function WritingTray({
             <form
               onSubmit={(event) => {
                 event.preventDefault();
-                if (stage.job.instruction?.trim()) retry(stage.job);
+                if (
+                  remaining >= 0 &&
+                  enabled &&
+                  online &&
+                  stage.job.instruction?.trim()
+                )
+                  retry(stage.job);
               }}
             >
+              {stage.job.action === "write" && !stage.job.target.source && (
+                <p className="muted">{t("fmt.none")}</p>
+              )}
               <label className={styles.prompt}>
                 {t(
                   stage.job.action === "translate"
@@ -515,20 +548,25 @@ function WritingTray({
                 <input
                   ref={prompt}
                   className="field"
+                  aria-invalid={remaining < 0 || undefined}
+                  aria-describedby={id + "-remaining"}
                   value={stage.job.instruction}
                   onChange={(event) => {
                     const instruction = event.target.value;
-                    if (
-                      [...instruction].length <=
-                      (stage.job.action === "translate" ? 80 : 500)
-                    )
-                      setStage({
-                        kind: "prompt",
-                        job: { ...stage.job, instruction },
-                      });
+                    setStage({
+                      kind: "prompt",
+                      job: { ...stage.job, instruction },
+                    });
                   }}
                 />
               </label>
+              <small
+                id={id + "-remaining"}
+                className={remaining < 0 ? "error" : "muted"}
+              >
+                {t(remaining < 0 ? "fmt.excess" : "fmt.remaining")}:{" "}
+                {Math.abs(remaining)}
+              </small>
               {!sourceAvailable && <p>{t("writing.reselect")}</p>}
               <div className={styles.buttons}>
                 <button
@@ -548,6 +586,7 @@ function WritingTray({
                     !enabled ||
                     !online ||
                     !sourceAvailable ||
+                    remaining < 0 ||
                     !stage.job.instruction?.trim()
                   }
                 >
@@ -567,6 +606,16 @@ function WritingTray({
           {stage.kind === "ready" && (
             <>
               <div className={styles.preview}>{stage.text}</div>
+              {stage.target.source && (
+                <details>
+                  <summary className="button">
+                    {t("fmt.original")} · {t("fmt.chars")}:{" "}
+                    {Array.from(stage.target.source).length} →{" "}
+                    {Array.from(stage.text).length}
+                  </summary>
+                  <div className={styles.preview}>{stage.target.source}</div>
+                </details>
+              )}
               {stage.target.source && (
                 <details>
                   <summary className="button">{t("writing.changes")}</summary>

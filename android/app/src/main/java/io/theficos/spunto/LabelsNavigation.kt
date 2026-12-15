@@ -74,13 +74,26 @@ internal fun localizedViewTitle(context:Context,view:SheetView,manifest:JsonObje
 }
 
 /** Counts are authoritative Room distinct-note counts, never sums of child rows. */
-fun labelSheetRows(labels:List<LabelCount>,query:String,selectedKey:String?):List<LabelTreeRow> {
+fun labelSheetRows(labels:List<LabelCount>,query:String,selectedKey:String?,popular:Boolean=false):List<LabelTreeRow> {
  val valid=labels.filter {it.count>=0 && runCatching {labelKey(it.path)==it.key}.getOrDefault(false)}.distinctBy {it.key}.sortedWith {a,b ->compareLabelKeys(a.key,b.key)}
  val parents=valid.mapNotNull {it.key.substringBeforeLast('/',"").takeIf {parent ->parent.isNotEmpty()}}.toSet()
- val needle=fold(query.trim().removePrefix("#"))
- val matches=valid.filter {needle.isEmpty() || fold(it.path).contains(needle)}.map {it.key}.toSet()
- val shown=if(needle.isEmpty()) matches else matches.flatMap {key ->val parts=key.split('/');parts.indices.map {parts.take(it+1).joinToString("/")}}.toSet()
- return valid.filter {it.key in shown}.map {row ->LabelTreeRow(row.key,row.path,row.count,row.path.count {it=='/'},row.key==selectedKey,row.key in parents)}
+ val terms=fold(query.trim().removePrefix("#")).split(Regex("\\s+")).filter(String::isNotBlank)
+ val matches=if(terms.isEmpty()) valid else valid.filter {label ->
+  val path=fold(label.path)
+  terms.all {term -> path.contains(term)}
+ }
+ val shown=when {
+  popular -> matches.sortedByDescending {it.count}
+  terms.isEmpty() -> valid
+  else -> {
+   val context=matches.flatMap {label ->
+    val parts=label.key.split('/')
+    parts.indices.map {parts.take(it+1).joinToString("/")}
+   }.toSet()
+   valid.filter {it.key in context}
+  }
+ }
+ return shown.map {row ->LabelTreeRow(row.key,row.path,row.count,row.path.count {it=='/'},row.key==selectedKey,row.key in parents)}
 }
 private fun compareLabelKeys(left:String,right:String):Int {
  var a=0;var b=0

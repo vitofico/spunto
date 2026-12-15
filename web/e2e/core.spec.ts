@@ -995,3 +995,29 @@ test("About opens bundled licensing and privacy documents without an additional 
   );
   await expect(page.locator(".legal-text").last()).toContainText("Spunto");
 });
+
+test("label navigation keeps a path searchable even with little vertical room", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1100, height: 540 });
+  await fixture(page);
+  await page.goto("/");
+  const tree = page.locator(".label-tree");
+  const field = tree.getByRole("searchbox", { name: "Find a label" });
+  await field.fill("#SPUN proj");
+  await expect(tree.getByRole("link")).toHaveCount(1);
+  await tree.getByRole("checkbox", { name: "Most notes first" }).check();
+  await expect(tree.getByText("project/spunto")).toBeVisible();
+  await field.fill("missing");
+  await expect(tree.getByRole("status")).toHaveText("No matching labels");
+  await tree.getByRole("button", { name: "Clear label search" }).click();
+  await expect(field).toBeFocused();
+  await expect(tree.getByRole("link")).toHaveCount(2);
+  await tree.getByText("project/spunto").click();
+  await expect(page).toHaveURL(/\/l\/project\/spunto$/);
+  await page.goto("/l/project%2Fspunto");
+  await expect(tree.locator('a[aria-current="page"]')).toHaveAttribute(
+    "href",
+    "/l/project/spunto",
+  );
+});

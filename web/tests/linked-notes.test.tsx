@@ -124,4 +124,22 @@ it("shows the first five and the rest on request", async () => {
   expect(screen.queryByRole("link", { name: /Note 6/ })).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Show all 7" }));
   expect(await screen.findByRole("link", { name: /Note 7/ })).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Show less" }));
+  expect(screen.queryByRole("link", { name: /Note 7/ })).toBeNull();
+});
+
+it("can reveal a later destination when the first five are no longer available and keeps the reference count stable", async () => {
+  serve(note(6));
+  show(
+    note(9, {
+      html: [1, 2, 3, 4, 5, 6]
+        .map((n) => `<a href="/n/${id(n)}">x</a>`)
+        .join(" "),
+    }),
+  );
+  await screen.findByText("Note unavailable");
+  expect(screen.getByRole("heading", { level: 3 }).textContent).toContain("6");
+  await userEvent.click(screen.getByRole("button", { name: "Show all 6" }));
+  expect(await screen.findByRole("link", { name: /Note 6/ })).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 3 }).textContent).toContain("6");
 });

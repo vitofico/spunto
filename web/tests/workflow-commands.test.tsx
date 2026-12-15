@@ -1060,3 +1060,88 @@ it("applies only the selected tidy hunks against the reviewed version", async ()
     ),
   );
 });
+
+it("keeps oversized decision drafts intact and lets the owner skip assistance", async () => {
+  client.setQueryDefaults(["manifest"], { refetchOnMount: false });
+  manifest(
+    {
+      id: "decision-journal",
+      version: "1.1.0",
+      origin: "bundled",
+      creates: "owner",
+    },
+    { id: "note-assist", version: "1.0.0", origin: "bundled" },
+  );
+  const assist = vi.spyOn(api, "request");
+  const command = vi
+    .spyOn(api, "command")
+    .mockResolvedValue({ type: "text", text: "No decisions" });
+  render(wrap(<DecisionManager />));
+  const field = screen.getByLabelText(
+    "What did you decide?",
+  ) as HTMLInputElement;
+  const manual = screen.getByRole("button", {
+    name: "Write manually",
+  }) as HTMLButtonElement;
+  fireEvent.change(field, { target: { value: "   " } });
+  expect(manual.disabled).toBe(true);
+  fireEvent.change(field, { target: { value: "💡".repeat(501) } });
+  expect(field.value).toBe("💡".repeat(501));
+  expect(manual.disabled).toBe(true);
+  fireEvent.change(field, { target: { value: "💡".repeat(500) } });
+  expect(manual.disabled).toBe(false);
+  fireEvent.click(manual);
+  await waitFor(() =>
+    expect(command).toHaveBeenCalledWith(
+      "decision-journal",
+      "record-decision",
+      {},
+    ),
+  );
+  expect(assist).not.toHaveBeenCalled();
+});
+
+it("walks decision pages one at a time and clears the cursor with all active filters", async () => {
+  client.setQueryDefaults(["manifest"], { refetchOnMount: false });
+  manifest({
+    id: "decision-journal",
+    version: "1.1.0",
+    origin: "bundled",
+    creates: "owner",
+  });
+  const command = vi
+    .spyOn(api, "command")
+    .mockImplementation(async (_plugin, _action, args) => {
+      const page = Number(args?.cursor ?? 1);
+      return [
+        { type: "notes", items: [{ id: "decision-" + page, reason: "Open" }] },
+        {
+          type: "command",
+          id: "journal",
+          title: "More decisions",
+          args: { cursor: String(page + 1) },
+        },
+      ];
+    });
+  vi.spyOn(api, "note").mockImplementation(
+    async (id) => ({ id, title: "Review " + id }) as never,
+  );
+  render(wrap(<DecisionManager />));
+  await screen.findByText("Review decision-1");
+  const search = screen.getByLabelText("Search decisions") as HTMLInputElement;
+  fireEvent.change(search, { target: { value: "project" } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  await screen.findByText("Review decision-1");
+  fireEvent.change(search, { target: { value: "budget" } });
+  expect(screen.getByText("Showing results for “project”")).toBeTruthy();
+  for (const n of [2, 3]) {
+    fireEvent.click(screen.getByRole("button", { name: "More decisions" }));
+    await screen.findByText("Review decision-" + n);
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
+  await screen.findByText("Review decision-2");
+  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  await screen.findByText("Review decision-1");
+  expect(search.value).toBe("");
+  expect(command.mock.calls.at(-1)?.[2]).toEqual({ manager: true });
+});

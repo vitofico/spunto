@@ -1,0 +1,32 @@
+<resources>
+    <string name="uxsettings_attention">Da controllare</string>
+    <string name="uxsettings_off">Disattivati</string>
+    <string name="uxsettings_filters">Filtri</string>
+    <string name="uxsettings_reset">Azzera filtri</string>
+    <string name="uxsettings_category">Categoria</string>
+    <string name="uxsettings_scope">Tipo di plugin</string>
+    <string name="uxsettings_all">Tutti</string>
+    <string name="uxsettings_network">Accesso alla rete</string>
+    <string name="uxsettings_operator">Di terze parti</string>
+    <string name="uxsettings_alpha">Ordina per nome</string>
+    <string name="uxsettings_results">Risultati</string>
+    <string name="uxsettings_find_theme">Cerca un tema</string>
+    <string name="uxsettings_no_match">Nessun risultato</string>
+    <string name="uxsettings_clear">Cancella</string>
+    <string name="uxsettings_palette">Usa il tema predefinito</string>
+    <string name="uxsettings_preview">Anteprima di lettura</string>
+    <string name="uxsettings_reset_font">Ripristina carattere e dimensione</string>
+    <string name="uxsettings_model">Cerca modello o fornitore</string>
+    <string name="uxsettings_options">Modelli disponibili</string>
+    <string name="uxsettings_changes">Modifiche non salvate</string>
+    <string name="uxsettings_was">Prima</string>
+    <string name="uxsettings_undo">Annulla modifica</string>
+    <string name="uxsettings_revert">Annulla tutte le modifiche</string>
+    <string name="uxsettings_copy_version">Copia versione</string>
+    <string name="uxsettings_copy_url">Copia link al codice</string>
+    <string name="uxsettings_copied">Copiato</string>
+    <string name="uxsettings_copy_error">Copia non riuscita</string>
+    <string name="uxsettings_find_document">Cerca nel documento</string>
+    <string name="uxsettings_previous">Risultato precedente</string>
+    <string name="uxsettings_next">Risultato successivo</string>
+</resources>

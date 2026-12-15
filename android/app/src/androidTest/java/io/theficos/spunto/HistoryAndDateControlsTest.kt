@@ -45,7 +45,13 @@ class HistoryAndDateControlsTest {
   compose.onNodeWithText("Showing history saved on this phone.").assertIsDisplayed();compose.onNodeWithText("Finish editing before restoring a version.").assertIsDisplayed()
   compose.onNode(hasClickAction() and hasText("Version 2",substring=true)).assertTextContains("Restored",substring=true).performClick()
   compose.onNodeWithText("Restore this version").assertIsNotEnabled();compose.runOnIdle {editing=false}
-  compose.onNodeWithText("Restore this version").performClick();compose.runOnIdle {assertEquals(revision,restored)}
+  compose.onNodeWithText("Restore this version").performClick()
+  compose.runOnIdle {assertNull(restored)}
+  compose.onNodeWithText("Cancel").performClick()
+  compose.runOnIdle {assertNull(restored)}
+  compose.onNodeWithText("Restore this version").performClick()
+  compose.onNodeWithText("Restore").performClick()
+  compose.runOnIdle {assertEquals(revision,restored)}
  }
  @Test fun dateFilterSheetPreventsReversedRangesAndKeepsClearExplicit() {
   var from by mutableStateOf("2026-10-15");var to by mutableStateOf("2026-10-14")
@@ -79,6 +85,7 @@ class HistoryAndDateControlsTest {
    compose.onNodeWithText("History").performSemanticsAction(SemanticsActions.OnClick)
    compose.onNode(hasClickAction() and hasText(a,substring=true)).performScrollTo().performClick()
    compose.onNodeWithText("Restore this version").performScrollTo().performClick()
+   compose.onNodeWithText("Restore").performClick()
    compose.waitUntil(10_000) {runBlocking {repository.dao.get(id)?.body==a} && compose.onAllNodesWithText("Restore this version").fetchSemanticsNodes().isEmpty()}
    compose.onNode(editableNote).performClick()
    compose.waitUntil(10_000) {compose.onAllNodes(hasContentDescription("Note text") and isEnabled()).fetchSemanticsNodes().isNotEmpty()}

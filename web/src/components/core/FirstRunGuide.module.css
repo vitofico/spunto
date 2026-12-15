@@ -40,7 +40,7 @@
 .progress {
   color: var(--ink-3);
   font: var(--t-meta) var(--f-sans);
-  margin: 0 0 var(--s-20);
+  margin: 0;
 }
 .content h1 {
   font: 400 clamp(2rem, 6vw, 3rem) / 1.2 var(--f-serif);
@@ -58,9 +58,8 @@
 .example {
   margin: var(--s-24) 0;
   padding: var(--s-20);
-  border: 1px solid var(--rule);
-  border-radius: var(--r-12);
-  background: var(--raised);
+  border-inline-start: 2px solid var(--rule);
+  padding-block: var(--s-4);
 }
 .example figcaption {
   font: var(--t-meta) var(--f-sans);
@@ -94,4 +93,47 @@
   gap: var(--s-12);
   margin-top: auto;
   padding-top: var(--s-32);
+}
+
+.topics {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--s-8);
+  align-items: center;
+}
+.jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-8);
+  margin-block: var(--s-8);
+}
+.jump [aria-current] {
+  color: var(--accent);
+  border-color: currentColor;
+  font-weight: 600;
+}
+.track {
+  height: 3px;
+  background: var(--rule);
+  margin: var(--s-8) 0 var(--s-20);
+}
+.track > div {
+  height: 100%;
+  background: var(--accent);
+}
+.example span {
+  font-weight: 600;
+}
+@media (max-width: 26rem) {
+  .actions {
+    flex-direction: column-reverse;
+  }
+  .actions button {
+    min-height: 48px;
+    white-space: normal;
+  }
+  .content {
+    padding-top: var(--s-16);
+  }
 }

@@ -1,0 +1,9 @@
+<resources>
+    <string name="nav_clear">Cancella ricerca etichette</string>
+    <string name="nav_popular">Prima le più usate</string>
+    <string name="nav_shown">Etichette mostrate: %1$d</string>
+    <string name="nav_title">Scrivi, leggi e ritrova le note</string>
+    <string name="nav_body">Formatta il testo selezionato, apri una nota in modalità lettura o trova un’etichetta annidata con le parole del percorso. Ordina le etichette per numero di note per ritrovare gli argomenti più frequenti.</string>
+    <string name="nav_fonttitle">Leggi più comodamente</string>
+    <string name="nav_fontbody">In Aspetto puoi vedere un’anteprima dei caratteri e ripristinare insieme le impostazioni di lettura.</string>
+</resources>

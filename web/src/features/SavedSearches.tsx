@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Dialog } from "./Dialog";
+import styles from "./Library.module.css";
 import { Link } from "wouter";
 import { useOwner } from "../lib/query";
 import { t } from "../lib/i18n";
@@ -17,8 +19,25 @@ export function SavedSearches({
   unsupported?: boolean;
 }) {
   const owner = useOwner();
+  const nameInput = useRef<HTMLInputElement>(null);
   const [name, setName] = useState("");
   const [items, setItems] = useState<SavedSearch[]>([]);
+  const [editing, setEditing] = useState<string>();
+  const [removing, setRemoving] = useState<string>();
+  const [filter, setFilter] = useState("");
+  const removal = items.find((item) => item.id === removing);
+  const rename = items.find((item) => item.id === editing);
+  const duplicate = items.some(
+    (item) =>
+      item.id !== editing &&
+      item.name.toLowerCase() === name.trim().toLowerCase(),
+  );
+  const canSave =
+    !!name.trim() &&
+    !duplicate &&
+    (editing
+      ? !!rename && rename.name !== name.trim()
+      : !unsupported && items.length < 30);
   const [error, setError] = useState(false);
   useEffect(() => {
     const read = () => {
@@ -33,92 +52,206 @@ export function SavedSearches({
     return () => window.removeEventListener("storage", read);
   }, [owner]);
   function save(next: SavedSearch[]) {
-    if (!owner) return;
+    if (!owner) return false;
     try {
       localStorage.setItem(searchStorageKey(owner), JSON.stringify(next));
       setItems(next);
       window.dispatchEvent(new Event("spunto:searches"));
       setError(false);
+      return true;
     } catch {
       setError(true);
+      return false;
     }
   }
+  const filtered = [...items]
+    .filter((item) =>
+      [item.name, new URLSearchParams(item.query.slice(8)).get("q") || ""].some(
+        (part) => part.toLowerCase().includes(filter.trim().toLowerCase()),
+      ),
+    )
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned));
   return (
     <details className="search-filter-disclosure">
       <summary className="button">{t("search.saved")}</summary>
-      <p>{t("search.saved_help")}</p>
+      <p>
+        {t("search.saved_help")} <small>{items.length} / 30</small>
+      </p>
+      {items.length >= 30 && !editing && (
+        <p role="status">{t("library.quota")}</p>
+      )}
       {unsupported && <p role="status">{t("search.unsupported")}</p>}
+      {rename && (
+        <p>
+          {t("timeline.rename")} · {rename.name}
+        </p>
+      )}
       <form
         className="row"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!unsupported && name.trim() && items.length < 30) {
-            save([
-              ...items,
-              {
-                id: createIdempotencyKey(),
-                name: name.trim(),
-                query: searchAddress(search),
-                pinned: true,
-              },
-            ]);
+          if (!canSave) return;
+          const next = editing
+            ? items.map((item) =>
+                item.id === editing ? { ...item, name: name.trim() } : item,
+              )
+            : [
+                ...items,
+                {
+                  id: createIdempotencyKey(),
+                  name: name.trim(),
+                  query: searchAddress(search),
+                  pinned: true,
+                },
+              ];
+          if (save(next)) {
             setName("");
+            setEditing(undefined);
+            setFilter("");
           }
         }}
       >
         <input
           className="field"
           aria-label={t("search.saved_name")}
+          ref={nameInput}
+          aria-invalid={duplicate || undefined}
           value={name}
           onChange={(event) => setName(event.target.value)}
           maxLength={80}
         />
-        <button
-          className="button"
-          disabled={unsupported || !name.trim() || items.length >= 30}
-        >
-          {t("search.save_view")}
+        <button className="button" disabled={!canSave}>
+          {t(editing ? "sharednotes.save" : "search.save_view")}
         </button>
+        {editing && (
+          <button
+            className="button"
+            type="button"
+            onClick={() => {
+              setEditing(undefined);
+              setName("");
+            }}
+          >
+            {t("profilepanel.cancel")}
+          </button>
+        )}
       </form>
+      {name.length >= 60 && <small>{name.length} / 80</small>}
+      {duplicate && (
+        <p role="alert" className="error">
+          {t("library.duplicate")}
+        </p>
+      )}
       {error && (
         <p className="error" role="alert">
           {t("search.save_failed")}
         </p>
       )}
-      <ul>
-        {[...items]
-          .sort((a, b) => Number(b.pinned) - Number(a.pinned))
-          .map((item) => (
+      {(items.length > 4 || filter) && (
+        <label>
+          {t("library.filter")}
+          <input
+            type="search"
+            className="field"
+            autoComplete="off"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+        </label>
+      )}
+      {filter && (
+        <small role="status">
+          {filtered.length} / {items.length}
+        </small>
+      )}
+      <ul className={styles.saved}>
+        {filtered.map((item) => {
+          const params = new URLSearchParams(item.query.slice(8));
+          const preview = [
+            params.get("q"),
+            params.get("from") && t("search.from") + " " + params.get("from"),
+            params.get("to") && t("search.to") + " " + params.get("to"),
+            params.get("archived") === "1" && t("search.include_archive"),
+            params.get("sort") === "recent" && t("search.newest_first"),
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          return (
             <li key={item.id}>
               <Link href={item.query}>{item.name}</Link>{" "}
-              <label>
-                <input
-                  type="checkbox"
-                  checked={item.pinned}
-                  onChange={(event) =>
-                    save(
-                      items.map((value) =>
-                        value.id === item.id
-                          ? { ...value, pinned: event.target.checked }
-                          : value,
-                      ),
-                    )
-                  }
-                />
-                {t("search.pin_view")}
-              </label>{" "}
+              <small className={styles.preview} title={preview}>
+                {preview}
+              </small>
+              <div className={styles.actions}>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={item.pinned}
+                    onChange={(event) =>
+                      save(
+                        items.map((value) =>
+                          value.id === item.id
+                            ? { ...value, pinned: event.target.checked }
+                            : value,
+                        ),
+                      )
+                    }
+                  />
+                  {t("search.pin_view")}
+                </label>{" "}
+                <button
+                  className="button"
+                  aria-label={t("timeline.rename") + " · " + item.name}
+                  onClick={() => {
+                    setEditing(item.id);
+                    setName(item.name);
+                    nameInput.current?.focus();
+                    requestAnimationFrame(() => nameInput.current?.select());
+                  }}
+                >
+                  {t("timeline.rename")}
+                </button>
+                <button
+                  className="button"
+                  aria-label={t("search.remove_view", { name: item.name })}
+                  onClick={() => setRemoving(item.id)}
+                >
+                  {t("search.delete_view")}
+                </button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {removal && (
+        <Dialog
+          title={t("library.remove")}
+          onClose={() => setRemoving(undefined)}
+          footer={
+            <>
+              <button onClick={() => setRemoving(undefined)}>
+                {t("profilepanel.cancel")}
+              </button>
               <button
-                className="button"
-                aria-label={t("search.remove_view", { name: item.name })}
-                onClick={() =>
-                  save(items.filter((value) => value.id !== item.id))
-                }
+                onClick={() => {
+                  if (
+                    save(items.filter((item) => item.id !== removing)) &&
+                    editing === removing
+                  ) {
+                    setName("");
+                    setEditing(undefined);
+                  }
+                  setRemoving(undefined);
+                }}
               >
                 {t("search.delete_view")}
               </button>
-            </li>
-          ))}
-      </ul>
+            </>
+          }
+        >
+          <p>{removal.name}</p>
+        </Dialog>
+      )}
     </details>
   );
 }

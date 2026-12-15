@@ -44,7 +44,11 @@ internal fun askModels(response: JsonObject): AskModels? {
         )
         DropdownMenu(expanded && enabled, onDismissRequest = { expanded = false }) {
             models.options.forEach { option ->
-                DropdownMenuItem(text = { Text(option) }, onClick = {
+                DropdownMenuItem(text = { Text(option) }, trailingIcon = {
+                    if (models.leavesNetwork(option.takeUnless { it == models.default })) {
+                        Text(stringResource(R.string.thinking_external), style = MaterialTheme.typography.labelSmall)
+                    }
+                }, onClick = {
                     choose(option.takeUnless { it == models.default })
                     expanded = false
                 })

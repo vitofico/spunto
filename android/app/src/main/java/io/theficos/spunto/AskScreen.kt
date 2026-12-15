@@ -8,6 +8,8 @@ import androidx.compose.runtime.*
 import kotlinx.coroutines.Job
 import kotlinx.serialization.json.*
 import androidx.compose.ui.focus.FocusRequester
+import android.view.KeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.focus.focusRequester
@@ -72,7 +74,9 @@ import io.theficos.spunto.core.design.SpuntoSpacing
 
 @Composable internal fun AskQuestionInput(question:String,enabled:Boolean,online:Boolean,asking:Boolean,onQuestion:(String)->Unit,onAsk:()->Unit,followup:Boolean=false,noteActions:Boolean=false,compact:Boolean=false,limit:Int=500,canSend:Boolean=true,focus:FocusRequester=remember {FocusRequester()}) {
  val context=LocalContext.current
- val questionLength=question.codePointCount(0,question.length)
+ val questionLength=question.trim().let {it.codePointCount(0,it.length)}
+ val counter=if(questionLength>limit) context.getString(R.string.thinking_over,questionLength-limit)
+  else context.getString(if(limit==500) R.string.core_question_characters else R.string.core_ask_message_characters,questionLength)
  val keyboard=LocalSoftwareKeyboardController.current
  Column(verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s12)) {
   if(!compact) Text(context.getString(if(noteActions && followup) R.string.core_ask_continue else if(noteActions) R.string.core_ask_notes else if(followup) R.string.core_ask_followup else R.string.core_find_answer),style=MaterialTheme.typography.headlineSmall)
@@ -92,6 +96,13 @@ import io.theficos.spunto.core.design.SpuntoSpacing
   val fieldDescription=context.getString(if(noteActions) R.string.core_ask_message_notes else R.string.core_question_notes)
   val placeholder=context.getString(if(noteActions && followup) R.string.core_ask_followup_placeholder else if(noteActions) R.string.core_ask_message_placeholder else R.string.core_question_example)
   val sendEnabled=enabled && online && !asking && canSend && question.isNotBlank() && questionLength<=limit
+  val shortcut=Modifier.focusRequester(focus).onPreviewKeyEvent {event ->
+   val key=event.nativeKeyEvent
+   if((key.keyCode==KeyEvent.KEYCODE_ENTER || key.keyCode==KeyEvent.KEYCODE_NUMPAD_ENTER) && (key.isCtrlPressed || key.isMetaPressed)) {
+    if(key.action==KeyEvent.ACTION_DOWN && key.repeatCount==0 && sendEnabled) onAsk()
+    true
+   } else false
+  }
   val sendLabel=context.getString(when {
    asking -> if(noteActions) R.string.core_ask_action_pending else R.string.core_reading_notes
    noteActions || compact -> R.string.core_ask_send_message
@@ -101,14 +112,13 @@ import io.theficos.spunto.core.design.SpuntoSpacing
   if(compact) {
    val colors=MaterialTheme.colorScheme
    var focused by remember {mutableStateOf(false)}
-   val counter=context.getString(if(limit==500) R.string.core_question_characters else R.string.core_ask_message_characters,questionLength)
    Surface(shape=RoundedCornerShape(24.dp),color=colors.surfaceContainerLow,
     border=BorderStroke(if(focused) 2.dp else 1.dp,when {questionLength>limit -> colors.error;focused -> colors.primary;else -> colors.outlineVariant})) {
     Row(Modifier.fillMaxWidth().padding(start=16.dp,end=6.dp,top=4.dp,bottom=4.dp),verticalAlignment=Alignment.Bottom) {
      BasicTextField(value=question,onValueChange=onQuestion,enabled=enabled && !asking,maxLines=4,
       textStyle=MaterialTheme.typography.bodyLarge.copy(color=colors.onSurface),
       cursorBrush=SolidColor(colors.primary),
-      modifier=Modifier.weight(1f).align(Alignment.CenterVertically).focusRequester(focus)
+      modifier=Modifier.weight(1f).align(Alignment.CenterVertically).then(shortcut)
        .onFocusChanged {focused=it.isFocused}.semantics {contentDescription=fieldDescription;if(questionLength>limit) error(counter)}.padding(vertical=8.dp),
       decorationBox={inner ->
        Box {
@@ -119,13 +129,13 @@ import io.theficos.spunto.core.design.SpuntoSpacing
      Button(onClick=onAsk,enabled=sendEnabled,contentPadding=PaddingValues(horizontal=16.dp)) {Text(context.getString(R.string.core_ask_send_message))}
     }
    }
-   if(questionLength>limit-50) Text(counter,
+   if(questionLength>0) Text(counter,
     style=MaterialTheme.typography.labelSmall,color=if(questionLength>limit) colors.error else colors.onSurfaceVariant)
   } else {
-   OutlinedTextField(question,onQuestion,Modifier.fillMaxWidth().focusRequester(focus).semantics {contentDescription=fieldDescription},
+   OutlinedTextField(question,onQuestion,Modifier.fillMaxWidth().then(shortcut).semantics {contentDescription=fieldDescription},
     label={Text(context.getString(if(noteActions) R.string.core_ask_message else R.string.core_your_question))},placeholder={Text(placeholder)},
     minLines=3,maxLines=6,enabled=enabled && !asking,isError=questionLength>limit,
-    supportingText={if(questionLength>limit-50) Text(context.getString(if(limit==500) R.string.core_question_characters else R.string.core_ask_message_characters,questionLength))})
+    supportingText={if(questionLength>0) Text(counter)})
    Button(onClick=onAsk,enabled=sendEnabled,modifier=Modifier.fillMaxWidth()) {Text(sendLabel)}
   }
  }

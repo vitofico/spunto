@@ -314,7 +314,30 @@ it("keeps named searches scoped and reruns the current filters on reopen", async
     expect(new URLSearchParams(location.search).get("q")).toBe("#project/home"),
   );
   expect(new URLSearchParams(location.search).get("from")).toBe("2026-03-04");
-  fireEvent.click(button("Delete saved search Home"));
+  fireEvent.click(button("Rename · Home"));
+  fireEvent.change(screen.getByLabelText("Search name"), {
+    target: { value: "Kitchen" },
+  });
+  fireEvent.click(button("Save"));
+  expect(
+    screen.getByRole("link", { name: "Kitchen" }).getAttribute("href"),
+  ).toContain("archived=1");
+  fireEvent.change(screen.getByLabelText("Search name"), {
+    target: { value: "kitchen" },
+  });
+  expect(button("Save search")).toHaveProperty("disabled", true);
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  fireEvent.click(button("Delete saved search Kitchen"));
+  expect(
+    screen.getByRole("dialog", { name: "Delete this saved search?" }),
+  ).toBeTruthy();
+  fireEvent.click(button("Delete"));
+  expect(screen.queryByText("Kitchen")).toBeNull();
   expect(screen.queryByText("Home")).toBeNull();
 });
 it("reports and refuses unsupported saved search filters", async () => {
@@ -376,4 +399,103 @@ it("restores a 500-character accented search after URL encoding", () => {
     JSON.stringify([{ name: "Long", id: "a", query, pinned: true }]),
   );
   expect(readSavedSearches(localStorage, "owner")[0]?.query).toBe(query);
+});
+
+it("repairs inverted dates without dropping query, archive or sort", async () => {
+  vi.spyOn(api, "search").mockResolvedValue({
+    hits: [],
+    next_cursor: null,
+    semantic: "off",
+  });
+  history.replaceState(
+    null,
+    "",
+    "/search?q=rail&archived=1&sort=recent&from=2028-03-01&to=2028-02-28",
+  );
+  wrap(<Search />);
+  fireEvent.click(button("Swap dates"));
+  expect(await screen.findByText("Days (UTC) · 3")).toBeTruthy();
+  fireEvent.click(button("Clear start date"));
+  expect(location.search).toBe("?q=rail&archived=1&sort=recent&to=2028-03-01");
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Search all dates" }),
+  );
+  expect(location.search).toBe("?q=rail&archived=1&sort=recent");
+  fireEvent.click(button("Clear search"));
+  expect(screen.getByLabelText("Search notes")).toBe(document.activeElement);
+});
+it("keeps an overlong AI instruction editable and blocks keyboard submission", async () => {
+  const command = vi.spyOn(api, "command");
+  wrap(<Compose initial="Test" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Writing tools" }));
+  fireEvent.click(button("Translate"));
+  const input = screen.getByRole<HTMLInputElement>("textbox", {
+    name: "Target language",
+  });
+  fireEvent.change(input, { target: { value: "🌗".repeat(81) } });
+  expect(input.value).toBe("🌗".repeat(81));
+  expect(screen.getByText("Characters over limit: 1")).toBeTruthy();
+  expect((button("Generate preview") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.submit(input.form!);
+  expect(command).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "Italian" } });
+  expect((button("Generate preview") as HTMLButtonElement).disabled).toBe(
+    false,
+  );
+});
+it("distinguishes instruction-only writing at the caret from other tools using the draft", async () => {
+  const command = vi
+    .spyOn(api, "command")
+    .mockResolvedValue({ type: "markdown", text: "A new idea" });
+  wrap(<Compose initial="Test" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Writing tools" }));
+  expect(screen.getByText("Help write · No draft text is sent.")).toBeTruthy();
+  expect(
+    screen.getByText(/Other tools · Whole draft · Characters: 4/),
+  ).toBeTruthy();
+  fireEvent.click(button("Help write"));
+  expect(screen.getByText("No draft text is sent.")).toBeTruthy();
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "What would you like to write?" }),
+    { target: { value: "A line" } },
+  );
+  fireEvent.click(button("Generate preview"));
+  await waitFor(() => expect(command).toHaveBeenCalledTimes(1));
+  expect(command.mock.calls[0][2]).toMatchObject({
+    writing: { action: "write", draft: "", instruction: "A line" },
+  });
+});
+
+it("counts supplementary characters once for search and saved search validation", async () => {
+  const full = "🦊".repeat(500);
+  const search = vi
+    .spyOn(api, "search")
+    .mockResolvedValue({ hits: [], next_cursor: null, semantic: "off" });
+  history.replaceState(null, "", "/search");
+  wrap(<Search />);
+  const input = screen.getByLabelText("Search notes");
+  fireEvent.change(input, { target: { value: full } });
+  expect(screen.getByText("500 / 500")).toBeTruthy();
+  fireEvent.submit(screen.getByRole("search"));
+  await waitFor(() =>
+    expect(search).toHaveBeenCalledWith(
+      full,
+      expect.anything(),
+      expect.anything(),
+    ),
+  );
+  fireEvent.change(input, { target: { value: full + "x" } });
+  expect(
+    screen.getByText("Searches can be up to 500 characters. This one has 501."),
+  ).toBeTruthy();
+  fireEvent.submit(screen.getByRole("search"));
+  expect(new URLSearchParams(location.search).get("q")).toBe(full);
+  const entries = [full, full + "x"].map((text, index) => ({
+    id: String(index),
+    name: "Search " + index,
+    query: searchAddress("q=" + text),
+    pinned: true,
+  }));
+  localStorage.setItem(searchStorageKey("owner"), JSON.stringify(entries));
+  expect(readSavedSearches(localStorage, "owner")).toEqual([entries[0]]);
 });

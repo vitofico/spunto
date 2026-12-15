@@ -130,7 +130,8 @@ export default function ImageGeneration({
   const current = () => generation === requestGeneration();
   const selected = catalog?.models[index];
   const trimmed = prompt.trim();
-  const tooLong = Array.from(trimmed).length > 4000;
+  const excess = Array.from(trimmed).length - 4000;
+  const tooLong = excess > 0;
   const cancel = useCallback(() => {
     active.current?.abort();
     active.current = null;
@@ -388,6 +389,15 @@ export default function ImageGeneration({
                 setError("images.invalid");
               }}
             />
+            {caption.trim() && <p className="muted">{caption.trim()}</p>}
+            {selected && (
+              <details>
+                <summary className="button">
+                  {t("images.prompt")} · {modelName(selected)}
+                </summary>
+                <p>{trimmed}</p>
+              </details>
+            )}
             <p className="muted">{t("images.preview_hint")}</p>
             <label>
               {t("images.alt")}
@@ -409,6 +419,19 @@ export default function ImageGeneration({
                 onChange={(event) => setCaption(event.target.value)}
               />
             </label>
+            <button
+              type="button"
+              disabled={!!pending}
+              className="button"
+              onClick={() => {
+                cancel();
+                setPreview(undefined);
+                setError(undefined);
+                setDecoded(false);
+              }}
+            >
+              {t("fmt.editPrompt")}
+            </button>
           </>
         ) : (
           <>
@@ -458,9 +481,19 @@ export default function ImageGeneration({
                 />
               </label>
             )}
+            {insert && selected && !prompt && (
+              <button
+                type="button"
+                className="button"
+                disabled={!!pending}
+                onClick={() => setPrompt(t("images.example"))}
+              >
+                {t("fmt.example")}
+              </button>
+            )}
             {tooLong && (
               <p className="error" role="alert">
-                {t("images.limit", { count: 4000 })}
+                {t("images.limit", { count: 4000 })} {t("fmt.excess")}: {excess}
               </p>
             )}
           </>

@@ -1,0 +1,36 @@
+<resources>
+    <string name="fmt_format">Format text</string>
+    <string name="fmt_bold">Bold</string>
+    <string name="fmt_italic">Italic</string>
+    <string name="fmt_code">Inline code</string>
+    <string name="fmt_fence">Code block</string>
+    <string name="fmt_heading">Heading</string>
+    <string name="fmt_subheading">Subheading</string>
+    <string name="fmt_quote">Quote</string>
+    <string name="fmt_plain">Remove prefix</string>
+    <string name="fmt_bullets">Bullets</string>
+    <string name="fmt_numbers">Numbered list</string>
+    <string name="fmt_tasks">Checklist</string>
+    <string name="fmt_toggle">Toggle tasks</string>
+    <string name="fmt_date">Insert date</string>
+    <string name="fmt_time">Insert time</string>
+    <string name="fmt_selection">Selection</string>
+    <string name="fmt_draft">Whole draft</string>
+    <string name="fmt_chars">Characters</string>
+    <string name="fmt_words">Words</string>
+    <string name="fmt_saved">Template saved on this device.</string>
+    <string name="fmt_duplicate">Template already saved.</string>
+    <string name="fmt_find">Find a template</string>
+    <string name="fmt_reset">No matches · Show all</string>
+    <string name="fmt_confirm">Confirm removal</string>
+    <string name="fmt_preview">Preview</string>
+    <string name="fmt_excess">Characters over limit</string>
+    <string name="fmt_remaining">Characters left</string>
+    <string name="fmt_original">Original text</string>
+    <string name="fmt_edit_prompt">Discard image and edit description</string>
+    <string name="fmt_example">Use example</string>
+    <string name="fmt_sample">A pencil sketch of a lighthouse on a rocky coast</string>
+    <string name="fmt_select">Select some text first.</string>
+    <string name="fmt_rest">Other tools</string>
+    <string name="fmt_none">No draft text is sent.</string>
+</resources>

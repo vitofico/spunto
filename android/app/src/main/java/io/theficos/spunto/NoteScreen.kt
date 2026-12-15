@@ -83,7 +83,13 @@ import kotlinx.serialization.json.*
  val doneInTopBar=LocalTopBar.current!=null
  val requestedHistory by model.historyFor.collectAsState()
  LaunchedEffect(id,requestedHistory) { if(requestedHistory==id) {history=true;model.historyFor.value=null} }
- val value=note?.takeIf {it.id==id} ?: run { if(loaded.second) Text(context.getString(R.string.core_note_missing),Modifier.padding(SpuntoSpacing.s20),color=MaterialTheme.colorScheme.onSurfaceVariant);return }
+ val value=note?.takeIf {it.id==id} ?: run {
+  Text(context.getString(if(loaded.second) R.string.core_note_missing else R.string.core_loading),Modifier.padding(SpuntoSpacing.s20).semantics {liveRegion=LiveRegionMode.Polite},color=MaterialTheme.colorScheme.onSurfaceVariant)
+  return
+ }
+ var options by remember(id) {mutableStateOf(ReadingOptions())}
+ val words=remember(value.body) {readingWordCount(value.body)}
+ val readingList=rememberLazyListState()
  val online by model.online.collectAsState()
  val writable by model.workspaceCanWrite.collectAsState()
  LaunchedEffect(writable) {if(!writable) {editing=false;commandResult=null}}
@@ -125,7 +131,7 @@ import kotlinx.serialization.json.*
   else if(!editing) IconButton(onClick={actions=true},enabled=!restoring,modifier=Modifier.focusRequester(noteActionsFocus)) {Icon(painterResource(R.drawable.ic_more),contentDescription=context.getString(R.string.core_note_actions),modifier=Modifier.size(24.dp))}
  }
  LaunchedEffect(history,online,id,value.serverRev) { if(history && online) historyResult=model.refreshHistory(id) }
- LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(SpuntoSpacing.s20),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s16)) {
+ LazyColumn(Modifier.fillMaxSize(),state=readingList,contentPadding=PaddingValues(SpuntoSpacing.s20),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s16)) {
   item {
    val provenance=when {
     value.origin=="agent" -> context.getString(R.string.core_via,value.sourceRef?.takeIf(String::isNotBlank) ?: context.getString(R.string.core_agent))
@@ -151,19 +157,29 @@ import kotlinx.serialization.json.*
   }
   if(value.conflictOf!=null && !value.trashed) item {ConflictCompare(model,value,onNote)}
   refused[id]?.let {code -> item {RefusedChangeNotice(model,id,code,decision=isJournalNote(value,outputs),onEdit=if(!editing && !restoring && !value.trashed) ({caret=null;editing=true}) else null)}}
-  item {
+  if(!editing) item(key="reading-tools") {
+   ReadingTools(value,writable,options,words,{options=it}) {history=true}
+  }
+  // Keep the body slot mounted as the reading tools disappear. Reusing an old
+  // editor snapshot here would suppress focus on the next tap.
+  item(key="note-body-$id") {
    if(editing && writable) Composer(model,id,value.body,caret=caret,onFinishReady={finishEditor=it},onRecordingSaved={editing=false},showSaveAction=false,
     existingPrivate=value.privateNote,allowNoteWriting=!finishing && !restoring && value.canUseDraftWriting(),
     trailing=if(doneInTopBar) null else ({NoteDoneAction(finishing,!finishing && !restoring && finishEditor!=null,::finishEditing)}),onSave={editing=false})
    // Tapping the text edits it in place with the caret where the finger landed (A5); links, labels and checkboxes keep their own taps.
    // Each touch first forgets the last place, so a tap beside the text opens the editor at the end.
-   else Box(Modifier.fillMaxWidth().pointerInput(Unit) {awaitEachGesture {awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial);caret=null}}.clickable(enabled=writable && !value.trashed && !restoring,onClickLabel=context.getString(R.string.core_edit_note),interactionSource=remember {MutableInteractionSource()},indication=null) {editing=true}) {
-    SelectableNoteText(value.privateNote) {
-     Markdown(value.body,value.machine,onLink={if(it.startsWith("/n/")) onNote(it.substringAfter("/n/")) else if(recordingAttachmentLinks(value.body).any {link ->link.second==it}) recordingTarget=it},onLabel={nav.filter("label:$it")},onText={caret=it},onToggle=if(writable && !value.trashed && !restoring) ({model.toggleTask(value,it)}) else null,noteNames=linkedById.mapValues {it.value.title.ifBlank {context.getString(R.string.core_untitled)}})
+   else Box(Modifier.fillMaxWidth().pointerInput(Unit) {awaitEachGesture {awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial);caret=null}}.clickable(enabled=writable && !value.trashed && !restoring && !options.mode,onClickLabel=context.getString(R.string.core_edit_note),interactionSource=remember {MutableInteractionSource()},indication=null) {editing=true}) {
+    CompositionLocalProvider(LocalSpuntoType provides options.applyTo(SpuntoType,value.machine)) {
+     SelectableNoteText(value.privateNote) {
+      Markdown(value.body,onLink={if(it.startsWith("/n/")) onNote(it.substringAfter("/n/")) else if(recordingAttachmentLinks(value.body).any {link ->link.second==it}) recordingTarget=it},onLabel={nav.filter("label:$it")},onText={caret=it},onToggle=if(writable && !value.trashed && !restoring && !options.mode) ({model.toggleTask(value,it)}) else null,noteNames=linkedById.mapValues {it.value.title.ifBlank {context.getString(R.string.core_untitled)}})
+     }
     }
    }
   }
-  if(!editing && writable) item {Suggestions(model,value,onNote,commandResult?.takeIf {online}?.let(::commandSuggestionId).orEmpty())}
+  if(!editing && (words>200 || value.body.length>1200)) item {
+   TextButton(onClick={editorScope.launch {readingList.scrollToItem(0)}}) {Text(context.getString(R.string.reading_top))}
+  }
+  if(!editing && !options.mode && writable) item {Suggestions(model,value,onNote,commandResult?.takeIf {online}?.let(::commandSuggestionId).orEmpty())}
   item {NoteAttachments(model,id,value.body)}
   if(!editing && linked.isNotEmpty()) item {LinkedNotes(linksTo.mapNotNull(linkedById::get),linkedFrom.mapNotNull(linkedById::get),locale,onNote)}
   if(!editing) item {TextButton(onClick={about=true},contentPadding=PaddingValues(0.dp),modifier=Modifier.heightIn(min=48.dp)) {Text(context.getString(R.string.core_about_note),style=MaterialTheme.typography.bodySmall,color=SpuntoColors.ink3)}}
@@ -174,9 +190,9 @@ import kotlinx.serialization.json.*
   val feedback=LocalFeedback.current
   NoteLinkPickerSheet(model,id,version,session,onClose={shortcutLink=null},onInserted={shortcutLink=null;feedback.show(context.getString(it))})
  }
- if(history) ModalBottomSheet(onDismissRequest={history=false},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
+ if(history) ModalBottomSheet(onDismissRequest={if(!restoring) history=false},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
   LazyColumn(Modifier.fillMaxWidth().navigationBarsPadding(),contentPadding=PaddingValues(start=SpuntoSpacing.s20,end=SpuntoSpacing.s20,bottom=SpuntoSpacing.s24),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s4)) {
-   revisionHistoryItems(context,revisions,online,historyResult,editing || finishing || restoring,value.body,canRestore=writable) {revision ->
+   revisionHistoryItems(context,revisions,online,historyResult,editing || finishing || restoring,value.body,canRestore=writable,currentVersion=value.serverRev.takeUnless {value.pending}) {revision ->
     if(writable && !editing && !finishing && !restoring) {restoring=true;editorScope.launch {
      try {model.requireWorkspaceWrite();model.repository.restoreHistory(id,revision);history=false}
      catch(error:kotlinx.coroutines.CancellationException) {throw error}
@@ -334,18 +350,24 @@ internal fun relativeTime(context:Context,at:Long,now:Long=System.currentTimeMil
 }
 internal fun changeKindName(context:Context,kind:String)=when(kind) {"create" -> context.getString(R.string.core_created);"edit" -> context.getString(R.string.core_edited);"append" -> context.getString(R.string.core_added_to);"merge" -> context.getString(R.string.core_merged);"restore" -> context.getString(R.string.core_restored);"accept" -> context.getString(R.string.core_suggestion_accepted);"adopt" -> context.getString(R.string.accept_note_done);else -> kind.replace('_',' ').replaceFirstChar(Char::uppercase)}
 /** One line per revision; tap to read it. Server versions keep their number; versions only on this phone have none yet, so numbers never shift after a sync. */
-internal fun LazyListScope.revisionHistoryItems(context:Context,revisions:List<RevisionEntity>,online:Boolean,result:HistoryRefreshResult?,editing:Boolean,current:String?=null,canRestore:Boolean=true,onRestore:(RevisionEntity)->Unit) {
+internal fun LazyListScope.revisionHistoryItems(context:Context,revisions:List<RevisionEntity>,online:Boolean,result:HistoryRefreshResult?,editing:Boolean,current:String?=null,canRestore:Boolean=true,currentVersion:Int?=null,onRestore:(RevisionEntity)->Unit) {
  item {
   Text(context.getString(R.string.core_history),style=MaterialTheme.typography.titleLarge,modifier=Modifier.padding(bottom=SpuntoSpacing.s8).semantics {heading()})
+  if(revisions.isNotEmpty()) Text(context.getString(R.string.reading_versions)+" · "+revisions.size,style=MaterialTheme.typography.bodySmall,color=SpuntoColors.ink3)
   if(!online || result is HistoryRefreshResult.Cached) Text(context.getString(R.string.core_history_local),style=MaterialTheme.typography.bodySmall,color=SpuntoColors.ink3)
   if(editing) Text(context.getString(R.string.core_history_finish),style=MaterialTheme.typography.bodySmall,color=SpuntoColors.ink3)
  }
- if(revisions.isEmpty()) item { Text(context.getString(R.string.core_no_revisions),color=SpuntoColors.ink3) }
+ if(revisions.isEmpty()) item {
+  Text(context.getString(if(online && result==null) R.string.core_loading else R.string.core_no_revisions),Modifier.semantics {liveRegion=LiveRegionMode.Polite},color=SpuntoColors.ink3)
+ }
  items(revisions,key={it.id}) { rev ->
   var open by remember(rev.id) {mutableStateOf(false)}
-  val isCurrent=current!=null && rev.body==current
+  var confirming by remember(rev.id,current,editing) {mutableStateOf(false)}
+  val matches=current!=null && rev.body==current
+  val isCurrent=matches && currentVersion!=null && rev.historySource=="server" && rev.version==currentVersion
+  val words=remember(rev.body) {readingWordCount(rev.body)}
   val name=if(rev.historySource=="server" && rev.version>0) context.getString(R.string.core_version,rev.version) else context.getString(R.string.core_on_phone)
-  val summary=listOf(name,relativeTime(context,rev.at),if(isCurrent) context.getString(R.string.core_current) else changeKindName(context,rev.changeKind)).joinToString(" · ")
+  val summary=listOf(name,relativeTime(context,rev.at),if(isCurrent) context.getString(R.string.core_current) else if(matches) context.getString(R.string.reading_same) else changeKindName(context,rev.changeKind)).joinToString(" · ")
   Column {
    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable(onClickLabel=if(open) context.getString(R.string.core_hide_version) else context.getString(R.string.core_show_version)) {open=!open},verticalAlignment=Alignment.CenterVertically) {
     Column(Modifier.weight(1f)) {
@@ -354,8 +376,18 @@ internal fun LazyListScope.revisionHistoryItems(context:Context,revisions:List<R
     }
    }
    if(open) {
+    val date=remember(rev.at,context) {
+     Instant.ofEpochMilli(rev.at).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedDateTime(java.time.format.FormatStyle.MEDIUM).withLocale(context.resources.configuration.locales[0]))
+    }
+    Text("$date · "+context.getString(R.string.reading_words)+" "+words,style=MaterialTheme.typography.bodySmall,color=SpuntoColors.ink3)
     Markdown(rev.body)
-    if(!isCurrent && canRestore) TextButton(onClick={onRestore(rev)},enabled=!editing,modifier=Modifier.heightIn(min=48.dp)) { Text(context.getString(R.string.core_restore_version)) }
+    if(confirming && canRestore && !matches && !editing) AlertDialog(
+     onDismissRequest={confirming=false},
+     title={Text(context.getString(R.string.reading_restore))},
+     text={Text("$name · $date")},
+     confirmButton={TextButton(onClick={confirming=false;onRestore(rev)}) {Text(context.getString(R.string.core_restore))}},
+     dismissButton={TextButton(onClick={confirming=false}) {Text(context.getString(R.string.core_cancel))}})
+    if(!matches && canRestore) TextButton(onClick={confirming=true},enabled=!editing,modifier=Modifier.heightIn(min=48.dp)) { Text(context.getString(R.string.core_restore_version)) }
    }
    HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
   }

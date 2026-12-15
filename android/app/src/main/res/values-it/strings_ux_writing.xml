@@ -1,0 +1,36 @@
+<resources>
+    <string name="fmt_format">Formatta testo</string>
+    <string name="fmt_bold">Grassetto</string>
+    <string name="fmt_italic">Corsivo</string>
+    <string name="fmt_code">Codice in linea</string>
+    <string name="fmt_fence">Blocco di codice</string>
+    <string name="fmt_heading">Titolo</string>
+    <string name="fmt_subheading">Sottotitolo</string>
+    <string name="fmt_quote">Citazione</string>
+    <string name="fmt_plain">Rimuovi prefisso</string>
+    <string name="fmt_bullets">Elenco puntato</string>
+    <string name="fmt_numbers">Elenco numerato</string>
+    <string name="fmt_tasks">Lista di attività</string>
+    <string name="fmt_toggle">Inverti stato attività</string>
+    <string name="fmt_date">Inserisci data</string>
+    <string name="fmt_time">Inserisci ora</string>
+    <string name="fmt_selection">Selezione</string>
+    <string name="fmt_draft">Intera bozza</string>
+    <string name="fmt_chars">Caratteri</string>
+    <string name="fmt_words">Parole</string>
+    <string name="fmt_saved">Modello salvato su questo dispositivo.</string>
+    <string name="fmt_duplicate">Modello già salvato.</string>
+    <string name="fmt_find">Trova un modello</string>
+    <string name="fmt_reset">Nessun risultato · Mostra tutto</string>
+    <string name="fmt_confirm">Conferma rimozione</string>
+    <string name="fmt_preview">Anteprima</string>
+    <string name="fmt_excess">Caratteri in eccesso</string>
+    <string name="fmt_remaining">Caratteri rimasti</string>
+    <string name="fmt_original">Testo originale</string>
+    <string name="fmt_edit_prompt">Scarta immagine e modifica descrizione</string>
+    <string name="fmt_example">Usa esempio</string>
+    <string name="fmt_sample">Un faro su una costa rocciosa, disegnato a matita</string>
+    <string name="fmt_select">Seleziona prima del testo.</string>
+    <string name="fmt_rest">Altri strumenti</string>
+    <string name="fmt_none">Il testo della bozza non viene inviato.</string>
+</resources>

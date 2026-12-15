@@ -6,6 +6,10 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -64,13 +68,32 @@ private fun guideSteps(context:android.content.Context)=listOf(
  BackHandler(enabled=step>0) {step--}
  Surface(Modifier.fillMaxSize()) {
   BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding(),contentAlignment=Alignment.TopCenter) {
-   val compact=maxHeight<600.dp || LocalDensity.current.fontScale>1.3f
+   val compact=maxHeight<600.dp || maxWidth<360.dp || LocalDensity.current.fontScale>1.3f
    Column(Modifier.widthIn(max=560.dp).fillMaxWidth().fillMaxHeight().padding(horizontal=SpuntoSpacing.s24,vertical=SpuntoSpacing.s16),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s16)) {
     // The one progress indicator; the last step offers no Skip, only its own actions.
     Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s12)) {
-     Text(context.getString(R.string.core_guide_progress,step+1,guideSteps.size),Modifier.weight(1f).semantics {contentDescription=context.getString(R.string.core_guide_step,step+1,guideSteps.size);liveRegion=LiveRegionMode.Polite},style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)
+     var expanded by remember { mutableStateOf(false) }
+     Box(Modifier.weight(1f)) {
+      Row(Modifier.fillMaxWidth().heightIn(min=48.dp)
+       .clickable(onClickLabel=context.getString(R.string.journey_topics),role=Role.Button) {expanded=true},
+       verticalAlignment=Alignment.CenterVertically) {
+       Text(context.getString(R.string.core_guide_progress,step+1,guideSteps.size),Modifier.weight(1f).semantics {
+        contentDescription=context.getString(R.string.core_guide_step,step+1,guideSteps.size)
+        liveRegion=LiveRegionMode.Polite
+       },style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)
+       Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_expand),contentDescription=null,modifier=Modifier.size(20.dp))
+      }
+      DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}) {
+       guideSteps.forEachIndexed { index, topic ->
+        DropdownMenuItem(text={Text(topic.title, fontWeight=if(step==index) FontWeight.Bold else FontWeight.Normal)},
+         modifier=Modifier.semantics {selected=step==index},
+         onClick={expanded=false;step=index})
+       }
+      }
+     }
      if(step<guideSteps.lastIndex) TextButton(onClick={leave(onSkip)},modifier=Modifier.heightIn(min=48.dp)) {Text(context.getString(R.string.core_skip))}
     }
+    LinearProgressIndicator(progress={(step+1f)/guideSteps.size},modifier=Modifier.fillMaxWidth().clearAndSetSemantics {})
     val actions:@Composable ()->Unit={
      GuideActions(step,compact,onBack={step--},onNext={if(step==guideSteps.lastIndex) leave(onStart) else step++},onConnect=if(onConnect!=null) ({leave(onConnect)}) else null)
     }
@@ -94,7 +117,26 @@ private fun guideSteps(context:android.content.Context)=listOf(
   Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s16)) {
    Box(Modifier.width(2.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
    Column(verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
-    Text(current.example,style=SpuntoType.reading)
+    val accent = MaterialTheme.colorScheme.primary
+    val result = LocalContext.current.getString(R.string.core_guide_bookshop)
+    when(step) {
+     1 -> Text(buildAnnotatedString {
+      append(current.example)
+      Regex("#\\S+").findAll(current.example).forEach {
+       addStyle(SpanStyle(color=accent,fontWeight=FontWeight.SemiBold),it.range.first,it.range.last+1)
+      }
+     },style=SpuntoType.reading)
+     2 -> {
+      Text(current.example,style=MaterialTheme.typography.labelLarge)
+      Text(buildAnnotatedString {
+       append(result)
+       val term = current.example.substringAfterLast(" ")
+       val start = result.indexOf(term,ignoreCase=true)
+       if (start>=0) addStyle(SpanStyle(color=accent,fontWeight=FontWeight.SemiBold),start,start+term.length)
+      },style=SpuntoType.reading)
+     }
+     else -> Text(current.example,style=SpuntoType.reading)
+    }
     Text(current.caption,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
    }
   }
@@ -107,12 +149,14 @@ private fun guideSteps(context:android.content.Context)=listOf(
  val guideSteps=guideSteps(context)
  Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
   if(step==guideSteps.lastIndex && onConnect!=null) OutlinedButton(onClick=onConnect,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) {Text(context.getString(R.string.core_connect_server))}
+  val nextTopic = guideSteps.getOrNull(step+1)?.title
+  val nextModifier = if(nextTopic==null) Modifier else Modifier.semantics { stateDescription=nextTopic }
   if(compact) {
-   Button(onClick=onNext,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) {Text(if(step==guideSteps.lastIndex) context.getString(R.string.core_start_writing) else context.getString(R.string.core_next))}
+   Button(onClick=onNext,modifier=nextModifier.fillMaxWidth().heightIn(min=48.dp)) {Text(if(step==guideSteps.lastIndex) context.getString(R.string.core_start_writing) else context.getString(R.string.core_next))}
    TextButton(enabled=step>0,onClick=onBack,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) {Text(context.getString(R.string.core_back))}
   } else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s12),verticalAlignment=Alignment.CenterVertically) {
    TextButton(enabled=step>0,onClick=onBack,modifier=Modifier.heightIn(min=48.dp)) {Text(context.getString(R.string.core_back))}
-   Button(onClick=onNext,modifier=Modifier.weight(1f).heightIn(min=48.dp)) {Text(if(step==guideSteps.lastIndex) context.getString(R.string.core_start_writing) else context.getString(R.string.core_next))}
+   Button(onClick=onNext,modifier=nextModifier.weight(1f).heightIn(min=48.dp)) {Text(if(step==guideSteps.lastIndex) context.getString(R.string.core_start_writing) else context.getString(R.string.core_next))}
   }
  }
 }

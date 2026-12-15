@@ -1,3 +1,4 @@
+import styles from "../components/core/Reading.module.css";
 import { useId, useMemo, useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { Link } from "wouter";
@@ -12,29 +13,42 @@ const FIRST = 5;
 
 /** The notes behind these IDs that the reader can open; a removed or unshared one is left out. */
 function useNotes(ids: string[]) {
-  return useQueries({
+  const results = useQueries({
     queries: ids.map((id) => ({
       queryKey: ["note", id],
       queryFn: () => api.note(id),
       retry: false,
     })),
-  }).flatMap((query) => (query.data ? [query.data] : []));
+  });
+  return {
+    notes: results.flatMap((query) => (query.isSuccess ? [query.data] : [])),
+    pending: results.some((query) => query.isPending),
+  };
 }
 /** What the notes this one links to are called now, for the chips in its text. */
 export function useNoteLinks(note: Note) {
   const ids = useMemo(() => noteLinkIds(note.html), [note.html]);
   return Object.fromEntries(
-    useNotes(ids).map((target) => [target.id, noteSummary(target)]),
+    useNotes(ids).notes.map((target) => [target.id, noteSummary(target)]),
   );
 }
 function Group({ title, ids }: { title: string; ids: string[] }) {
   const [all, setAll] = useState(false);
   const shown = all ? ids : ids.slice(0, FIRST);
-  const notes = useNotes(shown);
-  if (!notes.length) return null;
+  const { notes, pending } = useNotes(shown);
+  // Count references, not only the targets loaded so far. A removed first page
+  // must not prevent the user from reaching an accessible later destination.
+  if (!notes.length && ids.length <= FIRST) return null;
   return (
     <>
-      <h3 className="overline">{title}</h3>
+      <h3 className="overline">
+        {title} · {ids.length}
+      </h3>
+      {!notes.length && (
+        <p className="muted" role="status">
+          {pending ? t("note.opening_note") : t("vocabulary.note_unavailable")}
+        </p>
+      )}
       <ul>
         {notes.map((note) => {
           const { name, excerpt } = noteSummary(note);
@@ -49,6 +63,16 @@ function Group({ title, ids }: { title: string; ids: string[] }) {
                     dateStyle: "medium",
                   })}
                 </time>
+                {(note.archived || note.private) && (
+                  <span className="linked-note-excerpt">
+                    {[
+                      note.private && t("note.private"),
+                      note.archived && t("slots.archived"),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                )}
                 {excerpt && (
                   <span className="linked-note-excerpt">{excerpt}</span>
                 )}
@@ -57,9 +81,15 @@ function Group({ title, ids }: { title: string; ids: string[] }) {
           );
         })}
       </ul>
-      {ids.length > shown.length && (
-        <button className="show-more" onClick={() => setAll(true)}>
-          {t("linkednotes.show_all", { count: ids.length })}
+      {ids.length > FIRST && (
+        <button
+          className="show-more"
+          aria-expanded={all}
+          onClick={() => setAll(!all)}
+        >
+          {all
+            ? t("notecard.show_less")
+            : t("linkednotes.show_all", { count: ids.length })}
         </button>
       )}
     </>
@@ -83,14 +113,27 @@ export function LinkedNotes({ note }: { note: Note }) {
     : undefined;
   const from =
     validComponent(stored) && stored.type === "notes"
-      ? (stored.ids as unknown[]).filter((id) => typeof id === "string")
+      ? [
+          ...new Set(
+            (stored.ids as unknown[]).filter(
+              (id): id is string => typeof id === "string" && id !== note.id,
+            ),
+          ),
+        ]
       : [];
   if (!to.length && !from.length) return null;
   return (
-    <section className="linked-notes" aria-labelledby={heading}>
+    <section
+      className={"linked-notes " + styles.links}
+      aria-labelledby={heading}
+    >
       <h2 id={heading}>{t("linkednotes.linked_notes")}</h2>
-      <Group title={t("linkednotes.links_to")} ids={to} />
-      <Group title={t("linkednotes.linked_from")} ids={from} />
+      <Group key={note.id + "to"} title={t("linkednotes.links_to")} ids={to} />
+      <Group
+        key={note.id + "from"}
+        title={t("linkednotes.linked_from")}
+        ids={from}
+      />
     </section>
   );
 }

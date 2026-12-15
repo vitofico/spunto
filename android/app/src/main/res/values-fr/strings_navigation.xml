@@ -1,0 +1,9 @@
+<resources>
+    <string name="nav_clear">Effacer la recherche d’étiquettes</string>
+    <string name="nav_popular">Les plus utilisées d’abord</string>
+    <string name="nav_shown">Étiquettes affichées : %1$d</string>
+    <string name="nav_title">Écrire, lire et retrouver ses notes</string>
+    <string name="nav_body">Mettez en forme le texte sélectionné, ouvrez une note en mode lecture ou retrouvez une étiquette imbriquée avec des mots de son chemin. Triez les étiquettes par nombre de notes pour retrouver vos sujets favoris.</string>
+    <string name="nav_fonttitle">Lire plus confortablement</string>
+    <string name="nav_fontbody">Dans Apparence, prévisualisez les polices et réinitialisez tous les réglages de lecture en une seule fois.</string>
+</resources>

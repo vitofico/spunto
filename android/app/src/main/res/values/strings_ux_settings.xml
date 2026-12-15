@@ -1,0 +1,32 @@
+<resources>
+    <string name="uxsettings_attention">Needs attention</string>
+    <string name="uxsettings_off">Off</string>
+    <string name="uxsettings_filters">Filters</string>
+    <string name="uxsettings_reset">Clear filters</string>
+    <string name="uxsettings_category">Category</string>
+    <string name="uxsettings_scope">Plugin type</string>
+    <string name="uxsettings_all">All</string>
+    <string name="uxsettings_network">Network access</string>
+    <string name="uxsettings_operator">Third-party</string>
+    <string name="uxsettings_alpha">Sort by name</string>
+    <string name="uxsettings_results">Matches</string>
+    <string name="uxsettings_find_theme">Find a theme</string>
+    <string name="uxsettings_no_match">No matches</string>
+    <string name="uxsettings_clear">Clear</string>
+    <string name="uxsettings_palette">Use default theme</string>
+    <string name="uxsettings_preview">Reading preview</string>
+    <string name="uxsettings_reset_font">Reset font and size</string>
+    <string name="uxsettings_model">Find a model or provider</string>
+    <string name="uxsettings_options">Available models</string>
+    <string name="uxsettings_changes">Unsaved changes</string>
+    <string name="uxsettings_was">Previously</string>
+    <string name="uxsettings_undo">Undo</string>
+    <string name="uxsettings_revert">Undo all changes</string>
+    <string name="uxsettings_copy_version">Copy version</string>
+    <string name="uxsettings_copy_url">Copy source link</string>
+    <string name="uxsettings_copied">Copied</string>
+    <string name="uxsettings_copy_error">Could not copy</string>
+    <string name="uxsettings_find_document">Find in document</string>
+    <string name="uxsettings_previous">Previous match</string>
+    <string name="uxsettings_next">Next match</string>
+</resources>

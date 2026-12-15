@@ -1445,3 +1445,45 @@ it("keeps a second recipient while the first grant completes and retains failed 
   expect(role.value).toBe("viewer");
   expect(screen.getByRole("status").textContent).toContain("next@example.test");
 });
+
+it("filters loaded activity and marks a note read without navigating", async () => {
+  seed();
+  const event = {
+    id: "new-activity",
+    kind: "note_created" as const,
+    workspace_name: "Team",
+    workspace_id: "team",
+    note_id: "sample",
+    created_at: 1700000000000,
+    read: false,
+  };
+  vi.mocked(api.notifications).mockImplementation(async () => ({
+    notifications: [{ ...event, id: "earlier", read: true }, { ...event }],
+    followable: false,
+    following: false,
+  }));
+  const read = vi
+    .spyOn(api, "readNotification")
+    .mockImplementation(async () => {
+      event.read = true;
+    });
+  render(
+    <IdentityHarness>
+      <NotificationsPage />
+    </IdentityHarness>,
+    { wrapper: Wrapper },
+  );
+  fireEvent.click(await screen.findByText("Filter activity"));
+  fireEvent.click(screen.getByLabelText("Unread first"));
+  expect(
+    within(screen.getAllByRole("listitem")[0]).getByText("Unread"),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("Unread only"));
+  expect(screen.getAllByRole("listitem")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: /^Mark as read/ }));
+  await screen.findByText("No matches in loaded activity.");
+  expect(read).toHaveBeenCalledExactlyOnceWith(event.id);
+  expect(api.workspaceSession).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+});

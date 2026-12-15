@@ -1,0 +1,9 @@
+<resources>
+    <string name="nav_clear">Borrar búsqueda de etiquetas</string>
+    <string name="nav_popular">Más notas primero</string>
+    <string name="nav_shown">Etiquetas visibles: %1$d</string>
+    <string name="nav_title">Escribe, lee y encuentra notas</string>
+    <string name="nav_body">Da formato al texto seleccionado, abre una nota en modo lectura o busca una etiqueta anidada con palabras de su ruta. Ordena las etiquetas por número de notas para volver a tus temas más frecuentes.</string>
+    <string name="nav_fonttitle">Lee con más comodidad</string>
+    <string name="nav_fontbody">En Apariencia puedes previsualizar las fuentes y restablecer los ajustes de lectura en un solo paso.</string>
+</resources>

@@ -108,6 +108,7 @@ private fun JsonObject.toSource(accepted: Boolean = false) = CollectionSource(
     }
     val api = remember(auth, epoch, locked) { pluginApi(auth, resources).guarded { ready() } }
     val requestId = remember { UUID.randomUUID().toString() }
+    var appliedSearch by remember { mutableStateOf("") }
     var listSearch by remember { mutableStateOf("") }
     var showAccess by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
@@ -178,8 +179,10 @@ private fun JsonObject.toSource(accepted: Boolean = false) = CollectionSource(
         }
     }
     fun more(cursor: String? = null) = launch {
-        val result = post("/api/v1/collections", buildJsonObject { put("query", listSearch); cursor?.let { put("cursor", it) } })
+        val term = if (cursor == null) listSearch.trim() else appliedSearch
+        val result = post("/api/v1/collections", buildJsonObject { put("query", term); cursor?.let { put("cursor", it) } })
         if (ready()) {
+            appliedSearch = term
             page = if (cursor == null) result.objects("collections") else (page + result.objects("collections")).distinctBy { it.string("id") }
             after = result.string("next_cursor").takeIf { it.isNotBlank() }
             begun = true
@@ -360,8 +363,20 @@ private fun JsonObject.toSource(accepted: Boolean = false) = CollectionSource(
             }
             OutlinedTextField(listSearch, { listSearch = it.take(80) }, Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.collections_search)) }, enabled = !loading)
-            TextButton(onClick = { more() }, enabled = !loading) { Text(stringResource(R.string.collections_search)) }
-            if (begun && page.isEmpty()) Text(stringResource(R.string.collections_empty))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(SpuntoSpacing.s8)) {
+                TextButton(onClick = { more() }, enabled = !loading) { Text(stringResource(R.string.collections_search)) }
+                if (listSearch.isNotEmpty() || appliedSearch.isNotEmpty())
+                    TextButton(onClick = { listSearch = ""; more() }, enabled = !loading) { Text(stringResource(R.string.core_clear_search)) }
+            }
+            if (begun && !loading && page.isEmpty()) Text(
+                if (appliedSearch.isEmpty()) stringResource(R.string.collections_empty)
+                else stringResource(R.string.library_missing) + " · " + appliedSearch,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            if (page.isNotEmpty()) Text(
+                stringResource(R.string.library_loaded) + " · ${page.size}" + (if (after != null) "+" else ""),
+                style = MaterialTheme.typography.labelMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
             for (entry in page) OutlinedCard(
                 onClick = { nav.open("$CollectionsRoute:${entry.string("id")}" + (seedId?.let { ":$it" } ?: "")) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -404,6 +419,7 @@ private fun JsonObject.toSource(accepted: Boolean = false) = CollectionSource(
             if (ask) Text(stringResource(if (detail.bool("ask_ready")) R.string.collections_ask_guidance else R.string.collections_ask_ineligible))
             if (showUpdates) {
                 if (privateGoal) OutlinedTextField(assistGoal, { assistGoal = it.take(500) }, Modifier.fillMaxWidth(), enabled = !loading,
+                    supportingText = if (assistGoal.length >= 400) { { Text("${assistGoal.length} / 500") } } else null,
                     label = { Text(stringResource(R.string.collections_assist_goal)) }, minLines = 2)
                 else if (goal.isNotBlank()) Text(goal)
                 assistantPanel()
@@ -411,17 +427,22 @@ private fun JsonObject.toSource(accepted: Boolean = false) = CollectionSource(
             briefPanel()
         } else if (begun) {
             Text(saved?.string("title") ?: stringResource(R.string.collections_new), style = MaterialTheme.typography.headlineSmall)
+            if (dirty) Text(stringResource(R.string.library_dirty), style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             if (privateGoal) {
                 OutlinedTextField(assistGoal, { assistGoal = it.take(500) }, Modifier.fillMaxWidth(), enabled = !loading,
+                    supportingText = if (assistGoal.length >= 400) { { Text("${assistGoal.length} / 500") } } else null,
                     label = { Text(stringResource(R.string.collections_assist_goal)) }, minLines = 2)
             } else {
                 OutlinedTextField(goal, { apply { goal = it.take(500) } }, Modifier.fillMaxWidth(), enabled = !loading,
+                    supportingText = if (goal.length >= 400) { { Text("${goal.length} / 500") } } else null,
                     label = { Text(stringResource(R.string.collections_goal)) }, minLines = 2)
             }
             HorizontalDivider()
             assistantPanel()
             if (privateGoal) {
                 OutlinedTextField(goal, { apply { goal = it.take(500) } }, Modifier.fillMaxWidth(), enabled = !loading,
+                    supportingText = if (goal.length >= 400) { { Text("${goal.length} / 500") } } else null,
                     label = { Text(stringResource(R.string.collections_goal)) }, minLines = 2)
             }
             OutlinedTextField(title, { apply { title = it.take(80) } }, Modifier.fillMaxWidth(), enabled = !loading,
@@ -430,7 +451,8 @@ private fun JsonObject.toSource(accepted: Boolean = false) = CollectionSource(
                 intro = it.take(600)
                 if (intro.isBlank()) introProof = JsonObject(emptyMap())
             } }, Modifier.fillMaxWidth(), enabled = !loading,
-                label = { Text(stringResource(R.string.collections_brief)) }, minLines = 3)
+                supportingText = if (intro.length >= 500) { { Text("${intro.length} / 600") } } else null,
+                    label = { Text(stringResource(R.string.collections_brief)) }, minLines = 3)
             TextButton(onClick = { showAccess = !showAccess }) { Text(stringResource(R.string.collections_access)) }
             if (showAccess) {
                 Row { Checkbox(restricted, { apply { restricted = it } }, enabled = !loading); Text(stringResource(R.string.collections_private), Modifier.padding(top = SpuntoSpacing.s12)) }
@@ -439,8 +461,11 @@ private fun JsonObject.toSource(accepted: Boolean = false) = CollectionSource(
             HorizontalDivider()
             Text(stringResource(R.string.collections_sources), style = MaterialTheme.typography.titleLarge)
             if (sources.isEmpty()) Text(stringResource(R.string.collections_no_sources))
+            Text("${sources.size} / 10", style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             for ((index, item) in sources.withIndex()) {
-                Text(item.title.ifBlank { stringResource(R.string.collections_unavailable) }, style = MaterialTheme.typography.titleMedium)
+                Text("${index + 1} / ${sources.size}", style = MaterialTheme.typography.labelSmall)
+                Text(item.title.ifBlank { stringResource(if (item.status == "unavailable") R.string.collections_unavailable else R.string.collections_untitled) }, style = MaterialTheme.typography.titleMedium)
                 if (item.pinned) Text(stringResource(R.string.collections_pinned))
                 if (item.status != "current") Text(stringResource(if (item.status == "changed") R.string.collections_changed else R.string.collections_unavailable))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(SpuntoSpacing.s8)) {
@@ -450,6 +475,8 @@ private fun JsonObject.toSource(accepted: Boolean = false) = CollectionSource(
                     }
                     TextButton(onClick = { move(index, -1) }, enabled = index > 0 && !loading) { Text(stringResource(R.string.collections_up)) }
                     TextButton(onClick = { move(index, 1) }, enabled = index < sources.lastIndex && !loading) { Text(stringResource(R.string.collections_down)) }
+                    if (index > 1) TextButton(onClick = { move(index, -index) }, enabled = !loading) { Text(stringResource(R.string.library_first)) }
+                    if (index < sources.lastIndex - 1) TextButton(onClick = { move(index, sources.lastIndex - index) }, enabled = !loading) { Text(stringResource(R.string.library_last)) }
                     if (item.status == "changed" && item.version != null) TextButton(onClick = { choose(item.copy(status = "current", accepted = true)) }, enabled = !loading) { Text(stringResource(R.string.collections_accept_update)) }
                     TextButton(onClick = { apply { sources = sources.filterNot { it.id == item.id } } }, enabled = !loading && (intro.isBlank() || item.id !in introProof)) { Text(stringResource(R.string.collections_remove_source)) }
                 }
@@ -518,7 +545,10 @@ private fun JsonObject.toSource(accepted: Boolean = false) = CollectionSource(
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
         title = { Text(stringResource(R.string.collections_delete)) },
-        text = { Text(stringResource(R.string.collections_confirm_delete)) },
+        text = { Column {
+            Text(saved?.string("title").orEmpty(), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.collections_confirm_delete))
+        } },
         confirmButton = {
             TextButton(onClick = {
                 confirmDelete = false

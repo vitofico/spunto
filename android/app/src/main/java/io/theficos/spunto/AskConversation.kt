@@ -7,7 +7,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -33,6 +36,10 @@ import kotlinx.serialization.json.*
 internal fun askCommand(data:JsonElement?,id:String):JsonObject?=outputComponents(data).firstOrNull {it.string("type")=="command" && it.string("id")==id}?.get("args") as? JsonObject
 internal fun askContinuation(data:JsonElement?):JsonObject?=askCommand(data,"ask")?.takeIf {it.string("conversation_id").isNotBlank() && ((it["after_turn"] as? JsonPrimitive)?.intOrNull ?: -1)>=0}
 internal fun askSources(data:JsonElement?):List<String> = outputComponents(data).filter {it.string("type")=="notes"}.flatMap {component -> ((component["ids"] ?: component["items"]) as? JsonArray).orEmpty().mapNotNull {source -> if(source is JsonPrimitive) source.contentOrNull else (source as? JsonObject)?.string("id")} }.filter {it.isNotBlank()}
+internal data class AskModelChoice(val model: String, val localOnly: Boolean) {
+ fun retainedFor(draft: String): AskModelChoice? = takeIf { draft.isNotEmpty() }
+}
+
 private data class AskTurn(val id:Int,val question:String,val result:JsonObject,val write:AskWriteState?)
 
 /** Ephemeral state stays in the composition: leaving, switching accounts, or clearing discards it. */
@@ -76,8 +83,8 @@ private data class AskTurn(val id:Int,val question:String,val result:JsonObject,
   var request by remember {mutableStateOf<Job?>(null)}
   val config=auth
   var models by remember {mutableStateOf<AskModels?>(null)}
-  var chatModel by remember {mutableStateOf<String?>(null)}
-  var chatModelLocalOnly by remember {mutableStateOf(false)}
+  var selection by remember {mutableStateOf<AskModelChoice?>(null)}
+  val chatModel=selection?.model
   LaunchedEffect(config,online,enabled,modern) {
    if(config!=null && online && enabled && modern) {
     try {
@@ -89,8 +96,9 @@ private data class AskTurn(val id:Int,val question:String,val result:JsonObject,
   }
   fun clearHandle(args:JsonObject?) {if(args!=null && model.auth.value==config && model.pluginReplicaEpoch==epoch) model.request("/api/v1/plugins/ask/commands/clear-conversation","POST",buildJsonObject {put("conversation_id",args.string("conversation_id"))})}
   fun discard(keepDraft:Boolean=false) {
-   revision++;conversationGeneration++;chatModel=null;chatModelLocalOnly=false;request?.cancel();clearHandle(continuation);continuation=null;turns=emptyList();writeStates.clear()
+   revision++;conversationGeneration++;request?.cancel();clearHandle(continuation);continuation=null;turns=emptyList();writeStates.clear()
    if(!keepDraft) question=""
+   selection=selection?.retainedFor(question)
    pending=null;failure=null;retry="";preview=null;staleCollection=false
   }
   DisposableEffect(Unit) {onDispose {active=false;revision++;request?.cancel();clearHandle(continuation)}}
@@ -102,7 +110,7 @@ private data class AskTurn(val id:Int,val question:String,val result:JsonObject,
    fun current()=active && revision==attempt && model.auth.value==config && model.pluginReplicaEpoch==epoch && model.container.manifest.enabled("ask")
    request=model.ask(submitted,continuation,current=::current,onHandle={continuation=it},onError={if(current()) {failure=it;question=submitted;pending=null}},onCollectionChanged={
     if(current()) {staleCollection=true;failure=resources.getString(R.string.core_ask_collection_changed);question=submitted;pending=null}
-   },conversational=modern,notesOnly=notesOnly,collectionId=collectionId,chatModel=chatModel,chatModelLocalOnly=chatModelLocalOnly,onComplete={if(current()) pending=null}) {raw ->
+   },conversational=modern,notesOnly=notesOnly,collectionId=collectionId,chatModel=selection?.model,chatModelLocalOnly=selection?.localOnly==true,onComplete={if(current()) pending=null}) {raw ->
     val result=raw as? JsonObject
     if(current() && result!=null) {
      turns=(turns+turn(attempt,submitted,result)).takeLast(20)
@@ -134,11 +142,12 @@ private data class AskTurn(val id:Int,val question:String,val result:JsonObject,
         Text(resources.getString(R.string.core_ask_temporary_title),style=MaterialTheme.typography.labelMedium)
        }
        models?.let {inventory -> AskModelPicker(inventory,chatModel,pending==null && turns.isEmpty() && continuation==null && retry.isBlank()) {chosen ->
-        chatModel=chosen;chatModelLocalOnly=chosen!=null && !inventory.leavesNetwork(chosen)
+        selection=chosen?.let { AskModelChoice(it,localOnly=!inventory.leavesNetwork(it)) }
        }}
        if(turns.isNotEmpty() || pending!=null || question.isNotBlank() || failure!=null)
-        TextButton(onClick={discard(keepDraft=staleCollection)}) {Text(resources.getString(R.string.core_new_conversation))}
+        TextButton(onClick={discard(keepDraft=true)}) {Text(resources.getString(R.string.core_new_conversation))}
       }
+      if(turns.isNotEmpty() && (models?.options?.size ?: 0)>1) Text(resources.getString(R.string.thinking_locked), style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
       if(temporaryInfo) Text(resources.getString(R.string.core_ask_temporary),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
       val target=models
       if(fullPage && (target?.leavesNetwork(chatModel) ?: (destination!=null))) Text(resources.getString(R.string.settings_at,chatModel ?: target?.default ?: destination?.string("model").orEmpty(),target?.host ?: destination?.string("host").orEmpty(),resources.getString(R.string.settings_outside_your_network)),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -170,9 +179,18 @@ private data class AskTurn(val id:Int,val question:String,val result:JsonObject,
       } else if(turns.isEmpty() && pending==null) Text(resources.getString(intro),style=MaterialTheme.typography.titleMedium)
      }
     }
-    items(turns,key={it.id}) {turn ->
+    itemsIndexed(turns,key={_,item->item.id}) {index,turn ->
      Column(verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s12)) {
-      if(turn.question.isNotBlank()) Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.CenterEnd) {AskMessage(turn.question)}
+      if(turn.question.isNotBlank()) Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.End) {
+       AskMessage(turn.question)
+       AskMessageActions(turn.question,index+1,enabled && question.isEmpty() && pending==null) {
+        if(question.isEmpty() && pending==null) {
+         question=turn.question
+         composerFocus.requestFocus()
+         keyboard?.show()
+        }
+       }
+      }
       if(turn.write==null) RenderOutput(model,buildJsonObject {put("items",JsonArray(outputComponents(turn.result).filter {it.string("type") in setOf("text","markdown")}))},onNote={id ->
        if(fullPage) preview=id to "" else onNote(id)
       })
@@ -193,7 +211,17 @@ private data class AskTurn(val id:Int,val question:String,val result:JsonObject,
      LinearProgressIndicator(Modifier.fillMaxWidth())
      Text(resources.getString(if(noteActions) R.string.core_ask_action_pending else R.string.core_reading_notes))
     }}
-    failure?.let {error -> item(key="failure") {Text(error,color=MaterialTheme.colorScheme.error);if(!staleCollection) Text(resources.getString(R.string.core_ask_retry_hint));TextButton(onClick={if(staleCollection) discard(keepDraft=true) else submit(retry)}) {Text(resources.getString(if(staleCollection) R.string.core_new_conversation else R.string.core_ask_retry))}}}
+    failure?.let {error -> item(key="failure") {
+     Text(error,Modifier.semantics {liveRegion=LiveRegionMode.Polite},color=MaterialTheme.colorScheme.error)
+     if(staleCollection) TextButton(onClick={discard(keepDraft=true)}) {Text(resources.getString(R.string.core_new_conversation))}
+     else if(question==retry) {
+      Text(resources.getString(R.string.core_ask_retry_hint))
+      TextButton(onClick={submit(retry)},enabled=online && enabled) {Text(resources.getString(R.string.core_ask_retry))}
+     }
+    }}
+    if(turns.size>1 && pending==null) item(key="start") {
+     TextButton(onClick={actionScope.launch { listState.scrollToItem(0) }}) {Text(resources.getString(R.string.thinking_top))}
+    }
    }
    Column(Modifier.fillMaxWidth().padding(horizontal=SpuntoSpacing.s20,vertical=SpuntoSpacing.s8)) {
     if(modern) FilterChip(selected=notesOnly,onClick={notesOnly=!notesOnly},enabled=pending==null,shape=MaterialTheme.shapes.extraLarge,leadingIcon={Icon(painterResource(R.drawable.ic_notes),null,Modifier.size(16.dp))},label={Text(resources.getString(R.string.core_ask_only_notes))})
@@ -202,6 +230,37 @@ private data class AskTurn(val id:Int,val question:String,val result:JsonObject,
   }
   preview?.let {(id,passage) -> AskSourcePreview(model,id,passage) {preview=null}}
 
+ }
+}
+
+@Composable private fun AskMessageActions(message:String,number:Int,canReuse:Boolean,onReuse:()->Unit) {
+ val resources=LocalContext.current.resources
+ val clipboard=LocalClipboardManager.current
+ var expanded by remember { mutableStateOf(false) }
+ var copied by remember { mutableStateOf<Boolean?>(null) }
+ LaunchedEffect(copied) {
+  if(copied!=null) {
+   kotlinx.coroutines.delay(2000)
+   copied=null
+  }
+ }
+ TextButton(onClick={expanded=!expanded}) {
+  Text(resources.getString(R.string.thinking_turn,number))
+  Icon(painterResource(R.drawable.ic_expand),null,Modifier.size(16.dp))
+ }
+ if(expanded) {
+  FlowRow(horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
+   TextButton(onClick={copied=try {clipboard.setText(AnnotatedString(message)); true} catch(_:SecurityException) {false}}) {
+    Text(resources.getString(R.string.thinking_copy))
+   }
+   TextButton(enabled=canReuse,onClick={expanded=false;onReuse()}) {
+    Text(resources.getString(R.string.thinking_reuse))
+   }
+  }
+  copied?.let { ok ->
+   Text(resources.getString(if(ok) R.string.core_ask_copied else R.string.thinking_failed),
+    Modifier.semantics { liveRegion=LiveRegionMode.Polite },style=MaterialTheme.typography.bodySmall)
+  }
  }
 }
 

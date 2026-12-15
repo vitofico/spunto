@@ -1,3 +1,5 @@
+import { useState } from "react";
+import styles from "./Notifications.module.css";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { useNotificationPages } from "../features/Notifications";
@@ -19,17 +21,36 @@ export default function NotificationsPage() {
   const owner = useOwner();
   const feed = useNotificationPages();
   const events = feed.data?.pages.flatMap((page) => page.notifications) ?? [];
+  const [unread, setUnread] = useState(false);
+  const [first, setFirst] = useState(false);
+  const [kind, setKind] = useState("");
+  const filtered = unread || first || !!kind;
+  const visible = events.filter(
+    (item) => (!unread || !item.read) && (!kind || item.kind === kind),
+  );
+  if (first) visible.sort((a, b) => Number(a.read) - Number(b.read));
   const client = useQueryClient();
   const [, navigate] = useLocation();
   const open = useMutation({
-    mutationFn: async (event: CollaborationNotification) => {
+    mutationFn: async ({
+      event,
+      markOnly,
+    }: {
+      event: CollaborationNotification;
+      markOnly?: boolean;
+    }) => {
       const note = event.note_id && encodeURIComponent(event.note_id);
+      if (markOnly && event.read) return;
       if (!event.read) {
         await api.readNotification(event.id);
         void client.invalidateQueries({ queryKey: ["notifications", owner] });
-        void client.invalidateQueries({
+        const update = client.invalidateQueries({
           queryKey: ["notification-pages", owner],
         });
+        if (markOnly) {
+          await update;
+          return;
+        }
       }
       if (event.kind === "note_shared" && note) {
         navigate(
@@ -49,43 +70,163 @@ export default function NotificationsPage() {
         <p>{t("notifications.hosted")}</p>
       ) : feed.error ? (
         <p className="error" role="alert">
-          {feed.error.message}
+          {feed.error.message}{" "}
+          <button
+            className="button"
+            disabled={feed.isFetching}
+            onClick={() => void feed.refetch()}
+          >
+            {t("app.try_again")}
+          </button>
         </p>
       ) : feed.isPending ? (
         <p role="status">{t("notifications.loading")}</p>
-      ) : !events.length ? (
-        <p className="muted">{t("notifications.empty")}</p>
       ) : (
-        <ul className="stack">
-          {events.map((event) => (
-            <li key={event.id} className="entry">
-              <button
-                className="button"
-                disabled={open.isPending}
-                onClick={() => open.mutate(event)}
-              >
-                {t(`notifications.${event.kind}`, {
+        <>
+          <div className={styles.tools}>
+            {!!events.length && (
+              <span className="muted" role="status">
+                {t("journey.scope")} ·{" "}
+                {events.filter((item) => !item.read).length}
+              </span>
+            )}
+            <button
+              className="button"
+              disabled={feed.isFetching || open.isPending}
+              onClick={() => void feed.refetch()}
+            >
+              {feed.isRefetching
+                ? t("notifications.loading")
+                : t("journey.refresh")}
+            </button>
+          </div>
+          {!!events.length && (
+            <>
+              <details className={styles.filter}>
+                <summary>{t("journey.filter")}</summary>
+                <div className={styles.options}>
+                  <select
+                    className="field"
+                    aria-label={t("journey.filter")}
+                    value={kind}
+                    onChange={(e) => setKind(e.target.value)}
+                  >
+                    <option value="">{t("journey.all")}</option>
+                    <option value="note_shared">{t("journey.shared")}</option>
+                    <option value="note_created">{t("journey.created")}</option>
+                    <option value="space_joined">{t("journey.joined")}</option>
+                  </select>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={unread}
+                      onChange={(e) => setUnread(e.target.checked)}
+                    />
+                    {t("journey.unread")}
+                  </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={first}
+                      disabled={unread}
+                      onChange={(e) => setFirst(e.target.checked)}
+                    />
+                    {t("journey.first")}
+                  </label>
+                </div>
+              </details>
+              {filtered && (
+                <button
+                  className="button"
+                  onClick={() => {
+                    setKind("");
+                    setFirst(false);
+                    setUnread(false);
+                  }}
+                >
+                  {t("search.clear_filters")}
+                </button>
+              )}
+            </>
+          )}
+          {!visible.length ? (
+            <p className="muted" role="status">
+              {events.length ? t("journey.none") : t("notifications.empty")}
+            </p>
+          ) : (
+            <ul className="stack">
+              {visible.map((event) => {
+                const title = t(`notifications.${event.kind}`, {
                   space: event.workspace_name,
-                })}
-              </button>{" "}
-              {!event.read && <strong>{t("notifications.new")}</strong>}{" "}
-              <time
-                className="muted"
-                dateTime={new Date(event.created_at).toISOString()}
-              >
-                {new Date(event.created_at).toLocaleString(getLanguage(), {
+                });
+                const date = new Date(event.created_at);
+                const time = date.toLocaleString(getLanguage(), {
                   dateStyle: "medium",
-                  timeStyle: "short",
-                })}
-              </time>
-            </li>
-          ))}
-        </ul>
+                  timeStyle: "medium",
+                });
+                const pending =
+                  open.isPending && open.variables.event.id === event.id;
+                return (
+                  <li
+                    key={event.id}
+                    className={styles.event}
+                    data-unread={!event.read || undefined}
+                    aria-busy={pending}
+                  >
+                    <button
+                      className="button"
+                      disabled={open.isPending}
+                      onClick={() => open.mutate({ event })}
+                      aria-describedby={`event-${event.id}`}
+                    >
+                      {title}
+                    </button>
+                    <div id={`event-${event.id}`} className={styles.meta}>
+                      {!event.read && <strong>{t("notifications.new")}</strong>}
+                      {event.kind === "note_shared" &&
+                        !!event.workspace_name.trim() && (
+                          <span>{event.workspace_name}</span>
+                        )}
+                      <time className="muted" dateTime={date.toISOString()}>
+                        {time}
+                      </time>
+                      {pending ? (
+                        <span role="status">{t("notifications.loading")}</span>
+                      ) : (
+                        !event.read && (
+                          <button
+                            className="button"
+                            disabled={open.isPending}
+                            aria-label={[
+                              t("journey.mark"),
+                              title,
+                              event.kind === "note_shared"
+                                ? event.workspace_name.trim()
+                                : "",
+                              time,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                            onClick={() =>
+                              open.mutate({ event, markOnly: true })
+                            }
+                          >
+                            {t("journey.mark")}
+                          </button>
+                        )
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </>
       )}
-      {feed.hasNextPage && (
+      {hosted && !feed.error && feed.hasNextPage && (
         <button
           className="button"
-          disabled={feed.isFetchingNextPage}
+          disabled={feed.isFetching || open.isPending}
           onClick={() => void feed.fetchNextPage()}
         >
           {t("search.load_more_results")}

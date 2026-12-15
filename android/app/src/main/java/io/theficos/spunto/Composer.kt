@@ -420,6 +420,11 @@ import kotlinx.coroutines.flow.flowOf
  // "#" lands at the caret and opens label suggestions; a checklist item starts on its own line.
  fun insertLabel() { val before=value.text.getOrNull(value.selection.min-1);insertAtCaret(if(before==null || before.isWhitespace() || before in "([") "#" else " #") }
  fun insertTask() {
+  if(!value.selection.collapsed) {
+   applyEdit(value.formatEdit(FormatMark.Tasks))
+   if(!focused) focus.requestFocus()
+   return
+  }
   val caret=value.selection.max;val lineStart=value.text.lastIndexOf('\n',caret-1)+1;val lineEnd=value.text.indexOf('\n',caret).let {if(it<0) value.text.length else it}
   if(value.text.substring(lineStart,lineEnd).isBlank()) insertAtCaret("- [ ] ",lineStart,lineEnd) else insertAtCaret("\n- [ ] ",lineEnd,lineEnd)
  }
@@ -632,11 +637,17 @@ import kotlinx.coroutines.flow.flowOf
   if(toolTray==ComposerToolTray.Insert && tools && groupedInsert && !listening) {
    ComposerInsertTray(trayHeight,ready && !closing,recordAvailable,recordEnabled,::closeToolTray,
     onLabel={closeToolTray();insertLabel()},onTask={closeToolTray();insertTask()},onRecord={closeToolTray();recordTap()},
+    onFormat={toolTray=ComposerToolTray.Format},
     onTemplates=if(offerTemplates) ({toolTray=ComposerToolTray.Templates}) else null,
     privateNote=privateCapture,onPrivate=if(plainCapture && canEditDecision) ({
      saved=false;ownerRevision++;privateCapture=!privateCapture;lease.privateNote=privateCapture
      closeToolTray()
     }) else null)
+  } else if(toolTray==ComposerToolTray.Format && tools && !listening) {
+   FormatPanel(value,trayHeight,recordEnabled && canWrite,::closeToolTray) { mark ->
+    applyEdit(value.formatEdit(mark))
+    closeToolTray();focus.requestFocus()
+   }
   } else if(toolTray==ComposerToolTray.Templates && offerTemplates) {
    CaptureTemplates(model,value,trayHeight,recordEnabled && canWrite,::closeToolTray) {
     applyEdit(it,R.string.capture_template_applied)
@@ -692,6 +703,7 @@ import kotlinx.coroutines.flow.flowOf
     },enabled=canWrite && ready && !closing && !saving && !imageBusy && photoPickerKeyboard==null) {Icon(painterResource(if(groupedInsert) R.drawable.ic_attach else R.drawable.ic_image),contentDescription=context.getString(R.string.core_add_image),modifier=Modifier.size(24.dp))}
     if(mic) ComposerDictationAction(ready && !closing && !voice.hasSession && pendingRecording==null,false,startingVoice) {closeToolTray();micTap()}
     generatedImage?.invoke()
+    if(!groupedInsert) FormatButton(recordEnabled && canWrite) {closeToolTray();toolTray=ComposerToolTray.Format}
     if(!groupedInsert && offerTemplates) ComposerTrayAction(R.drawable.ic_copy,R.string.capture_templates,recordEnabled && canWrite) {closeToolTray();toolTray=ComposerToolTray.Templates}
     if(!groupedInsert && recordAvailable) TextButton(onClick={closeToolTray();recordTap()},enabled=recordEnabled,modifier=Modifier.heightIn(min=48.dp)) {Text(context.getString(R.string.core_record))}
    }
@@ -760,7 +772,7 @@ import kotlinx.coroutines.flow.flowOf
  }
 }
 
-private enum class ComposerToolTray { Insert, Writing, Templates }
+private enum class ComposerToolTray { Insert, Writing, Templates, Format }
 internal fun languageName(context:Context,tag:String):String {
  val locale=context.resources.configuration.locales[0]
  return if(tag=="auto") context.getString(R.string.core_auto)

@@ -53,6 +53,10 @@ private fun filterDateLabel(context:Context,raw:String)=raw.takeIf {it.isNotBlan
   Text(context.getString(R.string.core_date_created),style=MaterialTheme.typography.titleSmall)
   Text(context.getString(R.string.filter_utc_hint),style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
   FlowRow(horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
+   val yesterday=today.minusDays(1).toString()
+   val month=today.withDayOfMonth(1).toString()
+   FilterChip(selected=from==yesterday && to==yesterday,onClick={onFrom(yesterday);onTo(yesterday)},label={Text(context.getString(R.string.library_yesterday))})
+   FilterChip(selected=from==month && to==today.toString(),onClick={onFrom(month);onTo(today.toString())},label={Text(context.getString(R.string.library_month))})
    listOf(context.getString(R.string.core_today) to 1L,context.getString(R.string.core_last_week) to 7L,context.getString(R.string.core_last_month) to 30L).forEach {(label,days) ->
     val start=today.minusDays(days-1).toString();val end=today.toString()
     FilterChip(selected=from==start && to==end,onClick={onFrom(start);onTo(end)},label={Text(label)})
@@ -63,13 +67,23 @@ private fun filterDateLabel(context:Context,raw:String)=raw.takeIf {it.isNotBlan
    OutlinedButton(onClick={onPick("to")},modifier=Modifier.weight(1f).semantics {contentDescription=context.getString(R.string.core_choose_end)},shape=MaterialTheme.shapes.medium,contentPadding=PaddingValues(SpuntoSpacing.s16)) {Column {Text(context.getString(R.string.core_through),style=MaterialTheme.typography.labelSmall);Text(filterDateLabel(context,to))}}
   }
   if(!valid) Text(context.getString(R.string.core_end_before_start),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
-  if(from.isNotBlank() || to.isNotBlank()) TextButton(onClick={onFrom("");onTo("")}) {Text(context.getString(R.string.core_clear_dates))}
+  if(from.isNotBlank() && to.isNotBlank() && valid) Text(context.getString(R.string.library_days)+" · "+inclusiveSearchDays(from,to),style=MaterialTheme.typography.labelMedium)
+  if(from.isNotBlank() || to.isNotBlank()) FlowRow(horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
+   if(!valid) TextButton(onClick={onFrom(to);onTo(from)}) {Text(context.getString(R.string.library_swap))}
+   if(from.isNotBlank() && to.isNotBlank()) {
+    TextButton(onClick={onFrom("")}) {Text(context.getString(R.string.library_start))}
+    TextButton(onClick={onTo("")}) {Text(context.getString(R.string.library_end))}
+   }
+   TextButton(onClick={onFrom("");onTo("")}) {Text(context.getString(R.string.core_clear_dates))}
+  }
   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s12),verticalAlignment=Alignment.CenterVertically) {
    TextButton(onClick=onDismiss,modifier=Modifier.weight(1f)) {Text(context.getString(R.string.core_cancel))}
    Button(onClick=onApply,enabled=valid,modifier=Modifier.weight(1f)) {Text(context.getString(R.string.core_apply_filters))}
   }
  }
 }
+
+internal fun inclusiveSearchDays(from:String,to:String):Long=LocalDate.parse(to).toEpochDay()-LocalDate.parse(from).toEpochDay()+1
 
 /** What an active date filter reads as on its pill: a preset's name, or the dates. */
 internal fun dateFilterLabel(context:Context,from:String,to:String,today:LocalDate=LocalDate.now(ZoneOffset.UTC)):String {

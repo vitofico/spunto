@@ -1,0 +1,9 @@
+<resources>
+    <string name="nav_clear">Clear label search</string>
+    <string name="nav_popular">Most notes first</string>
+    <string name="nav_shown">Labels shown: %1$d</string>
+    <string name="nav_title">Write, read and find notes</string>
+    <string name="nav_body">Format selected text, open a note in reading mode or find a nested label with words from its path. Sort labels by note count to revisit your busiest topics.</string>
+    <string name="nav_fonttitle">Make Spunto easier to read</string>
+    <string name="nav_fontbody">Preview reading fonts in Appearance and reset the reading settings together.</string>
+</resources>

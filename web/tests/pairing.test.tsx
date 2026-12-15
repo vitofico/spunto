@@ -56,6 +56,9 @@ it("creates only on request, renders a local QR and copies the interoperable JSO
     fireEvent.click(screen.getByRole("button", { name: "Copy pairing code" }));
   });
   expect(clipboard.copyText).toHaveBeenCalledWith(encoded);
+  expect(screen.queryByRole("img")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show QR code" }));
+  expect(screen.getByRole("img")).toBeTruthy();
   expect(localStorage.getItem("spunto-pairing")).toBeNull();
 });
 it("removes expired QR and copy controls and permits a fresh code", async () => {
@@ -107,5 +110,23 @@ it("shows a recoverable API failure without storing or displaying a code", async
   render(<PairDevice />);
   await open();
   expect(screen.getByRole("alert").textContent).toBe("Please sign in again.");
+  expect(screen.queryByRole("img")).toBeNull();
+});
+
+it("keeps a failed replacement inside the visible pairing dialog", async () => {
+  render(<PairDevice />);
+  await open();
+  await act(async () => {
+    vi.advanceTimersByTime(300000);
+  });
+  vi.mocked(api.createPairing).mockRejectedValue(
+    new Error("Please sign in again."),
+  );
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Create a new code" }));
+  });
+  expect(screen.getByRole("dialog").contains(screen.getByRole("alert"))).toBe(
+    true,
+  );
   expect(screen.queryByRole("img")).toBeNull();
 });

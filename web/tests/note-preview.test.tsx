@@ -263,3 +263,14 @@ it.each(["()", "[]", "{}"])(
     expect(screen.getAllByRole("link", { name: "ideas" })).toHaveLength(1);
   },
 );
+
+it("reports checked tasks after a supplementary Unicode character using the rendered offset", () => {
+  const source = "👋 Café\n- [x] visit";
+  card(
+    "Café",
+    '<p>👋 Café</p><ul><li><input type="checkbox" data-checkbox-offset="11"> visit</li></ul>',
+    source,
+  );
+  expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
+  expect(screen.getByText("✓ 1 of 1 done")).toBeTruthy();
+});

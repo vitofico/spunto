@@ -1,6 +1,9 @@
 package io.theficos.spunto
 
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.selection.toggleable
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -22,10 +25,10 @@ import androidx.compose.ui.unit.dp
 import io.theficos.spunto.core.design.*
 
 /** Reused by the picker and label page; counts already include distinct descendant notes. Long-press manages a label. */
-internal fun LazyListScope.labelTreeItems(rows:List<LabelTreeRow>,onLabel:(String)->Unit,onManageLabel:((String)->Unit)?=null,managementAvailable:Boolean=true) {
+internal fun LazyListScope.labelTreeItems(rows:List<LabelTreeRow>,onLabel:(String)->Unit,onManageLabel:((String)->Unit)?=null,managementAvailable:Boolean=true,flat:Boolean=false) {
  items(rows,key={"label:"+it.key}) {row ->
   val context=LocalContext.current
-  SheetRow("#${row.path.substringAfterLast('/')}",row.selected,Modifier.testTag("label:"+row.key),count=row.count,depth=row.depth,description=context.getString(R.string.core_label_count,row.path,notesCount(context.resources,row.count)),
+  SheetRow(if(flat) "#${row.path}" else "#${row.path.substringAfterLast('/')}",row.selected,Modifier.testTag("label:"+row.key),count=row.count,depth=if(flat) 0 else row.depth,description=context.getString(R.string.core_label_count,row.path,notesCount(context.resources,row.count)),
    onLongClick=onManageLabel?.takeIf {managementAvailable}?.let {manage -> {manage(row.path)}},longClickLabel=context.getString(R.string.core_manage_label,row.path)) {onLabel(row.key)}
  }
 }
@@ -55,17 +58,30 @@ internal fun LazyListScope.labelTreeItems(rows:List<LabelTreeRow>,onLabel:(Strin
 ) {
  val context=LocalContext.current
  var query by remember {mutableStateOf("")};var showMore by remember {mutableStateOf(false)}
+ var popular by remember { mutableStateOf(false) }
+ val focus=remember { FocusRequester() }
  val latest by rememberUpdatedState(snapshot)
  val views=remember(snapshot.manifest,onDecisions!=null) {declaredActiveViews(snapshot.manifest).filter {onDecisions==null || it.route!=DecisionViewRoute}}
- val rows=remember(snapshot.labels,query,snapshot.route) {labelSheetRows(snapshot.labels,query,snapshot.route.takeIf {it.startsWith("label:")}?.removePrefix("label:"))}
+ val rows=remember(snapshot.labels,query,snapshot.route,popular) {labelSheetRows(snapshot.labels,query,snapshot.route.takeIf {it.startsWith("label:")}?.removePrefix("label:"),popular)}
  // Fully open from the start, and one scrolling column, so large font sizes still reach every row.
  ModalBottomSheet(onDismissRequest=onDismiss,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),scrimColor=MaterialTheme.colorScheme.scrim) {
   LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(.9f).imePadding(),contentPadding=PaddingValues(start=SpuntoSpacing.s8,end=SpuntoSpacing.s8,bottom=SpuntoSpacing.s24)) {
-   item(key="find") {OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=SpuntoSpacing.s12,vertical=SpuntoSpacing.s4),placeholder={Text(context.getString(R.string.core_find_label))},singleLine=true)}
-   items(listOfNotNull(Triple("timeline",context.getString(R.string.core_all_notes),R.drawable.ic_notes),Triple("archive",context.getString(R.string.core_archive_title),R.drawable.ic_archive),Triple("trash",context.getString(R.string.core_trash),R.drawable.ic_trash),Triple("review",context.getString(R.string.core_review),R.drawable.ic_inbox).takeIf {reviewWaiting>0 || snapshot.route=="review"}),key={it.first}) {(route,title,glyph) ->
+   item(key="find") {
+    OutlinedTextField(
+     query,{query=it},Modifier.fillMaxWidth().padding(horizontal=SpuntoSpacing.s12,vertical=SpuntoSpacing.s4).focusRequester(focus),
+     label={Text(context.getString(R.string.core_find_label))},singleLine=true,
+     trailingIcon=if(query.isEmpty()) null else {{
+      IconButton(onClick={query="";focus.requestFocus()},modifier=Modifier.semantics {contentDescription=context.getString(R.string.nav_clear)}) {
+       Text("×",style=MaterialTheme.typography.titleLarge)
+      }
+     }},
+    )
+   }
+   items(listOfNotNull(Triple("timeline",context.getString(R.string.core_all_notes),R.drawable.ic_notes),Triple("archive",context.getString(R.string.core_archive_title),R.drawable.ic_archive),Triple("trash",context.getString(R.string.core_trash),R.drawable.ic_trash),Triple("review",context.getString(R.string.core_review),R.drawable.ic_inbox).takeIf {reviewWaiting>0 || snapshot.route=="review"}).filter {query.isBlank() || it.first==snapshot.route},key={it.first}) {(route,title,glyph) ->
     val count=when(route) {"timeline" -> allNotes;"review" -> reviewWaiting;else -> null}
     SheetRow(title,snapshot.route==route,count=count,description=count?.let {context.getString(R.string.core_title_count,title,notesCount(context.resources,it))}.takeIf {route=="timeline"},glyph=glyph) {onRoute(route)}
    }
+   if(query.isBlank()) {
    if(onThinkingDesk!=null) item(key=ThinkingDeskRoute) {
     SheetRow(context.getString(R.string.settings_plugin_thinking_desk_name),false,glyph=R.drawable.ic_inbox,onClick=onThinkingDesk)
    }
@@ -84,9 +100,24 @@ internal fun LazyListScope.labelTreeItems(rows:List<LabelTreeRow>,onLabel:(Strin
      SheetRow(localizedViewTitle(context,view,snapshot.manifest,snapshot.catalog),snapshot.route==view.route,onLongClick=onManageViews.takeIf {managementAvailable},longClickLabel=context.getString(R.string.core_manage_views)) {resolveViewRoute(latest.manifest,view.route)?.takeIf {!it.hidden || showMore}?.let {onRoute(it.route)}}
     }
    }
-   item(key="labels") {SheetOverline(context.getString(R.string.core_labels))}
-   if(rows.isEmpty()) item(key="no-labels") {Text(if(snapshot.labels.isEmpty()) context.getString(R.string.core_labels_hint) else context.getString(R.string.core_no_labels_match),Modifier.padding(horizontal=SpuntoSpacing.s12,vertical=SpuntoSpacing.s8),style=MaterialTheme.typography.bodyMedium,color=SpuntoColors.ink3)}
-   labelTreeItems(rows,onLabel={key ->if(latest.labels.any {it.key==key}) onRoute("label:$key")},onManageLabel={path ->if(managementAvailable && latest.labels.any {it.path==path}) onManageLabels(path)},managementAvailable=managementAvailable)
+   }
+   item(key="labels") {
+    SheetOverline(context.getString(R.string.core_labels))
+    if(snapshot.labels.size>1) Row(
+     Modifier.fillMaxWidth().heightIn(min=48.dp).toggleable(popular,role=Role.Checkbox,onValueChange={popular=it}).padding(horizontal=SpuntoSpacing.s12),
+     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8),
+    ) {
+     Checkbox(checked=popular,onCheckedChange=null)
+     Text(context.getString(R.string.nav_popular),style=MaterialTheme.typography.bodyMedium)
+    }
+    if(query.isNotBlank() && rows.isNotEmpty()) Text(
+     context.getString(R.string.nav_shown,rows.size),
+     Modifier.padding(horizontal=SpuntoSpacing.s12).semantics {liveRegion=LiveRegionMode.Polite},
+     style=MaterialTheme.typography.bodySmall,color=SpuntoColors.ink3,
+    )
+   }
+   if(rows.isEmpty()) item(key="no-labels") {Text(if(snapshot.labels.isEmpty()) context.getString(R.string.core_labels_hint) else context.getString(R.string.core_no_labels_match),Modifier.semantics {liveRegion=LiveRegionMode.Polite}.padding(horizontal=SpuntoSpacing.s12,vertical=SpuntoSpacing.s8),style=MaterialTheme.typography.bodyMedium,color=SpuntoColors.ink3)}
+   labelTreeItems(rows,onLabel={key ->if(latest.labels.any {it.key==key}) onRoute("label:$key")},onManageLabel={path ->if(managementAvailable && latest.labels.any {it.path==path}) onManageLabels(path)},managementAvailable=managementAvailable,flat=popular)
    item(key="manage") {Text(if(managementAvailable && rows.isNotEmpty()) context.getString(R.string.core_long_press_label) else managementMessage ?: context.getString(R.string.core_manage_connect),Modifier.padding(horizontal=SpuntoSpacing.s12,vertical=SpuntoSpacing.s12),style=MaterialTheme.typography.bodySmall,color=SpuntoColors.ink3)}
    item(key="settings") {HorizontalDivider(Modifier.padding(horizontal=SpuntoSpacing.s12),color=MaterialTheme.colorScheme.outlineVariant);SheetRow(context.getString(R.string.core_settings),false) {onSettings()}}
   }

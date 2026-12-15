@@ -1,0 +1,23 @@
+<resources>
+    <string name="library_month">Diesen Monat</string>
+    <string name="library_start">Startdatum löschen</string>
+    <string name="library_end">Enddatum löschen</string>
+    <string name="library_swap">Daten tauschen</string>
+    <string name="library_days">Tage (UTC)</string>
+    <string name="library_widen">Alle Zeiträume durchsuchen</string>
+    <string name="library_duplicate">Eine gespeicherte Suche hat bereits diesen Namen.</string>
+    <string name="library_quota">Lösche eine gespeicherte Suche, um Platz zu schaffen.</string>
+    <string name="library_remove">Diese gespeicherte Suche löschen?</string>
+    <string name="library_filter">Gespeicherte Suchen filtern</string>
+    <string name="library_selected">Ausgewählt</string>
+    <string name="library_reset">Auswahl aufheben</string>
+    <string name="library_full">Hebe die Auswahl einer Notiz auf, um eine andere hinzuzufügen.</string>
+    <string name="library_loaded">Geladen</string>
+    <string name="library_missing">Keine passenden Sammlungen</string>
+    <string name="library_first">Ganz nach oben</string>
+    <string name="library_last">Ganz nach unten</string>
+    <string name="library_dirty">Ungespeicherte Änderungen</string>
+    <string name="library_rename">Umbenennen</string>
+    <string name="library_yesterday">Gestern</string>
+    <string name="library_long">Kürze die Suche auf 500 Zeichen.</string>
+</resources>

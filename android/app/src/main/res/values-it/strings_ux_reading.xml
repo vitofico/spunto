@@ -1,0 +1,19 @@
+<resources>
+    <string name="reading_tools">Opzioni di lettura</string>
+    <string name="reading_mode">Modalità lettura</string>
+    <string name="reading_hint">Leggi senza modificare il testo o spuntare le attività.</string>
+    <string name="reading_large">Testo più grande</string>
+    <string name="reading_space">Più spazio tra le righe</string>
+    <string name="reading_sans">Senza grazie</string>
+    <string name="reading_reset">Ripristina opzioni di lettura</string>
+    <string name="reading_words">Parole</string>
+    <string name="reading_chars">Caratteri</string>
+    <string name="reading_min">≈ %1$d min</string>
+    <string name="reading_top">Torna in alto</string>
+    <string name="reading_label">Apri etichetta</string>
+    <string name="reading_more">Altre etichette</string>
+    <string name="reading_same">Testo uguale a quello attuale</string>
+    <string name="reading_versions">Versioni</string>
+    <string name="reading_history">Vedi cronologia</string>
+    <string name="reading_restore">Ripristinare questa versione?</string>
+</resources>

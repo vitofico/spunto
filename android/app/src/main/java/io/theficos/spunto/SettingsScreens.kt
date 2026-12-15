@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import io.theficos.spunto.core.design.SpuntoSpacing
 import io.theficos.spunto.core.design.SpuntoType
 import io.theficos.spunto.core.plugins.*
+import io.theficos.spunto.core.model.fold
 import io.theficos.spunto.data.sync.SyncStatus
 import io.theficos.spunto.plugins.dictation.*
 import kotlinx.coroutines.flow.first
@@ -194,12 +195,40 @@ internal fun signOutText(resources:Resources,pending:Int,online:Boolean)=
 }
 @Composable internal fun NativePluginCatalogList(projection:NativePluginCatalog,ai:JsonObject,online:Boolean,busy:Boolean,undo:PluginUndo?,onToggle:(NativePluginFacts,Boolean)->Unit,onSettings:(String)->Unit,onReview:(String)->Unit,onUndo:()->Unit,onWeb:(String)->Unit,readOnly:Boolean=false) {
  val resources=LocalContext.current.resources
- var onlyOn by rememberSaveable {mutableStateOf(false)}
+ var state by rememberSaveable {mutableStateOf("all")}
  var filter by rememberSaveable {mutableStateOf("")}
- val matches=projection.rows.filter { plugin ->
-  (!onlyOn || plugin.wantedOn) && (filter.isBlank() ||
-   localizedPluginName(resources,plugin.raw).contains(filter.trim(),ignoreCase=true) ||
-   localizedPluginDescription(resources,plugin.raw).contains(filter.trim(),ignoreCase=true))
+ var category by rememberSaveable {mutableStateOf("")}
+ var scope by rememberSaveable {mutableStateOf("")}
+ var advanced by rememberSaveable {mutableStateOf(false)}
+ var alphabetical by rememberSaveable {mutableStateOf(false)}
+ val narrowed=state!="all" || filter.isNotBlank() || category!="" || scope!=""
+ val words=fold(filter.trim()).split(Regex("\\s+"))
+ val filtered=projection.rows.filter { plugin ->
+  (category=="" || category==plugin.category) && when(scope) {
+   "device" -> plugin.raw.pluginText("kind")=="device"
+   "operator" -> plugin.raw.pluginText("origin")=="operator"
+   "ai","net" -> plugin.permissions.orEmpty().any {it.startsWith("$scope.")}
+   else -> true
+  } && (filter.isBlank() || run {
+   val text=fold(listOf(plugin.id,localizedPluginName(resources,plugin.raw),localizedPluginDescription(resources,plugin.raw),pluginCategoryName(resources,plugin.category),plugin.permissions.orEmpty().joinToString(" ")).joinToString(" "))
+   words.all {text.contains(it)}
+  })
+ }
+ val enabled=filtered.count {it.wantedOn}
+ fun attention(plugin:NativePluginFacts)=plugin.state=="waiting" || plugin.state=="failed"
+ val attentionCount=filtered.count(::attention)
+ val matches=filtered.filter { plugin ->
+  when(state) {
+   "all" -> true
+   "attention" -> attention(plugin)
+   else -> plugin.wantedOn==(state=="on")
+  }
+ }.let {rows ->
+  if(!alphabetical) rows else {
+   val locale=LocalConfiguration.current.locales[0]
+   val collator=remember(locale) {java.text.Collator.getInstance(locale)}
+   rows.sortedWith(compareBy(collator) {localizedPluginName(resources,it.raw)})
+  }
  }
  val quiet=MaterialTheme.colorScheme.onSurfaceVariant
  LazyColumn(contentPadding=PaddingValues(horizontal=SpuntoSpacing.s20,vertical=SpuntoSpacing.s16)) {
@@ -214,18 +243,58 @@ internal fun signOutText(resources:Resources,pending:Int,online:Boolean)=
     OutlinedTextField(filter,{filter=it},Modifier.fillMaxWidth(),singleLine=true,
      label={ Text(resources.getString(R.string.local_plugin_find)) },
      trailingIcon={if(filter.isNotEmpty()) TextButton(onClick={filter=""}) {Text(resources.getString(R.string.core_clear))}})
-    FlowRow(horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {FilterChip(!onlyOn,{onlyOn=false},label={Text(resources.getString(R.string.settings_all ,projection.rows.size))});FilterChip(onlyOn,{onlyOn=true},label={Text(resources.getString(R.string.settings_on ,projection.onCount))})}
+    FlowRow(horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
+     FilterChip(state=="all",{state="all"},label={Text(resources.getString(R.string.settings_all,filtered.size))})
+     FilterChip(state=="on",{state="on"},label={Text(resources.getString(R.string.settings_on,enabled))})
+     FilterChip(state=="off",{state="off"},label={Text("${resources.getString(R.string.uxsettings_off)} ${filtered.size-enabled}")})
+     if(attentionCount>0 || state=="attention") FilterChip(state=="attention",{state="attention"},label={Text("${resources.getString(R.string.uxsettings_attention)} $attentionCount")})
+     TextButton(onClick={advanced=!advanced},modifier=Modifier.semantics {
+      stateDescription=resources.getString(if(advanced) R.string.settings_expanded else R.string.settings_collapsed)
+     }) {
+      Text(resources.getString(R.string.uxsettings_filters)+if(category!="" || scope!="" || alphabetical) " •" else "")
+      Icon(painterResource(R.drawable.ic_expand),contentDescription=null,modifier=Modifier.size(20.dp).rotate(if(advanced) 180f else 0f))
+     }
+    }
+    if(advanced) {
+     PluginFilterMenu(resources.getString(R.string.uxsettings_category),category,pluginGroups.associateWith {pluginCategoryName(resources,it)}) {category=it}
+     PluginFilterMenu(resources.getString(R.string.uxsettings_scope),scope,mapOf(
+      "device" to "Android","ai" to resources.getString(R.string.settings_ai),
+      "net" to resources.getString(R.string.uxsettings_network),"operator" to resources.getString(R.string.uxsettings_operator)
+     )) {scope=it}
+     Row(Modifier.fillMaxWidth().toggleable(alphabetical,role=Role.Checkbox,onValueChange={alphabetical=it}).heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s12)) {
+      Checkbox(alphabetical,null)
+      Text(resources.getString(R.string.uxsettings_alpha))
+     }
+    }
+    if(narrowed && projection.valid) FlowRow(horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
+     Text(if(matches.isEmpty()) resources.getString(R.string.local_no_plugin) else "${resources.getString(R.string.uxsettings_results)} · ${matches.size}",
+      Modifier.padding(vertical=SpuntoSpacing.s12).semantics {liveRegion=LiveRegionMode.Polite},style=MaterialTheme.typography.bodyMedium,color=quiet)
+     TextButton(onClick={state="all";filter="";category="";scope=""}) {Text(resources.getString(R.string.uxsettings_reset))}
+    }
     if(!online) Text(resources.getString(if(readOnly) R.string.local_viewer else R.string.settings_changes_need_a_connection),style=MaterialTheme.typography.bodySmall,color=quiet)
     if(!projection.valid) Text(resources.getString(R.string.settings_plugin_catalog_unavailable_connect_to_refresh_it),style=MaterialTheme.typography.bodySmall,color=quiet)
     NativePluginUndo(undo,projection.rows.firstOrNull {it.id==undo?.pluginId}?.let {localizedPluginName(resources,it.raw)} ?: resources.getString(R.string.settings_plugin),online,busy,onUndo)
    }
   }
-  if(matches.isEmpty() && filter.isNotBlank()) item { Text(resources.getString(R.string.local_no_plugin)) }
+
   pluginGroups.forEach {group ->
-   val total=projection.rows.filter {it.category==group};val entries=matches.filter {it.category==group}
+   val entries=matches.filter {it.category==group}
    if(entries.isNotEmpty()) {
-    item(key="group:$group") {Text(resources.getString(R.string.settings_of_on_5ce1c ,pluginCategoryName(resources,group),total.count {it.wantedOn},total.size).uppercase(),Modifier.padding(top=SpuntoSpacing.s24,bottom=SpuntoSpacing.s4).semantics {heading()},style=SpuntoType.overline,color=quiet)}
+    item(key="group:$group") {Text(resources.getString(R.string.settings_of_on_5ce1c ,pluginCategoryName(resources,group),entries.count {it.wantedOn},entries.size).uppercase(),Modifier.padding(top=SpuntoSpacing.s24,bottom=SpuntoSpacing.s4).semantics {heading()},style=SpuntoType.overline,color=quiet)}
     items(entries,key={it.id}) {plugin -> NativePluginRow(plugin,online,busy,{onToggle(plugin,it)},{onSettings(plugin.id)},{onReview(plugin.id)},onWeb)}
+   }
+  }
+ }
+}
+
+@Composable private fun PluginFilterMenu(title:String,selected:String,choices:Map<String,String>,onSelect:(String)->Unit) {
+ val all=LocalContext.current.resources.getString(R.string.uxsettings_all)
+ var open by remember {mutableStateOf(false)}
+ Box {
+  OutlinedButton(onClick={open=true}) {Text("$title · ${choices[selected] ?: all}")}
+  DropdownMenu(expanded=open,onDismissRequest={open=false}) {
+   (mapOf("" to all)+choices).forEach { (key,name) ->
+    DropdownMenuItem(text={Text(name)},onClick={open=false;onSelect(key)})
    }
   }
  }

@@ -21,6 +21,7 @@ class AskEntryTest {
   var editing by mutableStateOf(true)
   compose.setContent { SpuntoTheme("carta","light") { AskModelPicker(inventory, selected, editing) { selected=it } } }
   compose.onNodeWithText("local").performClick()
+  compose.onNodeWithText("External").assertIsDisplayed()
   compose.onNodeWithText("remote").performClick()
   compose.runOnIdle { assertEquals("remote", selected); assertTrue(inventory.leavesNetwork(selected)); editing=false }
   compose.onNodeWithText("remote").assertIsNotEnabled()
@@ -39,7 +40,8 @@ class AskEntryTest {
   compose.onNodeWithText("Reading your notes…").assertIsNotEnabled()
   compose.runOnIdle {asking=false;question="x".repeat(501)}
   compose.onNodeWithText("Ask your notes").assertIsNotEnabled()
-  compose.runOnIdle {question="💡".repeat(500)}
+  compose.onNodeWithText("Characters over the limit: 1").assertExists()
+  compose.runOnIdle {question=" "+"💡".repeat(500)+" "}
   compose.onNodeWithText("Ask your notes").assertIsEnabled()
   compose.runOnIdle {enabled=false;question="Another question"}
   compose.onNodeWithText("Ask is switched off. Turn on Ask in Settings → Plugins.").assertIsDisplayed()

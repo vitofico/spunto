@@ -1,0 +1,21 @@
+<resources>
+    <string name="journey_topics">Themen</string>
+    <string name="journey_show">Passwort anzeigen</string>
+    <string name="journey_hide">Passwort verbergen</string>
+    <string name="journey_private">Halte den Code geheim. Verwende ihn nur auf deinem eigenen Telefon.</string>
+    <string name="journey_scan">Öffne im Web Einstellungen → Geräte → Android-Gerät koppeln.</string>
+    <string name="journey_received">Code erhalten. Prüfe vor dem Koppeln die Serveradresse.</string>
+    <string name="journey_clear">Code löschen</string>
+    <string name="journey_filter">Aktivität filtern</string>
+    <string name="journey_refresh">Aktualisieren</string>
+    <string name="journey_all">Alle Ereignisse</string>
+    <string name="journey_shared">Geteilte Notizen</string>
+    <string name="journey_created">Neue Notizen</string>
+    <string name="journey_joined">Einladungen zu Bereichen</string>
+    <string name="journey_unread">Nur ungelesene</string>
+    <string name="journey_first">Ungelesene zuerst</string>
+    <string name="journey_mark">Als gelesen markieren</string>
+    <string name="journey_scope">Ungelesen in den geladenen Aktivitäten</string>
+    <string name="journey_none">Keine Treffer in den geladenen Aktivitäten.</string>
+    <string name="journey_reset">Filter löschen</string>
+</resources>

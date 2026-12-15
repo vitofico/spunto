@@ -3,6 +3,11 @@ package io.theficos.spunto
 import android.content.res.Resources
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.SpanStyle
+import io.theficos.spunto.core.model.labels
+import io.theficos.spunto.core.design.SpuntoColors
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -239,13 +244,35 @@ internal suspend fun searchPickerNotes(api:ApiClient,query:String,cursor:String?
  }
 
  Column(modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
-  OutlinedTextField(query,{value -> if(value.length<=500) {selected=null;query=value;onQueryChanged()}},enabled=enabled,
-   label={Text(stringResource(R.string.core_search_notes))},singleLine=true,modifier=Modifier.fillMaxWidth())
-  if(online && query.isBlank()) Text(stringResource(R.string.core_picker_recent_notes),
-   style=MaterialTheme.typography.labelLarge,modifier=Modifier.semantics {heading()})
+  OutlinedTextField(query,{value -> if(searchQueryLength(value)<=500) {selected=null;query=value;onQueryChanged()}},enabled=enabled,
+   label={Text(stringResource(R.string.core_search_notes))},singleLine=true,modifier=Modifier.fillMaxWidth(),
+   trailingIcon={if(query.isNotEmpty()) IconButton(
+    enabled=enabled,onClick={selected=null;query="";onQueryChanged()},
+    modifier=Modifier.semantics {contentDescription=resources.getString(R.string.core_clear_search)}
+   ) {Text("×",style=MaterialTheme.typography.titleMedium)}})
+
   if(loading || !enabled) LinearProgressIndicator(Modifier.fillMaxWidth())
   val matches=pages.hits.filter {it.id !in excludedIds && !it.trashed}
   val terms=remember(query) {searchTerms(query)}
+  val mark=SpanStyle(background=SpuntoColors.highlight,color=MaterialTheme.colorScheme.onSurface)
+  if(online && !loading && matches.isNotEmpty()) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+   if(query.isBlank()) Text(stringResource(R.string.core_picker_recent_notes),Modifier.weight(1f).semantics {heading()},style=MaterialTheme.typography.labelLarge)
+   Text(stringResource(R.string.library_loaded)+" · ${matches.size}"+(if(pages.cursor!=null) "+" else ""),style=MaterialTheme.typography.labelMedium)
+  }
+  if(multiActions!=null) {
+   Text(stringResource(R.string.library_selected)+" · ${staged.size} / $maxSelection"+
+    if(staged.size>=maxSelection) " · "+stringResource(R.string.library_full) else "",
+    style=MaterialTheme.typography.labelMedium,modifier=Modifier.semantics {liveRegion=LiveRegionMode.Polite})
+   if(staged.isNotEmpty()) LazyRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
+    if(staged.size>1) item {TextButton(enabled=enabled,onClick={staged=emptyList()}) {Text(stringResource(R.string.library_reset))}}
+    items(staged,key={it.id}) {item ->
+     val title=item.title.ifBlank {stringResource(R.string.core_untitled)}
+     InputChip(selected=true,enabled=enabled,onClick={staged=staged.filterNot {it.id==item.id}},
+      modifier=Modifier.widthIn(max=192.dp).semantics {contentDescription=resources.getString(R.string.core_remove)+" · "+title},
+      label={Text(title,maxLines=1,overflow=TextOverflow.Ellipsis)},trailingIcon={Text("×")})
+    }
+   }
+  }
   val listModifier=Modifier.weight(1f).fillMaxWidth()
   LazyColumn(if(multiActions==null) listModifier.selectableGroup() else listModifier) {
    if(!online) item {Text(stringResource(R.string.settings_connect_to_the_server_to_use_this))}
@@ -265,10 +292,12 @@ internal suspend fun searchPickerNotes(api:ApiClient,query:String,cursor:String?
      if(multiActions==null) RadioButton(selected=chosen,onClick=null,enabled=enabled)
      else Checkbox(checked=chosen,onCheckedChange=null,enabled=enabled && (chosen || staged.size<maxSelection))
      Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s2)) {
-      Text(note.title.ifBlank {stringResource(R.string.core_untitled)},style=MaterialTheme.typography.bodyLarge,maxLines=2,overflow=TextOverflow.Ellipsis)
-      searchSnippet(note.body,terms)?.let {Text(it,style=MaterialTheme.typography.bodySmall,
+      Text(marked(note.title.ifBlank {stringResource(R.string.core_untitled)},terms,mark),style=MaterialTheme.typography.bodyLarge,maxLines=2,overflow=TextOverflow.Ellipsis)
+      searchSnippet(note.body,terms,title=note.title)?.let {Text(marked(it,terms,mark),style=MaterialTheme.typography.bodySmall,
        color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)}
-      Text(Instant.ofEpochMilli(note.createdAt).atZone(ZoneId.systemDefault()).format(dateFormat),
+      val tags=remember(note.body) {labels(note.body).map {"#${it.path}"}.distinct().take(3).joinToString(" ")}
+      if(tags.isNotEmpty()) Text(tags,style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+      Text((if(note.archived) stringResource(R.string.core_archived)+" · " else "")+Instant.ofEpochMilli(note.createdAt).atZone(ZoneId.systemDefault()).format(dateFormat),
        style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
      }
     }

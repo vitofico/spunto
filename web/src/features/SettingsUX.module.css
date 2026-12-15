@@ -1,0 +1,26 @@
+.gallery.gallery {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr));
+}
+.gallery button {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.choice.choice button[aria-pressed="true"] {
+  text-decoration: underline;
+  text-underline-offset: 0.26em;
+  text-decoration-thickness: 0.12em;
+}
+.swatch {
+  display: inline-block;
+  inline-size: 0.9em;
+  block-size: 0.9em;
+  border-radius: 50%;
+  margin-inline-end: var(--s-8);
+  border: 1px solid var(--field);
+}
+.sample {
+  padding: var(--s-16);
+  border-inline-start: 3px solid var(--accent);
+  background: var(--raised);
+  overflow-wrap: anywhere;
+}

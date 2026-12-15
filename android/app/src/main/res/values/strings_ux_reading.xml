@@ -1,0 +1,19 @@
+<resources>
+    <string name="reading_tools">Reading options</string>
+    <string name="reading_mode">Reading mode</string>
+    <string name="reading_hint">Read without editing text or checking off tasks.</string>
+    <string name="reading_large">Larger text</string>
+    <string name="reading_space">More line spacing</string>
+    <string name="reading_sans">Sans serif</string>
+    <string name="reading_reset">Reset reading options</string>
+    <string name="reading_words">Words</string>
+    <string name="reading_chars">Characters</string>
+    <string name="reading_min">≈ %1$d min</string>
+    <string name="reading_top">Back to top</string>
+    <string name="reading_label">Open label</string>
+    <string name="reading_more">More labels</string>
+    <string name="reading_same">Same text as now</string>
+    <string name="reading_versions">Versions</string>
+    <string name="reading_history">View history</string>
+    <string name="reading_restore">Restore this version?</string>
+</resources>

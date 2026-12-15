@@ -66,15 +66,33 @@ import java.time.format.FormatStyle
   preferences.edit().putString(savedKey,encodeSearches(entries)).apply()
  }
  var naming by remember(savedKey) {mutableStateOf(false)}
+ var editing by remember(savedKey) {mutableStateOf<NamedSearch?>(null)}
+ var deleting by remember(savedKey) {mutableStateOf<NamedSearch?>(null)}
+ var filter by remember(savedKey,query,temporary) {mutableStateOf("")}
  if(naming && !temporary) {
-  var name by remember { mutableStateOf("") }
-  AlertDialog(onDismissRequest={naming=false},title={Text(context.getString(R.string.local_save_query))},
-   text={ OutlinedTextField(name,{name=it.take(80)},singleLine=true,label={Text(context.getString(R.string.local_query_name))}) },
-   confirmButton={TextButton(enabled=name.isNotBlank() && shortcuts.none {it.name.equals(name.trim(),ignoreCase=true)},onClick={
-    storeQueries(listOf(NamedSearch(name.trim(),query.trim(),from,to,includeArchived))+shortcuts)
+  val entry=editing
+  var name by remember(entry) { mutableStateOf(entry?.name.orEmpty()) }
+  val duplicate=duplicateSearchName(shortcuts,name,entry)
+  AlertDialog(onDismissRequest={naming=false},
+   title={Text(context.getString(if(entry!=null) R.string.library_rename else R.string.local_save_query))},
+   text={ Column {
+    OutlinedTextField(name,{name=it.take(80)},singleLine=true,isError=duplicate,label={Text(context.getString(R.string.local_query_name))})
+    if(duplicate) Text(context.getString(R.string.library_duplicate),color=MaterialTheme.colorScheme.error,modifier=Modifier.semantics {liveRegion=LiveRegionMode.Polite})
+    if(name.length>=60) Text("${name.length} / 80",style=MaterialTheme.typography.labelSmall)
+   } },
+   confirmButton={TextButton(enabled=name.isNotBlank() && !duplicate && name.trim()!=entry?.name,onClick={
+    storeQueries(if(entry==null) listOf(NamedSearch(name.trim(),query.trim(),from,to,includeArchived))+shortcuts
+      else shortcuts.map {if(it==entry) it.copy(name=name.trim()) else it})
     naming=false
+    filter=""
    }) {Text(context.getString(R.string.core_save))}},
    dismissButton={TextButton(onClick={naming=false}) {Text(context.getString(R.string.core_cancel))}})
+ }
+ deleting?.let {entry ->
+  AlertDialog(onDismissRequest={deleting=null},title={Text(context.getString(R.string.library_remove))},
+   text={Text(entry.name)},
+   confirmButton={TextButton(onClick={storeQueries(shortcuts-entry);deleting=null}) {Text(context.getString(R.string.core_remove))}},
+   dismissButton={TextButton(onClick={deleting=null}) {Text(context.getString(R.string.core_cancel))}})
  }
  var recent by remember { mutableStateOf(if(rememberSearches) recentSearches(preferences.getString("recent-searches",null)) else emptyList()) }
  fun saveSearch(text:String) { if(temporary || !preferences.getBoolean("remember-searches",true)) return;recent=rememberSearch(recent,text);preferences.edit().putString("recent-searches",JsonArray(recent.map(::JsonPrimitive)).toString()).apply() }
@@ -82,6 +100,7 @@ import java.time.format.FormatStyle
  val focus=remember { FocusRequester() }; var focusSpent by rememberSaveable { mutableStateOf(false) }; val focusManager=LocalFocusManager.current
  LaunchedEffect(Unit) { if(!focusSpent) { focusSpent=true;runCatching { focus.requestFocus() } } }
  LaunchedEffect(results,temporary,searched,rememberSearches) { if(searched) shown=if(temporary || !rememberSearches) emptyList() else results.take(200).map { it.id } }
+ val queryLength=remember(query) {searchQueryLength(query)}
  LaunchedEffect(query,from,to,includeArchived,auth,online) {
   model.repository.dao.searchChanges().collectLatest {
    val range=runCatching {CreatedRange.parse(from,to,ZoneOffset.UTC)}.getOrNull()
@@ -91,7 +110,7 @@ import java.time.format.FormatStyle
    val localMatches=results
    meaning=emptySet();hasMore=false;loadingPage=false
    val config=auth
-   if(online && config!=null && range!=null && query.isNotBlank()) {
+   if(online && config!=null && range!=null && query.isNotBlank() && queryLength<=500) {
     var requested=moreRequests
     kotlinx.coroutines.delay(150)
     searchServerPages(request={cursor ->
@@ -110,9 +129,13 @@ import java.time.format.FormatStyle
  }
  val terms=remember(query) { searchTerms(query) }
  Column(Modifier.fillMaxSize()) {
-  OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=SpuntoSpacing.s20).focusRequester(focus),placeholder={Text(context.getString(R.string.core_search_notes))},singleLine=true,
-   trailingIcon={ if(query.isNotEmpty()) IconButton(onClick={query=""},modifier=Modifier.semantics { contentDescription=context.getString(R.string.core_clear_search) }) { Text("×",style=MaterialTheme.typography.titleMedium) } },
+  OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=SpuntoSpacing.s20).focusRequester(focus),placeholder={Text(context.getString(R.string.core_search_notes))},singleLine=true,isError=queryLength>500 && auth!=null,
+   trailingIcon={ if(query.isNotEmpty()) IconButton(onClick={query="";focus.requestFocus()},modifier=Modifier.semantics { contentDescription=context.getString(R.string.core_clear_search) }) { Text("×",style=MaterialTheme.typography.titleMedium) } },
    keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={ saveSearch(query);focusManager.clearFocus() }))
+  if(queryLength>=450 && auth!=null) Text(
+   if(queryLength>500) context.getString(R.string.library_long) else "$queryLength / 500",
+   modifier=Modifier.padding(horizontal=SpuntoSpacing.s20).semantics {liveRegion=LiveRegionMode.Polite},
+   color=if(queryLength>500) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
   FlowRow(Modifier.fillMaxWidth().padding(horizontal=SpuntoSpacing.s20),horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
    FilterChip(selected=includeArchived,onClick={includeArchived=!includeArchived},label={Text(context.getString(R.string.search_include_archived))},modifier=Modifier.heightIn(min=48.dp))
    FilterChip(selected=rememberSearches,onClick={
@@ -127,16 +150,34 @@ import java.time.format.FormatStyle
     SettingsSwitchRow(context.getString(R.string.local_temporary),context.getString(R.string.local_temporary_hint),temporary) { temporary=it }
    }
    if(!temporary && query.isNotBlank() && shortcuts.size<30 && query.length<=2000) item(key="save-query") {
-    TextButton(onClick={naming=true}) { Text(context.getString(R.string.local_save_query)) }
+    TextButton(onClick={editing=null;naming=true}) { Text(context.getString(R.string.local_save_query)) }
    }
    if(!temporary && query.isEmpty() && shortcuts.isNotEmpty()) {
-    item(key="saved-title") {Text(context.getString(R.string.local_saved_queries),Modifier.semantics {heading()})}
-    items(shortcuts,key={"named:"+it.name}) {entry ->
+    val filtered=shortcuts.filter {it.name.contains(filter.trim(),true)||it.query.contains(filter.trim(),true)}
+    item(key="saved-title") {
+     Text(context.getString(R.string.local_saved_queries)+" · ${shortcuts.size} / 30",Modifier.semantics {heading()})
+     if(shortcuts.size>=30) Text(context.getString(R.string.library_quota),style=MaterialTheme.typography.bodySmall)
+     if(shortcuts.size>4 || filter.isNotEmpty()) OutlinedTextField(filter,{filter=it},Modifier.fillMaxWidth(),singleLine=true,label={Text(context.getString(R.string.library_filter))})
+     if(filter.isNotEmpty()) Text("${filtered.size} / ${shortcuts.size}",style=MaterialTheme.typography.labelSmall,modifier=Modifier.semantics {liveRegion=LiveRegionMode.Polite})
+    }
+    items(filtered,key={"named:"+it.name}) {entry ->
      Row(verticalAlignment=Alignment.CenterVertically) {
-      TextButton(onClick={ applyDates(entry.from,entry.to); includeArchived=entry.includeArchived;query=entry.query },modifier=Modifier.weight(1f)) {
-       Text(entry.name,Modifier.fillMaxWidth(),maxLines=2,overflow=TextOverflow.Ellipsis)
+      Column(Modifier.weight(1f).clickable(role=Role.Button) {applyDates(entry.from,entry.to);includeArchived=entry.includeArchived;query=entry.query}.padding(vertical=SpuntoSpacing.s8)) {
+       Text(entry.name,maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.titleSmall)
+       Text(entry.query,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall)
+       val constraints=listOfNotNull(
+        if(entry.from.isNotBlank() || entry.to.isNotBlank()) dateFilterLabel(context,entry.from,entry.to) else null,
+        context.getString(R.string.search_include_archived).takeIf {entry.includeArchived})
+       if(constraints.isNotEmpty()) Text(constraints.joinToString(" · "),style=MaterialTheme.typography.labelSmall)
       }
-      TextButton(onClick={storeQueries(shortcuts-entry)}) {Text(context.getString(R.string.core_remove))}
+      var menu by remember {mutableStateOf(false)}
+      Box {
+       IconButton(onClick={menu=true},modifier=Modifier.semantics {contentDescription=entry.name+" · "+context.getString(R.string.core_more_actions)}) {Text("⋮",style=MaterialTheme.typography.titleLarge)}
+       DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
+        DropdownMenuItem(text={Text(context.getString(R.string.library_rename))},onClick={menu=false;editing=entry;naming=true})
+        DropdownMenuItem(text={Text(context.getString(R.string.core_remove))},onClick={menu=false;deleting=entry})
+       }
+      }
      }
     }
    }
@@ -158,10 +199,12 @@ import java.time.format.FormatStyle
    }
    items(if(searched) results else restored,key={ it.id }) { note -> SearchResult(note,terms,note.id in meaning) { saveSearch(query);onNote(note.id) } }
    if(hasMore || loadingPage) item(key="more") {TextButton(onClick={moreRequests++},enabled=!loadingPage,modifier=Modifier.heightIn(min=48.dp)) {Text(context.getString(if(loadingPage) R.string.core_loading else R.string.core_show_more))}}
-   if(query.isNotBlank() && results.isEmpty()) item(key="none") {
+   if(query.isNotBlank() && searched && !loadingPage && results.isEmpty()) item(key="none") {
     Column(Modifier.padding(vertical=SpuntoSpacing.s12),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s4)) {
      Text(context.getString(R.string.core_search_empty,query.trim()),style=MaterialTheme.typography.bodyLarge)
      Text(context.getString(R.string.core_search_hint),style=MaterialTheme.typography.bodySmall,color=SpuntoColors.ink3)
+     if(!includeArchived) TextButton(onClick={includeArchived=true}) {Text(context.getString(R.string.search_include_archived))}
+     if(from.isNotBlank() || to.isNotBlank()) TextButton(onClick={applyDates("","")}) {Text(context.getString(R.string.library_widen))}
     }
    }
   }
@@ -187,7 +230,7 @@ import java.time.format.FormatStyle
  }
  HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
 }
-private fun marked(text:String,terms:List<String>,style:SpanStyle):AnnotatedString=buildAnnotatedString { append(text);matchRanges(text,terms).forEach { addStyle(style,it.first,it.last+1) } }
+internal fun marked(text:String,terms:List<String>,style:SpanStyle):AnnotatedString=buildAnnotatedString { append(text);matchRanges(text,terms).forEach { addStyle(style,it.first,it.last+1) } }
 
 /** S2: the last [keep] searches, newest first; running one again moves it to the top. */
 internal fun rememberSearch(recent:List<String>,query:String,keep:Int=5):List<String> = query.trim().takeIf { it.isNotEmpty() }?.let { text -> (listOf(text)+recent.filterNot { it.equals(text,ignoreCase=true) }).take(keep) } ?: recent
@@ -261,6 +304,10 @@ internal suspend fun searchServerPages(request:suspend (String?)->JsonObject,awa
 }
 
 internal data class NamedSearch(val name:String,val query:String,val from:String,val to:String,val includeArchived:Boolean=false)
+// The search API counts Unicode code points.
+internal fun searchQueryLength(query:String):Int=query.codePointCount(0,query.length)
+internal fun duplicateSearchName(entries:List<NamedSearch>,name:String,editing:NamedSearch?)=
+ entries.any {it!=editing && it.name.equals(name.trim(),ignoreCase=true)}
 internal fun encodeSearches(items:List<NamedSearch>)=JsonArray(items.map {entry ->
  JsonArray(listOf(entry.name,entry.query,entry.from,entry.to,entry.includeArchived.toString()).map(::JsonPrimitive))
 }).toString()

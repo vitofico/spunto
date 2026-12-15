@@ -22,6 +22,8 @@ import {
   type DeviceAppearance,
 } from "./Appearance";
 import { colorRoles } from "../../scripts/theme-contrast.mjs";
+import ux from "./SettingsUX.module.css";
+import { fold } from "../lib/text";
 import styles from "./Feature.module.css";
 import "../styles/theme-previews.css";
 
@@ -68,6 +70,16 @@ export function AppearancePanel() {
   );
   const active = cards.find((card) => card.id === selected.theme);
   const offered = cards.filter((card) => !card.retired);
+  const [themeSearch, setThemeSearch] = useState("");
+  const paletteOptions =
+    offered.length > 8
+      ? offered.filter((card) =>
+          fold(card.name).includes(fold(themeSearch.trim())),
+        )
+      : offered;
+  const accentName = active?.accents.find(
+    (a) => a.id === selected.accent,
+  )?.name;
   const save = useMutation({
     mutationFn: async (patch: Partial<Preferences>) => {
       const owner = currentOwner();
@@ -125,15 +137,18 @@ export function AppearancePanel() {
     media.addEventListener("change", changed);
     return () => media.removeEventListener("change", changed);
   }, []);
-  const preference = (key: "reading-face" | "text-size", value: string) => {
-    localStorage.setItem(`spunto-${key}`, value);
-    document.documentElement.dataset[
-      key === "reading-face" ? "reading" : "size"
-    ] = value;
-    storeDevice({
-      ...device,
-      [key === "reading-face" ? "reading" : "size"]: value,
-    });
+  const setReading = (next: Pick<DeviceAppearance, "reading" | "size">) => {
+    if (next.reading) {
+      setFace(next.reading);
+      localStorage.setItem("spunto-reading-face", next.reading);
+      document.documentElement.dataset.reading = next.reading;
+    }
+    if (next.size) {
+      setSize(next.size);
+      localStorage.setItem("spunto-text-size", next.size);
+      document.documentElement.dataset.size = next.size;
+    }
+    storeDevice({ ...device, ...next });
   };
   const dark =
     device.mode === "dark" || (device.mode === "system" && systemDark);
@@ -188,8 +203,81 @@ export function AppearancePanel() {
           {t("appearance.using_theme", { name: active.name })}
         </p>
       )}
-      <div className={styles.themes}>
-        {offered.map((card) => {
+      <label className={`${styles.row} ${styles.formField}`}>
+        <span>{t("appearancepanel.use_a_different_theme_on_this_device")}</span>
+        <input
+          className={styles.switch}
+          type="checkbox"
+          role="switch"
+          checked={!!device.theme}
+          onChange={(event) =>
+            storeDevice(
+              event.target.checked
+                ? { ...device, theme: selected.theme, accent: selected.accent }
+                : { ...device, theme: undefined, accent: undefined },
+            )
+          }
+        />
+      </label>
+      {device.theme && (
+        <p className={styles.facts}>
+          {t("appearancepanel.other_devices_theme", {
+            theme:
+              cards.find((card) => card.id === instance)?.name ??
+              t("appearancepanel.the_instance_theme"),
+          })}
+        </p>
+      )}
+      <div className={styles.between}>
+        <span role="status" className={styles.facts}>
+          {[
+            active?.name,
+            accentName,
+            t(dark ? "appearance.mode.dark" : "appearance.mode.light"),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
+        {active && active.id !== defaultTheme.id && (
+          <button
+            type="button"
+            disabled={save.isPending}
+            onClick={() => {
+              setThemeSearch("");
+              if (device.theme)
+                storeDevice({
+                  ...device,
+                  theme: defaultTheme.id,
+                  accent: null,
+                });
+              else save.mutate({ theme: defaultTheme.id });
+            }}
+          >
+            {t("uxsettings.palette")}
+          </button>
+        )}
+      </div>
+      {offered.length > 8 && (
+        <label className={styles.formField}>
+          {t("uxsettings.find_theme")}
+          <input
+            className="field"
+            type="search"
+            value={themeSearch}
+            onChange={(event) => setThemeSearch(event.target.value)}
+          />
+        </label>
+      )}
+      {!paletteOptions.length && (
+        <div className={styles.between}>
+          <span role="status">{t("uxsettings.no_match")}</span>
+          <button type="button" onClick={() => setThemeSearch("")}>
+            {t("uxsettings.clear")}
+          </button>
+        </div>
+      )}
+      <div className={`${styles.themes} ${ux.gallery}`}>
+        {paletteOptions.map((card) => {
           const palette = dark ? card.dark : card.light;
           const colors = palette
             ? (Object.fromEntries(
@@ -239,12 +327,12 @@ export function AppearancePanel() {
         <>
           <h2>{t("appearancepanel.accent")}</h2>
           <div
-            className={styles.segments}
+            className={`${styles.segments} ${ux.choice}`}
             role="group"
             aria-label={t("appearancepanel.accent")}
           >
             {[
-              { id: null, name: t("appearancepanel.default") },
+              { ...active, id: null, name: t("appearancepanel.default") },
               ...active.accents,
             ].map((choice) => (
               <button
@@ -257,40 +345,23 @@ export function AppearancePanel() {
                     : save.mutate({ theme_accent: choice.id })
                 }
               >
+                <span
+                  className={ux.swatch}
+                  aria-hidden="true"
+                  style={{
+                    backgroundColor: (dark ? choice.dark : choice.light)
+                      ?.accent,
+                  }}
+                />
                 {choice.name}
               </button>
             ))}
           </div>
         </>
       )}
-      <label className={`${styles.row} ${styles.formField}`}>
-        <span>{t("appearancepanel.use_a_different_theme_on_this_device")}</span>
-        <input
-          className={styles.switch}
-          type="checkbox"
-          role="switch"
-          checked={!!device.theme}
-          onChange={(event) =>
-            storeDevice(
-              event.target.checked
-                ? { ...device, theme: selected.theme, accent: selected.accent }
-                : { ...device, theme: undefined, accent: undefined },
-            )
-          }
-        />
-      </label>
-      {device.theme && (
-        <p className={styles.facts}>
-          {t("appearancepanel.other_devices_theme", {
-            theme:
-              cards.find((card) => card.id === instance)?.name ??
-              t("appearancepanel.the_instance_theme"),
-          })}
-        </p>
-      )}
       <h2>{t("appearancepanel.mode")}</h2>
       <div
-        className={styles.segments}
+        className={`${styles.segments} ${ux.choice}`}
         role="group"
         aria-label={t("appearancepanel.mode")}
       >
@@ -306,17 +377,16 @@ export function AppearancePanel() {
       </div>
       <h2>{t("appearancepanel.reading_face")}</h2>
       <div
-        className={styles.segments}
+        className={`${styles.segments} ${ux.choice}`}
         role="group"
         aria-label={t("appearancepanel.reading_face")}
       >
-        {["serif", "sans"].map((value) => (
+        {(["serif", "sans"] as const).map((value) => (
           <button
             key={value}
             aria-pressed={face === value}
             onClick={() => {
-              setFace(value);
-              preference("reading-face", value);
+              setReading({ reading: value });
             }}
           >
             {t(`appearance.reading.${value}`)}
@@ -325,21 +395,22 @@ export function AppearancePanel() {
       </div>
       <h2>{t("appearancepanel.text_size")}</h2>
       <div
-        className={styles.segments}
+        className={`${styles.segments} ${ux.choice}`}
         role="group"
         aria-label={t("appearancepanel.text_size")}
       >
-        {[
-          ["s", t("appearancepanel.small_16")],
-          ["m", t("appearancepanel.medium_17")],
-          ["l", t("appearancepanel.large_19")],
-        ].map(([value, label]) => (
+        {(
+          [
+            ["s", t("appearancepanel.small_16")],
+            ["m", t("appearancepanel.medium_17")],
+            ["l", t("appearancepanel.large_19")],
+          ] as const
+        ).map(([value, label]) => (
           <button
             key={value}
             aria-pressed={size === value}
             onClick={() => {
-              setSize(value);
-              preference("text-size", value);
+              setReading({ size: value });
             }}
           >
             {label}
@@ -349,7 +420,29 @@ export function AppearancePanel() {
       <p className={styles.facts}>
         {t("appearancepanel.mode_reading_face_and_text_size_apply_to")}
       </p>
-      <p className="note-body">
+      <div className={styles.between}>
+        <span role="status" className={styles.facts}>
+          {t(
+            face === "sans"
+              ? "appearance.reading.sans"
+              : "appearance.reading.serif",
+          )}{" "}
+          · {size.toUpperCase()}
+        </span>
+        {(face !== "serif" || size !== "m") && (
+          <button
+            type="button"
+            onClick={() => {
+              setReading({ reading: "serif", size: "m" });
+            }}
+          >
+            {t("uxsettings.reset_font")}
+          </button>
+        )}
+      </div>
+      <p className={`note-body ${ux.sample}`}>
+        <strong>{t("uxsettings.preview")}</strong>
+        <br />
         {t("appearancepanel.leave_room_for_the_next_thought")}
       </p>
       {(save.error ?? query.error) && (

@@ -74,3 +74,30 @@ it("handles unavailable browser storage without throwing", () => {
   expect(hasCompletedGuide()).toBe(false);
   expect(() => markGuideCompleted()).not.toThrow();
 });
+
+it("jumps to search from the topics index without completing the guide", () => {
+  const finish = vi.fn();
+  render(<FirstRunGuide onSkip={vi.fn()} onFinish={finish} />);
+  const picker = screen.getByRole("button", { name: "Topics" });
+  fireEvent.click(picker);
+  fireEvent.click(screen.getByRole("button", { name: "3 · Search" }));
+  expect(screen.getByRole("heading").textContent).toBe(
+    "Find the thought again.",
+  );
+  expect(document.activeElement).toBe(screen.getByRole("heading"));
+  expect(screen.getByText("bookshop").parentElement?.textContent).toContain(
+    "tiny bookshop",
+  );
+  expect(finish).not.toHaveBeenCalled();
+});
+
+it("closes topics on Escape without dismissing the guide", () => {
+  const skip = vi.fn();
+  render(<FirstRunGuide onSkip={skip} onFinish={vi.fn()} />);
+  const toggle = screen.getByRole("button", { name: "Topics" });
+  fireEvent.click(toggle);
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(skip).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+});

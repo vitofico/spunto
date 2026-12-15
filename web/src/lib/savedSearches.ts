@@ -35,8 +35,9 @@ export function readSavedSearches(
               typeof item.query === "string" &&
               item.query.startsWith("/search?") &&
               item.query.length <= 8000 &&
-              (new URLSearchParams(item.query.slice(8)).get("q")?.length ??
-                0) <= 500 &&
+              Array.from(
+                new URLSearchParams(item.query.slice(8)).get("q") ?? "",
+              ).length <= 500 &&
               searchAddress(item.query.slice(8)) === item.query &&
               typeof item.pinned === "boolean",
           )

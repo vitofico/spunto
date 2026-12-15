@@ -65,7 +65,14 @@ export default function ThinkingDesk({ desk }: { desk?: string }) {
   );
 }
 
+const fold = (text: string) =>
+  text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+
 function DeskLanding() {
+  const online = useBrowserOnline();
+  const search = useRef<HTMLInputElement>(null);
+  const [filter, setFilter] = useState("");
+  const [alphabetical, setAlphabetical] = useState(false);
   const language = useLanguage();
   const owner = useOwner();
   const listing = useInfiniteQuery({
@@ -86,30 +93,93 @@ function DeskLanding() {
       .flatMap((value) => deskListing(value).desks)
       .map((desk) => [desk.id, desk.title]),
   );
+  const words = fold(filter.trim()).split(/\s+/);
+  const visible = [...desks].filter(([, title]) => {
+    const normalized = fold(title);
+    return words.every((word) => normalized.includes(word));
+  });
+  if (alphabetical)
+    visible.sort(([, a], [, b]) =>
+      a.localeCompare(b, language, { sensitivity: "base" }),
+    );
   return (
     <DeskFrame title={deskTitle()}>
-      {listing.isPending && loading()}
+      {!online && <p role="status">{t("ask.offline")}</p>}
+      {online && listing.isPending && loading()}
       {desks.size > 0 ? (
         <>
           <div className={styles.actions}>
             <h2>{t("thinkingdesk.resume")}</h2>
-            <Link className="button primary" href={root + "/new"}>
-              {t("thinkingdesk.new")}
-            </Link>
+            {online && (
+              <Link className="button primary" href={root + "/new"}>
+                {t("thinkingdesk.new")}
+              </Link>
+            )}
           </div>
+          <div className={styles.controls}>
+            <input
+              ref={search}
+              type="search"
+              className="field"
+              placeholder={t("thinking.desk_search")}
+              aria-label={t("thinking.desk_search")}
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+            />
+            {filter && (
+              <button
+                onClick={() => {
+                  setFilter("");
+                  search.current?.focus();
+                }}
+              >
+                {t("thinking.clear")}
+              </button>
+            )}
+            <label>
+              <input
+                type="checkbox"
+                checked={alphabetical}
+                onChange={(event) => setAlphabetical(event.target.checked)}
+              />
+              {t("thinking.desk_alpha")}
+            </label>
+            <button
+              disabled={!online || listing.isFetching}
+              onClick={() => void listing.refetch()}
+            >
+              {t("thinking.refresh")}
+            </button>
+          </div>
+          <p role="status" className="muted">
+            {visible.length === 0
+              ? t("thinking.desk_empty")
+              : visible.length +
+                " / " +
+                desks.size +
+                (listing.hasNextPage ? "+" : "")}
+          </p>
           <ul className={styles.desks}>
-            {[...desks].map(([id, title]) => (
+            {visible.map(([id, title]) => (
               <li key={id}>
-                <Link href={root + "/" + encodeURIComponent(id)}>{title}</Link>
+                {online ? (
+                  <Link href={root + "/" + encodeURIComponent(id)}>
+                    {title}
+                  </Link>
+                ) : (
+                  <span>{title}</span>
+                )}
               </li>
             ))}
           </ul>
           {listing.hasNextPage && (
             <button
-              disabled={listing.isFetchingNextPage}
+              disabled={!online || listing.isFetching}
               onClick={() => void listing.fetchNextPage()}
             >
-              {t("thinkingdesk.more")}
+              {listing.isFetchingNextPage
+                ? t("app.opening")
+                : t("thinkingdesk.more")}
             </button>
           )}
         </>

@@ -42,13 +42,18 @@ type Draft = {
   basis?: { id: string; version: number; fingerprint: string };
 };
 
+const referenceTitle = (source: Source) =>
+  source.title?.trim() ||
+  source.passage?.trim().slice(0, 64) ||
+  t("vocabulary.untitled_note");
+
 function Evidence({ sources }: { sources: Source[] }) {
   return (
     <ul>
       {sources.map((source) => (
         <li key={source.id}>
           <Link href={`/n/${encodeURIComponent(source.id)}`}>
-            {source.title || t("vocabulary.untitled_note")}
+            {referenceTitle(source)}
           </Link>
           {source.supports?.includes("reason") && (
             <small> {t("decisions.reason_evidence")}</small>
@@ -135,7 +140,7 @@ function DraftDecision({ noteId }: { noteId?: string }) {
       return {
         command,
         target,
-        targetTitle: match?.title,
+        targetTitle: match ? referenceTitle(match) : undefined,
         form: {
           ...schema,
           properties: Object.fromEntries(
@@ -175,12 +180,21 @@ function DraftDecision({ noteId }: { noteId?: string }) {
     [preview],
   );
   const source = draft.data;
+  const length = [...phrase].length;
+  const blocked =
+    !online ||
+    draft.isPending ||
+    prepare.isPending ||
+    (!noteId && !phrase.trim()) ||
+    length > 500;
   return (
     <section aria-label={t("decisions.assisted_draft")}>
+      {!noteId && <h2>{t("decisions.assisted_draft")}</h2>}
       {!preview && (
         <form
           onSubmit={(event) => {
             event.preventDefault();
+            if (blocked) return;
             setPreview(undefined);
             if (assist) draft.mutate();
             else {
@@ -200,13 +214,31 @@ function DraftDecision({ noteId }: { noteId?: string }) {
                 prepare.reset();
               }}
               disabled={draft.isPending || prepare.isPending}
-              maxLength={500}
+              aria-invalid={
+                length > 500 || (!noteId && length > 0 && !phrase.trim())
+              }
               required={!noteId}
             />
           </label>
-          <button type="submit" disabled={!online || draft.isPending}>
-            {t(noteId ? "decisions.what_happened" : "decisions.continue")}
-          </button>
+          {length > 0 && (
+            <small className={length > 500 ? "error" : "muted"}>
+              {length} / 500
+            </small>
+          )}
+          <div className={styles.row}>
+            <button type="submit" disabled={blocked}>
+              {t(noteId ? "decisions.what_happened" : "decisions.continue")}
+            </button>
+            {assist && !noteId && !draft.isError && !source && (
+              <button
+                type="button"
+                disabled={blocked}
+                onClick={() => prepare.mutate({ candidate: { matches: [] } })}
+              >
+                {t("thinking.wording")}
+              </button>
+            )}
+          </div>
         </form>
       )}
       {!assist && (
@@ -219,19 +251,22 @@ function DraftDecision({ noteId }: { noteId?: string }) {
       {draft.isPending && <p role="status">{t("plugins.running")}</p>}
       {draft.isError && <p role="alert">{draft.error.message}</p>}
       {source?.message && <p role="status">{source.message}</p>}
-      {!!source?.matches.length && (
+      {!preview && !!source?.matches.length && (
         <>
-          <h3>{t("decisions.related_decisions")}</h3>
+          <h3>
+            {t("decisions.related_decisions")} · {source.matches.length}
+          </h3>
           <ul>
             {source.matches.map((match) => (
               <li key={match.id}>
                 <button
+                  disabled={blocked}
                   onClick={() =>
                     prepare.mutate({ candidate: source, target: match.id })
                   }
                 >
                   {t("decisions.update_match", {
-                    title: match.title || t("vocabulary.untitled_note"),
+                    title: referenceTitle(match),
                   })}
                 </button>
                 <blockquote className={styles.quote}>
@@ -243,10 +278,12 @@ function DraftDecision({ noteId }: { noteId?: string }) {
         </>
       )}
       {source?.sources?.length ? (
-        <>
-          <h3>{t("decisions.evidence")}</h3>
+        <details open>
+          <summary>
+            {t("decisions.evidence")} · {source.sources.length}
+          </summary>
           <Evidence sources={source.sources} />
-        </>
+        </details>
       ) : null}
       {source && !preview && (
         <button
@@ -264,8 +301,11 @@ function DraftDecision({ noteId }: { noteId?: string }) {
           )}
         </button>
       )}
-      {draft.isError && (
-        <button onClick={() => prepare.mutate({ candidate: { matches: [] } })}>
+      {!preview && draft.isError && (
+        <button
+          disabled={blocked}
+          onClick={() => prepare.mutate({ candidate: { matches: [] } })}
+        >
           {t(noteId ? "decisions.record_outcome" : "decisions.use_wording")}
         </button>
       )}
@@ -325,10 +365,13 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
   );
   useEffect(() => {
     setDue(!noteId && new URLSearchParams(dueSearch).get("due") === "1");
-    setCursor(undefined);
+    setPages([]);
+    setOutcomePages([]);
   }, [dueSearch, noteId]);
-  const [cursor, setCursor] = useState<string>();
-  const [outcomeCursor, setOutcomeCursor] = useState<string>();
+  const [pages, setPages] = useState<string[]>([]);
+  const [outcomePages, setOutcomePages] = useState<string[]>([]);
+  const cursor = pages.at(-1);
+  const outcomeCursor = outcomePages.at(-1);
   const dialogOpener = useRef<HTMLElement | null>(null);
   const [trash, setTrash] = useState(false);
   const allowed = role === "owner" && !!plugin;
@@ -367,7 +410,7 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
       navigate(decisionsPath);
     },
   });
-  const criteria = () => setCursor(undefined);
+  const criteria = () => setPages([]);
   const items = askItems(result.data);
   const refs =
     !noteId && items[0]?.type === "notes" && Array.isArray(items[0].items)
@@ -419,6 +462,7 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
               {upgraded && (
                 <>
                   <DraftDecision />
+                  <h2>{t("thinking.filters")}</h2>
                   <form
                     className={styles.row}
                     onSubmit={(event) => {
@@ -465,7 +509,26 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
                       />{" "}
                       {t("decisions.only_due")}
                     </label>
+                    {(status || search || query || due) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStatus("");
+                          setSearch("");
+                          setQuery("");
+                          setDue(false);
+                          criteria();
+                          if (new URLSearchParams(dueSearch).get("due") === "1")
+                            navigate(decisionsPath, { replace: true });
+                        }}
+                      >
+                        {t("thinking.reset")}
+                      </button>
+                    )}
                   </form>
+                  {query && search.trim() !== query && (
+                    <p className="muted">{t("thinking.applied", { query })}</p>
+                  )}
                 </>
               )}
             </>
@@ -531,18 +594,33 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
                   <p>{t("decisions.no_outcomes")}</p>
                 )}
                 {outcomeCursor && (
-                  <button onClick={() => setOutcomeCursor(undefined)}>
-                    {t("decisions.first_page")}
-                  </button>
+                  <div className={styles.row}>
+                    <span>
+                      {t("thinking.page", { n: outcomePages.length + 1 })}
+                    </span>
+                    <button onClick={() => setOutcomePages([])}>
+                      {t("decisions.first_page")}
+                    </button>
+                    {outcomePages.length > 1 && (
+                      <button
+                        onClick={() =>
+                          setOutcomePages((history) => history.slice(0, -1))
+                        }
+                      >
+                        {t("thinking.previous")}
+                      </button>
+                    )}
+                  </div>
                 )}
                 {moreOutcomes &&
                   record(moreOutcomes.args) &&
                   typeof moreOutcomes.args.outcome_cursor === "string" && (
                     <button
                       onClick={() =>
-                        setOutcomeCursor(
+                        setOutcomePages([
+                          ...outcomePages,
                           String((moreOutcomes.args as Args).outcome_cursor),
-                        )
+                        ])
                       }
                     >
                       {t("decisions.more_outcomes")}
@@ -577,7 +655,11 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
                       disabled={!online}
                     />
                   )}
+                </div>
+                <hr />
+                <div className={styles.row}>
                   <button
+                    className="danger"
                     disabled={!online}
                     onClick={(event) => {
                       dialogOpener.current = event.currentTarget;
@@ -594,6 +676,13 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
           ) : (
             <>
               {items[0]?.type === "text" && <p>{String(items[0].text)}</p>}
+              {refs.length > 0 && (
+                <p role="status" className="muted">
+                  {t("thinking.results", { n: refs.length })}
+                  {(cursor || next) &&
+                    " · " + t("thinking.page", { n: pages.length + 1 })}
+                </p>
+              )}
               <ul>
                 {refs.map((item) =>
                   typeof item.id === "string" ? (
@@ -613,12 +702,19 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
               {cursor && (
                 <button onClick={criteria}>{t("decisions.first_page")}</button>
               )}
+              {pages.length > 1 && (
+                <button
+                  onClick={() => setPages((history) => history.slice(0, -1))}
+                >
+                  {t("thinking.previous")}
+                </button>
+              )}
               {next &&
                 record(next.args) &&
                 typeof next.args.cursor === "string" && (
                   <button
                     onClick={() =>
-                      setCursor(String((next.args as Args).cursor))
+                      setPages([...pages, String((next.args as Args).cursor)])
                     }
                   >
                     {t("decisions.more_decisions")}
@@ -645,6 +741,9 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
           onClose={() => setTrash(false)}
           opener={dialogOpener.current}
         >
+          <strong>
+            {original.data?.title || t("vocabulary.untitled_note")}
+          </strong>
           <p>{t("decisions.trash_explanation")}</p>
           {remove.isError && <p role="alert">{remove.error.message}</p>}
           <button

@@ -1,0 +1,32 @@
+<resources>
+    <string name="uxsettings_attention">Requieren atención</string>
+    <string name="uxsettings_off">Desactivados</string>
+    <string name="uxsettings_filters">Filtros</string>
+    <string name="uxsettings_reset">Borrar filtros</string>
+    <string name="uxsettings_category">Categoría</string>
+    <string name="uxsettings_scope">Tipo de complemento</string>
+    <string name="uxsettings_all">Todos</string>
+    <string name="uxsettings_network">Acceso a la red</string>
+    <string name="uxsettings_operator">De terceros</string>
+    <string name="uxsettings_alpha">Ordenar por nombre</string>
+    <string name="uxsettings_results">Resultados</string>
+    <string name="uxsettings_find_theme">Buscar un tema</string>
+    <string name="uxsettings_no_match">Sin resultados</string>
+    <string name="uxsettings_clear">Borrar</string>
+    <string name="uxsettings_palette">Usar el tema predeterminado</string>
+    <string name="uxsettings_preview">Vista previa de lectura</string>
+    <string name="uxsettings_reset_font">Restablecer fuente y tamaño</string>
+    <string name="uxsettings_model">Buscar modelo o proveedor</string>
+    <string name="uxsettings_options">Modelos disponibles</string>
+    <string name="uxsettings_changes">Cambios sin guardar</string>
+    <string name="uxsettings_was">Antes</string>
+    <string name="uxsettings_undo">Deshacer</string>
+    <string name="uxsettings_revert">Deshacer todos los cambios</string>
+    <string name="uxsettings_copy_version">Copiar versión</string>
+    <string name="uxsettings_copy_url">Copiar enlace al código</string>
+    <string name="uxsettings_copied">Copiado</string>
+    <string name="uxsettings_copy_error">No se pudo copiar</string>
+    <string name="uxsettings_find_document">Buscar en el documento</string>
+    <string name="uxsettings_previous">Resultado anterior</string>
+    <string name="uxsettings_next">Resultado siguiente</string>
+</resources>

@@ -138,6 +138,15 @@ function CollectionLibrary({ seed }: { seed?: string }) {
               onChange={(e) => setSearch(e.target.value)}
             />
           </label>
+          {!!search && (
+            <button onClick={() => setSearch("")}>{t("library.clear")}</button>
+          )}
+          {pages.isSuccess && !!collections.length && (
+            <small role="status">
+              {t("library.loaded")} · {collections.length}
+              {pages.hasNextPage ? "+" : ""}
+            </small>
+          )}
           {pages.isPending && <p role="status">{t("app.opening")}</p>}
           {pages.isError && (
             <p role="alert" className="error">
@@ -172,7 +181,11 @@ function CollectionLibrary({ seed }: { seed?: string }) {
                 ))}
               </ul>
             ) : (
-              <p>{t("collections.empty")}</p>
+              <p role="status">
+                {deferred
+                  ? t("library.missing") + " · " + deferred
+                  : t("collections.empty")}
+              </p>
             ))}
           {pages.hasNextPage && (
             <button
@@ -688,6 +701,9 @@ function CollectionEditor({
                   maxLength={500}
                   onChange={(event) => setAssistGoal(event.target.value)}
                 />
+                {assistGoal.length >= 400 && (
+                  <small>{assistGoal.length} / 500</small>
+                )}
               </label>
             ) : (
               <p>{saved.goal}</p>
@@ -704,6 +720,7 @@ function CollectionEditor({
     <>
       <Link href="/collections">{t("collections.title")}</Link>
       <h1>{saved?.title ?? t("collections.new")}</h1>
+      {dirty && <small role="status">{t("library.dirty")}</small>}
       {privateGoal ? (
         <label>
           {t("collections.assist_goal")}
@@ -714,6 +731,7 @@ function CollectionEditor({
             maxLength={500}
             onChange={(event) => setAssistGoal(event.target.value)}
           />
+          {assistGoal.length >= 400 && <small>{assistGoal.length} / 500</small>}
         </label>
       ) : (
         <label>
@@ -725,6 +743,7 @@ function CollectionEditor({
             maxLength={500}
             onChange={(e) => change(() => setGoal(e.target.value))}
           />
+          {goal.length >= 400 && <small>{goal.length} / 500</small>}
         </label>
       )}
       {assistant}
@@ -741,6 +760,7 @@ function CollectionEditor({
                 maxLength={500}
                 onChange={(e) => change(() => setGoal(e.target.value))}
               />
+              {goal.length >= 400 && <small>{goal.length} / 500</small>}
             </label>
           )}
 
@@ -767,6 +787,7 @@ function CollectionEditor({
                 })
               }
             />
+            {intro.length >= 500 && <small>{intro.length} / 600</small>}
           </label>
           <details>
             <summary>{t("collections.access")}</summary>
@@ -790,11 +811,22 @@ function CollectionEditor({
         </div>
         <div>
           <h2 id="collection-sources">{t("collections.sources")}</h2>
+          <small role="status">{sources.length} / 10</small>
           {!sources.length && <p>{t("collections.no_sources")}</p>}
           <ol className={collectionStyles.sources}>
             {sources.map((item, index) => (
               <li key={item.id}>
-                <strong>{item.title || t("collections.unavailable")}</strong>
+                <small>
+                  {index + 1} / {sources.length}
+                </small>
+                <strong>
+                  {item.title ||
+                    t(
+                      item.status === "unavailable"
+                        ? "collections.unavailable"
+                        : "collections.untitled",
+                    )}
+                </strong>
                 {item.pinned && <small>{t("collections.pinned")}</small>}
                 {item.status !== "current" && (
                   <small>{t(`collections.${item.status}`)}</small>
@@ -835,6 +867,24 @@ function CollectionEditor({
                   >
                     ↓
                   </button>
+                  {index > 1 && (
+                    <button
+                      disabled={busy}
+                      onClick={() => move(index, -index)}
+                      aria-label={t("library.first") + " · " + item.title}
+                    >
+                      {t("library.first")}
+                    </button>
+                  )}
+                  {index < sources.length - 2 && (
+                    <button
+                      disabled={busy}
+                      onClick={() => move(index, sources.length - index - 1)}
+                      aria-label={t("library.last") + " · " + item.title}
+                    >
+                      {t("library.last")}
+                    </button>
+                  )}
                   {item.status === "changed" && item.version && (
                     <>
                       <CompareSource
@@ -1021,7 +1071,7 @@ function CollectionEditor({
       )}
       {remove && (
         <p role="group" aria-label={t("collections.delete")}>
-          {t("collections.confirm_delete")}{" "}
+          <strong>{saved?.title}</strong> {t("collections.confirm_delete")}{" "}
           <button disabled={busy} onClick={() => write.mutate("delete")}>
             {t("collections.delete")}
           </button>{" "}

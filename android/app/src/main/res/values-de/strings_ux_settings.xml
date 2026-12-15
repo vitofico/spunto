@@ -1,0 +1,32 @@
+<resources>
+    <string name="uxsettings_attention">Handlungsbedarf</string>
+    <string name="uxsettings_off">Aus</string>
+    <string name="uxsettings_filters">Filter</string>
+    <string name="uxsettings_reset">Filter löschen</string>
+    <string name="uxsettings_category">Kategorie</string>
+    <string name="uxsettings_scope">Plugin-Typ</string>
+    <string name="uxsettings_all">Alle</string>
+    <string name="uxsettings_network">Netzwerkzugriff</string>
+    <string name="uxsettings_operator">Drittanbieter</string>
+    <string name="uxsettings_alpha">Nach Namen sortieren</string>
+    <string name="uxsettings_results">Treffer</string>
+    <string name="uxsettings_find_theme">Design suchen</string>
+    <string name="uxsettings_no_match">Keine Treffer</string>
+    <string name="uxsettings_clear">Löschen</string>
+    <string name="uxsettings_palette">Standarddesign verwenden</string>
+    <string name="uxsettings_preview">Lesevorschau</string>
+    <string name="uxsettings_reset_font">Schrift und Größe zurücksetzen</string>
+    <string name="uxsettings_model">Modell oder Anbieter suchen</string>
+    <string name="uxsettings_options">Verfügbare Modelle</string>
+    <string name="uxsettings_changes">Ungespeicherte Änderungen</string>
+    <string name="uxsettings_was">Bisher</string>
+    <string name="uxsettings_undo">Rückgängig</string>
+    <string name="uxsettings_revert">Alle Änderungen rückgängig machen</string>
+    <string name="uxsettings_copy_version">Version kopieren</string>
+    <string name="uxsettings_copy_url">Quellcode-Link kopieren</string>
+    <string name="uxsettings_copied">Kopiert</string>
+    <string name="uxsettings_copy_error">Kopieren fehlgeschlagen</string>
+    <string name="uxsettings_find_document">Im Dokument suchen</string>
+    <string name="uxsettings_previous">Vorheriger Treffer</string>
+    <string name="uxsettings_next">Nächster Treffer</string>
+</resources>

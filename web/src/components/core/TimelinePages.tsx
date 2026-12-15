@@ -320,6 +320,21 @@ export function TimelinePages({
           </button>
         </nav>
       )}
+      {!tasks && notes.length >= 12 && (!manual || center > 0) && (
+        <button
+          className="button"
+          onClick={() => {
+            const top = root.current;
+            if (!top) return;
+            top.tabIndex = -1;
+            top.focus({ preventScroll: true });
+            setCurrent(0);
+            top.scrollIntoView?.({ block: "start" });
+          }}
+        >
+          {t("reading.top")}
+        </button>
+      )}
       <div ref={sentinel} />
       {hasNext && (!manual || center === pages.length - 1) && (
         <button

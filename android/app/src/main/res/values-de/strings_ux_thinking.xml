@@ -1,0 +1,22 @@
+<resources>
+    <string name="thinking_desk_search">Geladene Denktische durchsuchen</string>
+    <string name="thinking_desk_alpha">A–Z sortieren</string>
+    <string name="thinking_desk_empty">Kein geladener Denktisch passt. Versuche es mit weniger Wörtern.</string>
+    <string name="thinking_clear">Suche löschen</string>
+    <string name="thinking_refresh">Aktualisieren</string>
+    <string name="thinking_reuse">Nachricht wiederverwenden</string>
+    <string name="thinking_copy">Nachricht kopieren</string>
+    <string name="thinking_failed">Kopieren fehlgeschlagen</string>
+    <string name="thinking_top">Gesprächsanfang</string>
+    <string name="thinking_turn">Nachricht %1$d</string>
+    <string name="thinking_locked">Starte ein neues Gespräch, um das Modell zu wechseln.</string>
+    <string name="thinking_external">Extern</string>
+    <string name="thinking_over">Zeichen über dem Limit: %1$d</string>
+    <string name="thinking_reset">Filter zurücksetzen</string>
+    <string name="thinking_filters">Filter</string>
+    <string name="thinking_page">Seite %1$d</string>
+    <string name="thinking_previous">Vorherige Seite</string>
+    <string name="thinking_results">Ergebnisse auf dieser Seite: %1$d</string>
+    <string name="thinking_applied">Ergebnisse für „%1$s“</string>
+    <string name="thinking_wording">Manuell schreiben</string>
+</resources>

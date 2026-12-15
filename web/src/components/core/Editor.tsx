@@ -16,7 +16,11 @@ import { useLabelPopup } from "./useLabelPopup";
 import { SlashCommands } from "../../features/Slots";
 import type { WritingScope } from "./WritingTray";
 
+import { formatLines } from "./formatLines";
+import type { EditorSnapshot } from "./draftWritingRanges";
+
 const ImageGeneration = lazy(() => import("../../features/ImageGeneration"));
+const FormatPanel = lazy(() => import("./FormatPanel"));
 const Templates = lazy(() => import("./Templates"));
 const DraftWriting = lazy(() => import("./WritingTray"));
 export function activeLabel(body: string, caret: number) {
@@ -353,7 +357,45 @@ export function Editor({
       : null;
   const [imageOpen, setImageOpen] = useState<string | null>(null);
   useEffect(() => setImageOpen(null), [imageScope]);
-  const [patterns, setPatterns] = useState(false);
+  const [panel, setPanel] = useState<"templates" | "format">();
+  const [end, setEnd] = useState(body.length);
+  const [undo, setUndo] = useState<{ before: EditorSnapshot; after: string }>();
+  useEffect(() => {
+    setUndo(undefined);
+    setPanel(undefined);
+  }, [draftEpoch, owner, id]);
+  useEffect(() => {
+    if (undo && body !== undo.after) setUndo(undefined);
+  }, [body, undo]);
+  function togglePanel(next: "templates" | "format") {
+    setDismissed(true);
+    if (input.current) {
+      setCaret(input.current.selectionStart);
+      setEnd(input.current.selectionEnd);
+    }
+    setPanel(panel === next ? undefined : next);
+  }
+  function closePanel() {
+    setPanel(undefined);
+    input.current?.focus({ preventScroll: true });
+  }
+  function applyFormat(change: (s: EditorSnapshot) => EditorSnapshot) {
+    const field = input.current;
+    if (!field || field.value !== body) return;
+    const before = {
+      text: field.value,
+      start: field.selectionStart,
+      end: field.selectionEnd,
+      direction: field.selectionDirection,
+    };
+    const next = change(before);
+    if (before.text !== next.text) {
+      setUndo({ before, after: next.text });
+      setDismissed(true);
+      writeText(next.text, next.start, next.end, next.direction);
+    }
+    closePanel();
+  }
   const toolbar = (
     <div className="composer-tools">
       {/* Tools act on the text without taking focus from it, so the caret and the phone keyboard stay. */}
@@ -375,11 +417,14 @@ export function Editor({
           className="button"
           aria-label={t("editor.add_checklist")}
           onClick={() =>
-            insert((before) =>
-              before.slice(before.lastIndexOf("\n") + 1).trim()
-                ? "\n- [ ] "
-                : "- [ ] ",
-            )
+            input.current &&
+            input.current.selectionStart !== input.current.selectionEnd
+              ? applyFormat((s) => formatLines(s, "tasks"))
+              : insert((before) =>
+                  before.slice(before.lastIndexOf("\n") + 1).trim()
+                    ? "\n- [ ] "
+                    : "- [ ] ",
+                )
           }
         >
           <Icon name="cbox" />
@@ -387,8 +432,22 @@ export function Editor({
         <button
           type="button"
           className="button"
-          aria-expanded={patterns}
-          onClick={() => setPatterns(!patterns)}
+          aria-expanded={panel === "format"}
+          aria-label={t("fmt.format")}
+          title={t("fmt.format")}
+          onClick={() => {
+            togglePanel("format");
+          }}
+        >
+          <strong aria-hidden="true">Aa</strong>
+        </button>
+        <button
+          type="button"
+          className="button"
+          aria-expanded={panel === "templates"}
+          onClick={() => {
+            togglePanel("templates");
+          }}
         >
           {t("template.title")}
         </button>
@@ -473,7 +532,10 @@ export function Editor({
           aria-activedescendant={open ? `${listId}-${active}` : undefined}
           value={body}
           placeholder={placeholder}
-          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+          onSelect={(e) => {
+            setCaret(e.currentTarget.selectionStart);
+            setEnd(e.currentTarget.selectionEnd);
+          }}
           onChange={(e) => {
             const nextCaret = e.target.selectionStart;
             setBody(e.target.value);
@@ -483,6 +545,12 @@ export function Editor({
           }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+            if (e.key === "Escape" && panel && !open) {
+              e.preventDefault();
+              e.stopPropagation();
+              closePanel();
+              return;
+            }
             if (e.key === "Tab" && e.shiftKey) {
               setDismissed(true);
               return;
@@ -542,13 +610,45 @@ export function Editor({
           />
         </Suspense>
       )}
-      {patterns && (
+      {undo && body === undo.after && (
+        <section className="row">
+          <button
+            className="button"
+            type="button"
+            onClick={() => {
+              if (input.current?.value !== undo.after) return;
+              closePanel();
+              writeText(
+                undo.before.text,
+                undo.before.start,
+                undo.before.end,
+                undo.before.direction,
+              );
+              setUndo(undefined);
+            }}
+          >
+            {t("fmt.format")} · {t("settingsplugins.undo")}
+          </button>
+        </section>
+      )}
+      {panel === "format" && (
+        <Suspense fallback={null}>
+          <FormatPanel
+            snapshot={{ text: body, start: caret, end, direction: "none" }}
+            apply={applyFormat}
+            close={closePanel}
+          />
+        </Suspense>
+      )}
+      {panel === "templates" && (
         <Suspense fallback={null}>
           <Templates
             body={body}
             editor={input}
             write={writeText}
             epoch={draftEpoch}
+            selection={body.slice(caret, end)}
+            close={closePanel}
           />
         </Suspense>
       )}

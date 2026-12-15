@@ -290,10 +290,10 @@ test("shared-note viewers cannot edit; editors save through the shared API and r
     .click();
   await expect(page).toHaveURL(/workspace_id=other-space/);
   await expect(page.getByText("Shared by Bob · Can view")).toBeVisible();
-  await expect(page.getByRole("textbox")).toHaveCount(0);
+  await expect(page.getByRole("main").getByRole("textbox")).toHaveCount(0);
   state.editor();
   await page.reload();
-  await expect(page.getByRole("textbox")).toHaveCount(0);
+  await expect(page.getByRole("main").getByRole("textbox")).toHaveCount(0);
   await page.getByRole("button", { name: "Edit", exact: true }).click();
   await page.getByLabel("Note text").fill("My collaboration edit");
   await page.getByRole("button", { name: "Done", exact: true }).click();
@@ -325,7 +325,7 @@ test("opens an unread direct share from the hosted inbox", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("link", { name: "Notifications (1 unread)" }).click();
   await page
-    .getByRole("button", { name: "A note was shared with you" })
+    .getByRole("button", { name: "A note was shared with you", exact: true })
     .click();
   await expect(page).toHaveURL(
     new RegExp(`/shared/n/${note.id}\\?workspace_id=other-space$`),

@@ -1,5 +1,5 @@
 import { deskWorkspace } from "../src/features/thinkingDeskData";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, fireEvent } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ThinkingDesk from "../src/pages/ThinkingDesk";
@@ -157,4 +157,38 @@ it("prefers typed desk identity when help precedes the heading and actions are r
     type: "text",
     text: "Help first",
   });
+});
+
+it("filters loaded desks by accent-insensitive words and keeps local sort through pagination", async () => {
+  const invoke = vi
+    .spyOn(api, "command")
+    .mockResolvedValueOnce([
+      command("desk", "New desk", { action: "new" }),
+      { type: "text", text: "Zurich café" },
+      command("desk", "Open desk", { desk_id: "one" }),
+      { type: "text", text: "Paris" },
+      command("desk", "Open desk", { desk_id: "two" }),
+      command("desk", "More", { cursor: "next" }),
+    ])
+    .mockResolvedValueOnce([
+      command("desk", "New desk", { action: "new" }),
+      { type: "text", text: "A Zurich cafe" },
+      command("desk", "Open desk", { desk_id: "three" }),
+    ]);
+  open();
+  const field = await screen.findByRole("searchbox");
+  fireEvent.change(field, { target: { value: "CAFÉ zurich" } });
+  expect(screen.queryByText("Paris")).toBeNull();
+  fireEvent.click(screen.getByRole("checkbox"));
+  expect(invoke).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: /more/i }));
+  await screen.findByText("A Zurich cafe");
+  expect(
+    screen.getAllByRole("listitem").map((item) => item.textContent),
+  ).toEqual(["A Zurich cafe", "Zurich café"]);
+  fireEvent.change(field, { target: { value: "Turin" } });
+  expect(screen.getByText(/No loaded desk/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  expect(document.activeElement).toBe(field);
+  expect(screen.getAllByRole("listitem")).toHaveLength(3);
 });

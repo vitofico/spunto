@@ -498,3 +498,59 @@ it("reports a status load failure without constructing empty settings", async ()
   expect(api.aiModels).not.toHaveBeenCalled();
   expect(api.saveAIModels).not.toHaveBeenCalled();
 });
+
+it("undoes individual and grouped changes without saving or reloading", async () => {
+  wrap();
+  const embed = await screen.findByRole("combobox", {
+    name: "Embeddings model",
+  });
+  await within(embed).findByRole("option", { name: "fixture-embedding-v2" });
+  selectModel("Embeddings model", "local", "fixture-embedding-v2");
+  selectModel("Vision model", "local", "fixture-vision-cloud");
+  fireEvent.click(screen.getByRole("button", { name: "Undo · Vision" }));
+  expect((embed as HTMLSelectElement).value).toBe(
+    value("local", "fixture-embedding-v2"),
+  );
+  expect(screen.getByText("Unsaved changes · 1")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Undo all changes" }));
+  expect((embed as HTMLSelectElement).value).toBe("");
+  expect(api.ai).toHaveBeenCalledTimes(1);
+  expect(api.saveAIModels).not.toHaveBeenCalled();
+});
+
+it("filters only large eligible menus and keeps the selected and inherited options", async () => {
+  vi.mocked(api.aiModels).mockResolvedValue({
+    profiles: inventory.profiles.map((p) =>
+      p.profile !== "local"
+        ? p
+        : {
+            ...p,
+            models: [
+              ...p.models,
+              ...Array.from({ length: 10 }, (_, i) => ({
+                id: "model" + i,
+                capabilities: ["chat" as const],
+                leaves_network: false,
+              })),
+            ],
+          },
+    ),
+  });
+  wrap();
+  const summary = await screen.findByText(/Find a model or provider/);
+  fireEvent.click(summary);
+  const find = screen.getByRole("searchbox", {
+    name: "Find a model or provider · Chat",
+  });
+  const embed = screen.getByRole("combobox", { name: "Embeddings model" });
+  fireEvent.change(find, { target: { value: "not-a-match" } });
+  const chat = screen.getByRole("combobox", { name: "Chat model" });
+  expect(within(chat).getAllByRole("option")).toHaveLength(2);
+  expect(
+    within(embed).getByRole("option", { name: "fixture-embedding-v2" }),
+  ).toBeTruthy();
+  expect((chat as HTMLSelectElement).value).toBe(
+    value("cloud", "fixture-chat"),
+  );
+  expect(api.saveAIModels).not.toHaveBeenCalled();
+});

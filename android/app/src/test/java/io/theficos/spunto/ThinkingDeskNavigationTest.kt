@@ -27,6 +27,14 @@ class ThinkingDeskNavigationTest {
         assertTrue(pluginDetailCommands(NativePluginFacts(legacy), false).isEmpty())
     }
 
+    @Test fun filtersAndSortsLoadedDesksWithoutChangingServerOrder() {
+        val desks = listOf("Zurich café", "Paris", "A Zurich cafe").map { SavedThinkingDesk(it, empty) }
+        assertEquals(desks, desks.matchingDesks("", false))
+        assertEquals(listOf(desks[2],desks[0]), desks.matchingDesks("CAFE   zürich", true))
+        assertTrue(desks.matchingDesks("Turin", false).isEmpty())
+        assertEquals("Zurich café", desks.first().title)
+    }
+
     @Test fun listJoinsFullTitlesAndAppendsTheNextPageInServerOrder() {
         val state = ThinkingDeskSession()
         state.receive(result(empty, "Recently worked on in a much longer title", "recent", more = true))

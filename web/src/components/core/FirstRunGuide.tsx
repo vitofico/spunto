@@ -9,6 +9,29 @@ export {
   markGuideCompleted,
 } from "../../lib/guide";
 
+function SearchExample() {
+  const query = t("firstrunguide.search_bookshop");
+  const result = t("firstrunguide.remember_the_tiny_bookshop_by_the_station");
+  const term = query.slice(query.lastIndexOf(":") + 1).trim();
+  const index = result.indexOf(term);
+  return (
+    <>
+      <p className={styles.query}>{query}</p>
+      <p>
+        {index < 0 ? (
+          result
+        ) : (
+          <>
+            {result.slice(0, index)}
+            <span>{term}</span>
+            {result.slice(index + term.length)}
+          </>
+        )}
+      </p>
+    </>
+  );
+}
+
 const steps = () => [
   {
     name: t("firstrunguide.capture"),
@@ -38,12 +61,7 @@ const steps = () => [
     name: t("app.search"),
     title: t("firstrunguide.find_the_thought_again"),
     body: t("firstrunguide.search_words_or_labels_from_search_if_ai"),
-    example: (
-      <>
-        <p className={styles.query}>{t("firstrunguide.search_bookshop")}</p>
-        <p>{t("firstrunguide.remember_the_tiny_bookshop_by_the_station")}</p>
-      </>
-    ),
+    example: <SearchExample />,
     hint: t("firstrunguide.ai_is_optional_manage_its_features_and_where"),
   },
   {
@@ -72,9 +90,13 @@ export function FirstRunGuide({
 }) {
   useLanguage();
   const [step, setStep] = useState(0);
+  const [expanded, setExpanded] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const current = steps()[step];
+  const topics = steps();
+  const current = topics[step];
   useLayoutEffect(() => {
+    setExpanded(false);
     heading.current?.focus();
   }, [step]);
   // Escape skips, like Skip, unless something on top (a dialog) handles it.
@@ -83,11 +105,16 @@ export function FirstRunGuide({
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (document.querySelector("dialog[open]")) return;
       event.preventDefault();
+      if (expanded) {
+        setExpanded(false);
+        trigger.current?.focus();
+        return;
+      }
       onSkip();
     };
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
-  }, [onSkip]);
+  }, [onSkip, expanded]);
   return (
     <main
       className={styles.guide}
@@ -102,13 +129,46 @@ export function FirstRunGuide({
         </button>
       </header>
       <section className={styles.content} aria-labelledby="guide-title">
-        <p id="guide-progress" className={styles.progress}>
-          {t("firstrunguide.progress", {
-            step: step + 1,
-            total: steps().length,
-            name: current.name,
-          })}
-        </p>
+        <div className={styles.topics}>
+          <p id="guide-progress" className={styles.progress}>
+            {t("firstrunguide.progress", {
+              step: step + 1,
+              total: topics.length,
+              name: current.name,
+            })}
+          </p>
+          <button
+            type="button"
+            className="button"
+            aria-expanded={expanded}
+            ref={trigger}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {t("journey.topics")}
+          </button>
+        </div>
+        {expanded && (
+          <div className={styles.jump}>
+            {topics.map(({ name }, index) => (
+              <button
+                type="button"
+                className="button"
+                key={index}
+                aria-current={index === step ? "step" : undefined}
+                onClick={() => {
+                  setExpanded(false);
+                  setStep(index);
+                  heading.current?.focus();
+                }}
+              >
+                {index + 1} · {name}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className={styles.track} aria-hidden="true">
+          <div style={{ width: ((step + 1) / topics.length) * 100 + "%" }} />
+        </div>
         <h1
           id="guide-title"
           aria-describedby="guide-progress"
@@ -125,7 +185,7 @@ export function FirstRunGuide({
         <p className={styles.hint}>
           {typeof current.hint === "function" ? current.hint() : current.hint}
         </p>
-        {viewer && step === steps().length - 1 && (
+        {viewer && step === topics.length - 1 && (
           <p className={styles.hint}>{t("firstrunguide.viewer")}</p>
         )}
         <nav
@@ -139,12 +199,12 @@ export function FirstRunGuide({
           >
             {t("slots.back")}
           </button>
-          {step === steps().length - 1 && onDevices && (
+          {step === topics.length - 1 && onDevices && (
             <button className="button" onClick={onDevices}>
               {t("firstrunguide.open_devices")}
             </button>
           )}
-          {step === steps().length - 1 ? (
+          {step === topics.length - 1 ? (
             <button className="button primary" onClick={onFinish}>
               {viewer
                 ? t("firstrunguide.browse")
@@ -153,6 +213,8 @@ export function FirstRunGuide({
           ) : (
             <button
               className="button primary"
+              title={topics[step + 1].title}
+              aria-description={topics[step + 1].title}
               onClick={() => setStep(step + 1)}
             >
               {t("firstrunguide.next")}

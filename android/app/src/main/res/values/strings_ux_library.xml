@@ -1,0 +1,23 @@
+<resources>
+    <string name="library_month">This month</string>
+    <string name="library_start">Clear start date</string>
+    <string name="library_end">Clear end date</string>
+    <string name="library_swap">Swap dates</string>
+    <string name="library_days">Days (UTC)</string>
+    <string name="library_widen">Search all dates</string>
+    <string name="library_duplicate">A saved search already has this name.</string>
+    <string name="library_quota">Remove a saved search to make room.</string>
+    <string name="library_remove">Delete this saved search?</string>
+    <string name="library_filter">Filter saved searches</string>
+    <string name="library_selected">Selected</string>
+    <string name="library_reset">Clear selection</string>
+    <string name="library_full">Deselect a note to add another.</string>
+    <string name="library_loaded">Loaded</string>
+    <string name="library_missing">No matching collections</string>
+    <string name="library_first">Move to top</string>
+    <string name="library_last">Move to bottom</string>
+    <string name="library_dirty">Unsaved changes</string>
+    <string name="library_rename">Rename</string>
+    <string name="library_yesterday">Yesterday</string>
+    <string name="library_long">Shorten your search to 500 characters.</string>
+</resources>

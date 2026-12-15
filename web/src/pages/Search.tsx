@@ -1,40 +1,17 @@
 import { t, useLanguage } from "../lib/i18n";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation, useSearch as useLocationSearch } from "wouter";
-import { useManifest, useOwner, fold, useSearch } from "../lib";
+import { useManifest, useOwner, useSearch } from "../lib";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
-import { searchExcerpt, searchMatchRanges } from "../lib/searchExcerpt";
+import { searchExcerpt } from "../lib/searchExcerpt";
 import { NoteCard } from "../components/core/NoteCard";
 import { SavedSearches } from "../features/SavedSearches";
 import { Icon } from "../components/core/Icon";
 
+import { terms, highlight } from "../features/LibraryMatches";
+import styles from "../features/Library.module.css";
+
 const LIMIT = 500;
-/** Words to mark in results: what the server matches, minus #labels. */
-function terms(query: string) {
-  return (
-    query
-      .replace(/(^|\s)#\S+/g, " ")
-      .match(/[\p{L}\p{N}]+/gu)
-      ?.map(fold) ?? []
-  );
-}
-function highlight(text: string, words: string[]): ReactNode {
-  const ranges = searchMatchRanges(text, words);
-  if (!ranges.length) return text;
-  let before = 0;
-  const pieces: ReactNode[] = [];
-  for (const [start, end] of ranges) {
-    if (start < before) continue;
-    pieces.push(
-      text.slice(before, start),
-      <mark key={start} data-match="">
-        {text.slice(start, end)}
-      </mark>,
-    );
-    before = end;
-  }
-  return [...pieces, text.slice(before)];
-}
 export default function SearchPage() {
   useLanguage();
   const [, navigate] = useLocation();
@@ -53,6 +30,8 @@ export default function SearchPage() {
   const archived = params.get("archived") === "1";
   const recent = params.get("sort") === "recent";
   const badDates = !!from && !!to && from > to;
+  const days =
+    from && to ? 1 + (Date.parse(to) - Date.parse(from)) / 86400000 : 0;
   const filtersRef = useRef<HTMLDetailsElement>(null);
   const count = Number(!!(from || to)) + Number(archived) + Number(recent);
   useDocumentTitle(
@@ -77,17 +56,21 @@ export default function SearchPage() {
   useEffect(() => {
     if (document.activeElement !== field.current) setQ(submitted);
   }, [submitted]);
+  // The search API counts Unicode code points.
+  const queryLength = Array.from(q).length;
+  const tooLong = queryLength > LIMIT;
   // Results follow typing after a short pause.
   useEffect(() => {
-    if (q === submitted || q.length > LIMIT) return;
+    if (q === submitted || tooLong) return;
     const timer = setTimeout(() => update({ q }), 300);
     return () => clearTimeout(timer);
   }, [q, submitted, temporary]);
   useEffect(() => {
     if (badDates && filtersRef.current) filtersRef.current.open = true;
   }, [badDates]);
-  const tooLong = q.length > LIMIT;
-  const validSearch = !badDates && submitted.length <= LIMIT;
+  const validSearch =
+    !badDates &&
+    (submitted === q ? !tooLong : Array.from(submitted).length <= LIMIT);
   const unsupported =
     tooLong ||
     badDates ||
@@ -151,20 +134,38 @@ export default function SearchPage() {
         }}
       >
         <div className="row">
-          <input
-            ref={field}
-            className="field"
-            type="search"
-            autoComplete={temporary === null ? undefined : "off"}
-            aria-label={t("search.search_notes")}
-            aria-invalid={tooLong || undefined}
-            aria-describedby={tooLong ? "search-too-long" : undefined}
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            autoFocus
-            placeholder={t("search.a_word_a_phrase_a_label")}
-          />
-          <button className="button primary">{t("app.search")}</button>
+          <div className={styles.query}>
+            <input
+              ref={field}
+              className="field"
+              type="search"
+              autoComplete={temporary === null ? undefined : "off"}
+              aria-label={t("search.search_notes")}
+              aria-invalid={tooLong || undefined}
+              aria-describedby={tooLong ? "search-too-long" : undefined}
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              autoFocus
+              placeholder={t("search.a_word_a_phrase_a_label")}
+            />
+            {!!q && (
+              <button
+                className="button"
+                type="button"
+                aria-label={t("library.clear")}
+                onClick={() => {
+                  setQ("");
+                  update({ q: "" });
+                  field.current?.focus();
+                }}
+              >
+                ×
+              </button>
+            )}
+          </div>
+          <button disabled={tooLong} className="button primary">
+            {t("app.search")}
+          </button>
         </div>
         <label>
           <input
@@ -181,9 +182,14 @@ export default function SearchPage() {
         {temporary !== null && (
           <p className="muted">{t("search.temporaryHint")}</p>
         )}
+        {queryLength >= 450 && !tooLong && (
+          <small className="muted">
+            {queryLength} / {LIMIT}
+          </small>
+        )}
         {tooLong && (
           <p id="search-too-long" className="error" role="alert">
-            {t("search.too_long", { limit: LIMIT, count: q.length })}
+            {t("search.too_long", { limit: LIMIT, count: queryLength })}
           </p>
         )}
         <details className="search-filter-disclosure" ref={filtersRef}>
@@ -193,6 +199,53 @@ export default function SearchPage() {
             <Icon name="chevron" />
           </summary>
           <div className="search-filters">
+            <div className={styles.actions}>
+              <button
+                type="button"
+                className="button"
+                onClick={() => {
+                  const day = new Date(Date.now() - 86400000)
+                    .toISOString()
+                    .slice(0, 10);
+                  update({ from: day, to: day });
+                }}
+              >
+                {t("notecard.yesterday")}
+              </button>
+              <button
+                type="button"
+                className="button"
+                onClick={() => {
+                  const day = new Date().toISOString().slice(0, 10);
+                  update({ from: day.slice(0, 8) + "01", to: day });
+                }}
+              >
+                {t("library.month")}
+              </button>
+              {from && (
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => update({ from: "" })}
+                >
+                  {t("library.start")}
+                </button>
+              )}
+              {to && (
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => update({ to: "" })}
+                >
+                  {t("library.end")}
+                </button>
+              )}
+              {days > 0 && (
+                <small>
+                  {t("library.days")} · {days}
+                </small>
+              )}
+            </div>
             <label className="date-filter">
               {t("search.from")}
               <input
@@ -241,7 +294,14 @@ export default function SearchPage() {
             </label>
             {badDates && (
               <p id="search-dates" className="error" role="alert">
-                {t("search.the_start_date_is_after_the_end_date")}
+                {t("search.the_start_date_is_after_the_end_date")}{" "}
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => update({ from: to, to: from })}
+                >
+                  {t("library.swap")}
+                </button>
               </p>
             )}
             {count > 0 && (
@@ -306,6 +366,22 @@ export default function SearchPage() {
         <div className="empty">
           <h2>{t("search.no_results", { query: submitted.trim() })}</h2>
           <p>{t("search.try_fewer_words_search_ignores_accents_so_perche")}</p>
+          {!archived && (
+            <button
+              className="button"
+              onClick={() => update({ archived: "1" })}
+            >
+              {t("search.include_archive")}
+            </button>
+          )}
+          {(from || to) && (
+            <button
+              className="button"
+              onClick={() => update({ from: "", to: "" })}
+            >
+              {t("library.widen")}
+            </button>
+          )}
         </div>
       )}
       <p

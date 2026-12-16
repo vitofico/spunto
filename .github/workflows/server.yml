@@ -368,10 +368,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: [chromium, firefox, webkit]
+        # WebKit saturates a hosted runner with three concurrent browsers.
+        # Pair its heaviest file group (3) with the lightest (2).
+        include:
+          - { browser: chromium, shards: "1 2 3", total: 3 }
+          - { browser: firefox, shards: "1 2 3", total: 3 }
+          - { browser: webkit, shards: "1 4", total: 4 }
+          - { browser: webkit, shards: "2 3", total: 4 }
     env:
       # Share the engine download and runner, never the mutable server.
-      SHARDS: 3
+      SHARDS: ${{ matrix.shards }}
       PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.64.0-noble@sha256:06a9939e57531807f8d5fd76ce44b53165ffb7d7501d87ab10e285c20b1e971f
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -408,7 +414,7 @@ jobs:
       - name: Start isolated browser servers
         timeout-minutes: 2
         run: |
-          for ((i=1; i<=SHARDS; i++)); do
+          for i in $SHARDS; do
             port=$((18080+i))
             docker run -d --name "spunto-browser-$i" --read-only --tmpfs /tmp \
               --tmpfs /data:rw,uid=10001,gid=10001,mode=0750 --cap-drop ALL \
@@ -416,7 +422,7 @@ jobs:
               -e "SPUNTO_PUBLIC_URL=http://127.0.0.1:$port" \
               -e 'SPUNTO_OWNER_PASSWORD=browser acceptance password' spunto:ci
           done
-          for ((i=1; i<=SHARDS; i++)); do
+          for i in $SHARDS; do
             curl --fail --silent --show-error --retry 30 --retry-all-errors \
               --retry-delay 1 --max-time 3 "http://127.0.0.1:$((18080+i))/readyz"
           done
@@ -426,7 +432,7 @@ jobs:
         working-directory: web
         run: |
           pids=()
-          for ((i=1; i<=SHARDS; i++)); do
+          for i in $SHARDS; do
             mkdir -p "browser-artifacts/$i"
             docker run --rm --init --network host --shm-size=1g \
               --env CI=true --env "SPUNTO_E2E_URL=http://127.0.0.1:$((18080+i))" \
@@ -435,7 +441,7 @@ jobs:
               --volume "$PWD/browser-artifacts/$i:/artifacts" \
               --workdir "$PWD" "$PLAYWRIGHT_IMAGE" \
               node node_modules/@playwright/test/cli.js test --output=/artifacts/results \
-              --project=${{ matrix.browser }} --shard="$i/$SHARDS" \
+              --project=${{ matrix.browser }} --shard="$i/${{ matrix.total }}" \
               --global-timeout=1200000 &
             pids+=("$!")
           done
@@ -448,7 +454,7 @@ jobs:
         if: always()
         timeout-minutes: 1
         run: |
-          for ((i=1; i<=SHARDS; i++)); do
+          for i in $SHARDS; do
             timeout 15s docker rm -f "spunto-browser-$i" || true
           done
       - name: Make browser failure evidence readable by the runner
@@ -458,6 +464,6 @@ jobs:
         if: failure() && steps.browser_acceptance.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: browser-failure-evidence-${{ matrix.browser }}
+          name: browser-failure-evidence-${{ matrix.browser }}-${{ strategy.job-index }}
           path: web/browser-artifacts/
           retention-days: 7

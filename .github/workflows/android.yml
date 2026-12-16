@@ -73,7 +73,7 @@ jobs:
           ../scripts/check-ci android
           mv data/sync/build/test-results/testDebugUnitTest data/sync/build/test-results/offlineUnitTests
           mv data/sync/build/reports/tests/testDebugUnitTest data/sync/build/reports/tests/offlineUnitTests
-          ./gradlew --no-daemon :data:sync:testDebugUnitTest --rerun --tests '*RealServerIntegrationTest' \
+          ./gradlew --daemon :data:sync:testDebugUnitTest --rerun --tests '*RealServerIntegrationTest' \
             -PspuntoIntegrationUrl=http://127.0.0.1:18085 \
             '-PspuntoIntegrationPassword=browser acceptance password'
           python3 ../scripts/require-sync-test.py data/sync/build/test-results/testDebugUnitTest
@@ -89,7 +89,7 @@ jobs:
         run: |
           uv sync --project ../server --locked
           ../server/.venv/bin/python ../scripts/check-real-rollback.py spunto:android-ci -- \
-            ./gradlew --no-daemon --max-workers=2 --no-parallel --no-watch-fs \
+            ./gradlew --daemon --max-workers=2 --no-parallel --no-watch-fs \
             :data:sync:testDebugUnitTest --tests '*RealRollbackIntegrationTest'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
@@ -103,6 +103,12 @@ jobs:
           retention-days: 7
 
   android-native:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [ui, remaining]
+    env:
+      SPUNTO_NATIVE_SUITE: ${{ matrix.suite }}
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     defaults:
@@ -129,7 +135,7 @@ jobs:
       - uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4
         with:
           packages: "platform-tools platforms;android-35 build-tools;34.0.0"
-      - name: Assemble native APKs while provisioning the emulator
+      - name: Assemble APKs, check optimized startup and run native tests
         run: |
           set -euo pipefail
           test "${GITHUB_ACTIONS:-}" = true
@@ -138,9 +144,8 @@ jobs:
           test -d /usr/share/dotnet
           test ! -L /usr/share/dotnet
 
-          # Only assembly uses the runner's additional workers. Stop it on
-          # setup errors and require a successful build before starting ADB.
-          ./gradlew --no-daemon --max-workers=4 --parallel --no-watch-fs :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease &
+          # Overlap the build with provisioning and cold boot. Both must pass.
+          ./gradlew --daemon --max-workers=4 --parallel --no-watch-fs :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease &
           build_pid=$!
           trap 'kill "$build_pid" 2>/dev/null || true' EXIT
 
@@ -173,11 +178,6 @@ jobs:
           "$ANDROID_HOME/emulator/emulator" -list-avds | tee "$RUNNER_TEMP/spunto-avds.log"
           grep -Fx spunto-ci "$RUNNER_TEMP/spunto-avds.log"
 
-          wait "$build_pid"
-          trap - EXIT
-      - name: Optimized release startup, native capture and Room integration
-        run: |
-          set -euo pipefail
           df -h "$ANDROID_AVD_HOME"
           # Use ANGLE's software GLES backend; direct SwiftShader still crashed
           # on hosted Linux even with guest Vulkan disabled.
@@ -186,6 +186,9 @@ jobs:
           cleanup() {
             result=$?
             trap - EXIT
+            if [ -n "${build_pid:-}" ]; then
+              kill "$build_pid" 2>/dev/null || true
+            fi
             if [ "$result" -ne 0 ]; then
               cat "$RUNNER_TEMP/spunto-emulator.log" || true
             fi
@@ -218,15 +221,20 @@ jobs:
             sleep 2
           done
           test "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1
+          # Assembly can outlast the default display timeout on a cold runner.
+          adb -s emulator-5554 shell input keyevent KEYCODE_WAKEUP
+          adb -s emulator-5554 shell svc power stayon true
           for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
             adb -s emulator-5554 shell settings put global "$setting" 0
           done
+          wait "$build_pid"
+          build_pid=
           ANDROID_SERIAL=emulator-5554 ../scripts/check-android-release-startup
           ANDROID_SERIAL=emulator-5554 ../scripts/check-android-native --ci-app-lock
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: android-native-validation
+          name: android-native-validation-${{ matrix.suite }}
           path: |
             android/**/build/reports/
             android/**/build/test-results/

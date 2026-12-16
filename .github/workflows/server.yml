@@ -254,9 +254,6 @@ jobs:
           RELEASE_DATE: ${{ inputs.release_date }}
           RELEASE_TREE: ${{ inputs.release_tree }}
         run: bash "$GITHUB_WORKSPACE/scripts/release-source.sh" "$RELEASE_DATE" "$RELEASE_TREE"
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-        with:
-          platforms: arm64
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Export gzip OCI image
         if: github.event_name != 'schedule'
@@ -295,31 +292,14 @@ jobs:
           exit-code: "1"
           format: table
           timeout: 10m0s
-      - run: scripts/smoke-selfhost.sh spunto:ci
+      - name: Save the scanned image for isolated acceptance jobs
         if: github.event_name != 'schedule'
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
-        if: github.event_name != 'schedule'
-        with:
-          version: "0.13.0"
-      - name: Recover onto fresh storage with source volumes removed
-        if: github.event_name != 'schedule'
-        run: uv run --project server --locked python scripts/recovery-fixture.py spunto:ci --output "$RUNNER_TEMP/recovery-${{ env.ARCHITECTURE }}.json"
-      - name: Retain recovery manifest
-        if: github.event_name != 'schedule'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: recovery-${{ env.ARCHITECTURE }}
-          overwrite: true
-          path: ${{ runner.temp }}/recovery-${{ env.ARCHITECTURE }}.json
-          if-no-files-found: error
-          retention-days: 30
-      - name: Save the scanned amd64 image for isolated browser jobs
-        if: github.event_name != 'schedule' && env.ARCHITECTURE == 'amd64'
         run: docker save spunto:ci -o "$RUNNER_TEMP/spunto.tar"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: github.event_name != 'schedule' && env.ARCHITECTURE == 'amd64'
+        if: github.event_name != 'schedule'
         with:
-          name: browser-server
+          name: server-${{ env.ARCHITECTURE }}
+          compression-level: 0
           path: ${{ runner.temp }}/spunto.tar
           if-no-files-found: error
           overwrite: true
@@ -327,11 +307,58 @@ jobs:
 
   image-arm64:
     name: Image (arm64)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     env:
       ARCHITECTURE: arm64
     steps: *image-steps
+
+  # Exercise the exact scanned images while the browser shards run.
+  selfhost:
+    needs: [image-amd64, image-arm64]
+    if: github.event_name != 'schedule'
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: amd64
+            runner: ubuntu-24.04
+          - architecture: arm64
+            runner: ubuntu-24.04-arm
+    timeout-minutes: 45
+    env:
+      ARCHITECTURE: ${{ matrix.architecture }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.release_source }}
+      - name: Verify the planned release source
+        if: inputs.release_tree != ''
+        env:
+          RELEASE_DATE: ${{ inputs.release_date }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+        run: bash "$GITHUB_WORKSPACE/scripts/release-source.sh" "$RELEASE_DATE" "$RELEASE_TREE"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: server-${{ env.ARCHITECTURE }}
+          path: ${{ runner.temp }}
+      - run: docker load -i "$RUNNER_TEMP/spunto.tar"
+      - run: scripts/smoke-selfhost.sh spunto:ci
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
+        with:
+          version: "0.13.0"
+      - name: Recover onto fresh storage with source volumes removed
+        run: uv run --project server --locked python scripts/recovery-fixture.py spunto:ci --output "$RUNNER_TEMP/recovery-${{ env.ARCHITECTURE }}.json"
+      - name: Retain recovery manifest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: recovery-${{ env.ARCHITECTURE }}
+          overwrite: true
+          path: ${{ runner.temp }}/recovery-${{ env.ARCHITECTURE }}.json
+          if-no-files-found: error
+          retention-days: 30
 
   browser:
     needs: image-amd64
@@ -342,6 +369,8 @@ jobs:
       fail-fast: false
       matrix:
         browser: [chromium, firefox, webkit]
+        # Each shard owns its server and keeps files serial within it.
+        shard: [1, 2, 3, 4]
     env:
       PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.64.0-noble@sha256:06a9939e57531807f8d5fd76ce44b53165ffb7d7501d87ab10e285c20b1e971f
     steps:
@@ -357,7 +386,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/scripts/release-source.sh" "$RELEASE_DATE" "$RELEASE_TREE"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: browser-server
+          name: server-amd64
           path: ${{ runner.temp }}
       - run: docker load -i "$RUNNER_TEMP/spunto.tar"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
@@ -403,7 +432,7 @@ jobs:
             --volume "$PWD/browser-artifacts:/artifacts" \
             --workdir "$PWD" "$PLAYWRIGHT_IMAGE" \
             node node_modules/@playwright/test/cli.js test --output=/artifacts/results \
-            --project=${{ matrix.browser }} \
+            --project=${{ matrix.browser }} --shard=${{ matrix.shard }}/4 \
             --global-timeout=1200000
       - name: Remove disposable browser server
         if: always()
@@ -416,6 +445,6 @@ jobs:
         if: failure() && steps.browser_acceptance.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: browser-failure-evidence-${{ matrix.browser }}
+          name: browser-failure-evidence-${{ matrix.browser }}-${{ matrix.shard }}
           path: web/browser-artifacts/
           retention-days: 7

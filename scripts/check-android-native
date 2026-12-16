@@ -26,11 +26,40 @@ if [[ "${1:-}" == "--ci-app-lock" ]]; then
   [[ "$(adb devices | awk 'NR>1 && NF {print $1}')" == "$ANDROID_SERIAL" ]]
   results="$RUNNER_TEMP/spunto-native-junit"
   mkdir -p "$results"
-  gradle=(./gradlew --no-daemon --max-workers=2 --no-parallel --no-watch-fs)
+  gradle=(./gradlew --daemon --max-workers=2 --no-parallel --no-watch-fs)
   args=(-Pandroid.testInstrumentationRunnerArguments.spuntoAppLockDisposable=yes
         -Pandroid.testInstrumentationRunnerArguments.notAnnotation=io.theficos.spunto.ManualFixture)
-  "${gradle[@]}" "${args[@]}" :app:connectedDebugAndroidTest
+  # Split by measured runtime. The complement includes every future class.
+  ui=(PluginCatalogScrollTest NativeNavigationTest AppearanceLiveThemeTest
+      BrandThemeTest PluginRenderingTest HistoryAndDateControlsTest
+      TimelineHeaderTest AskEntryTest CaptureImageSaveTest ComposerSaveTest UnlockScreenTest)
+  classes=$(IFS=,; echo "${ui[*]/#/io.theficos.spunto.}")
+  case "${SPUNTO_NATIVE_SUITE:-all}" in
+    ui) filter=("-Pandroid.testInstrumentationRunnerArguments.class=$classes") ;;
+    remaining) filter=("-Pandroid.testInstrumentationRunnerArguments.notClass=$classes") ;;
+    all) filter=() ;;
+    *) echo "Unexpected native suite" >&2; exit 2 ;;
+  esac
+  "${gradle[@]}" "${args[@]}" "${filter[@]}" :app:connectedDebugAndroidTest
   cp -R app/build/outputs/androidTest-results/connected "$results/no-pin"
+  if [[ "${SPUNTO_NATIVE_SUITE:-all}" == ui ]]; then
+    python3 - "$results/no-pin" "$classes" <<'PYTHON'
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+required = set(sys.argv[2].split(","))
+passed = {
+    case.get("classname")
+    for report in Path(sys.argv[1]).rglob("TEST-*.xml")
+    for case in ET.parse(report).iter("testcase")
+    if not any(case.find(tag) is not None for tag in ("error", "failure", "skipped"))
+}
+if not required <= passed:
+    sys.exit(f"Missing successful UI classes: {required - passed}")
+PYTHON
+    exit 0
+  fi
   # This synthetic credential belongs only to the workflow's new emulator.
   pin=258036
   enrolled=$("${adb_command[@]}" shell locksettings set-pin "$pin")

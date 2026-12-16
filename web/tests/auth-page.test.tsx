@@ -31,6 +31,7 @@ it("explains the existing password-only owner login and submits only that passwo
   expect(screen.queryByRole("textbox")).toBeNull();
   const password = screen.getByLabelText("Password");
   expect(password.getAttribute("autocomplete")).toBe("current-password");
+  expect(screen.queryByText(/Use at least/)).toBeNull();
   const user = userEvent.setup();
   await user.type(password, "correct horse battery");
   await user.click(screen.getByRole("button", { name: "Sign in" }));
@@ -43,6 +44,14 @@ it("keeps first-time setup distinct from unlocking an existing home", async () =
     screen.queryByRole("heading", { name: "Unlock your Spunto" }),
   ).toBeNull();
   expect(screen.getByText(/setup code printed in the server log/)).toBeTruthy();
+  expect(screen.getByText("Use at least 12 characters.").id).toBe(
+    "auth-minimum",
+  );
+  expect(
+    screen
+      .getByLabelText("Choose your password")
+      .getAttribute("aria-describedby"),
+  ).toContain("auth-minimum");
   const user = userEvent.setup();
   await user.type(screen.getByLabelText("Setup code"), "fixture-code");
   await user.type(
@@ -124,6 +133,7 @@ it("registers only when enabled, confirms the password and never asks for email"
   await user.click(
     await screen.findByRole("button", { name: "Create an account" }),
   );
+  expect(screen.getByText("Use at least 8 characters.")).toBeTruthy();
   await user.type(screen.getByLabelText("Username"), "New_person");
   await user.type(screen.getByLabelText("Password"), "new passphrase");
   await user.type(

@@ -274,3 +274,32 @@ it("reports checked tasks after a supplementary Unicode character using the rend
   expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
   expect(screen.getByText("✓ 1 of 1 done")).toBeTruthy();
 });
+
+it("preserves the first line break without duplicating text or removing links", () => {
+  const view = card(
+    "Day trip",
+    '<p>Day trip\nTake the <a href="https://example.org">train</a> <a class="label" href="/l/hills">#hills</a></p>',
+    "Day trip\nTake the [train](https://example.org) #hills",
+    ["hills"],
+  );
+  expect(screen.queryByRole("heading")).toBeNull();
+  expect(view.container.querySelector(".note-body")?.textContent?.trim()).toBe(
+    "Day trip\nTake the train",
+  );
+  expect(screen.getByRole("link", { name: "train" }).getAttribute("href")).toBe(
+    "https://example.org",
+  );
+  expect(screen.getByRole("link", { name: "hills" })).toBeTruthy();
+});
+it("keeps a formatted first line interactive when the title has embedded links", () => {
+  const view = card(
+    "Day trip",
+    '<p>Day <a href="https://example.org">trip</a>\nWalk home</p>',
+    "Day [trip](https://example.org)\nWalk home",
+  );
+  expect(screen.queryByRole("heading")).toBeNull();
+  expect(view.container.querySelector(".note-body")?.textContent).toBe(
+    "Day trip\nWalk home",
+  );
+  expect(screen.getByRole("link", { name: "trip" })).toBeTruthy();
+});

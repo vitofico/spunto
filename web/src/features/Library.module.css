@@ -54,3 +54,19 @@
   color: var(--ink-2);
   margin-block: var(--s-4);
 }
+
+.calendar {
+  flex-basis: 100%;
+}
+.saveForm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-8);
+}
+.saveForm input {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+.saveForm button {
+  min-height: 44px;
+}

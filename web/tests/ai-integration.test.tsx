@@ -646,6 +646,12 @@ it("retains saved checklist state and original-offset toggle actions alongside s
   const checkbox = await screen.findByRole("checkbox", {
     name: "🎈 Read this",
   });
+  expect(
+    checkbox.closest("article")?.textContent?.match(/Read this/g),
+  ).toHaveLength(1);
+  expect(
+    checkbox.closest("article")?.textContent?.match(/Checklist needle/g),
+  ).toHaveLength(1);
   expect((checkbox as HTMLInputElement).checked).toBe(true);
   expect((checkbox as HTMLInputElement).disabled).toBe(false);
   fireEvent.click(checkbox);
@@ -656,6 +662,53 @@ it("retains saved checklist state and original-offset toggle actions alongside s
   expect(document.querySelector("mark[data-match]")?.textContent).toBe(
     "needle",
   );
+});
+
+it("keeps a deep matching task highlighted and clickable at its original Unicode offset", async () => {
+  window.history.replaceState(null, "", "/search?q=perche");
+  const body =
+    "Hiking 🥾\nTake the early train.\n" +
+    Array.from({ length: 6 }, (_, i) => "- [ ] item " + i).join("\n") +
+    "\n- [ ] Perché rest?";
+  const html = [...body.matchAll(/\[ \]/g)]
+    .map(
+      ({ index }) =>
+        `<li><input type="checkbox" data-checkbox-offset="${index + 1}"> task</li>`,
+    )
+    .join("");
+  const hit = {
+    ...note,
+    body,
+    html: "<p>Hiking 🥾\nTake the early train.</p><ul>" + html + "</ul>",
+    title: "Hiking 🥾",
+  };
+  vi.mocked(api.search).mockResolvedValue({
+    hits: [hit],
+    semantic: "off",
+    next_cursor: null,
+  });
+  const update = vi
+    .spyOn(api, "updateNote")
+    .mockResolvedValue({ ...hit, version: 2 });
+  wrap(<Search />);
+  const mark = await screen.findByText("Perché", { selector: "mark" });
+  const card = mark.closest("article")!;
+  expect(card.querySelector(".search-excerpt")?.textContent).toBe(
+    "Take the early train.",
+  );
+  expect(card.querySelectorAll("mark")).toHaveLength(1);
+  expect(card.querySelectorAll("input")).toHaveLength(5);
+  fireEvent.click(mark);
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledWith(
+      hit.id,
+      body.replace("[ ] Perché", "[x] Perché"),
+      1,
+    ),
+  );
+  expect(window.location.pathname).toBe("/search");
+  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+  expect(card.querySelectorAll("input")).toHaveLength(7);
 });
 
 it("escapes excerpt markup and reapplies highlights without duplicating marks", async () => {
@@ -683,4 +736,22 @@ it("escapes excerpt markup and reapplies highlights without duplicating marks", 
   );
   expect(document.querySelectorAll("mark[data-match]")).toHaveLength(1);
   expect(document.querySelector("mark mark")).toBeNull();
+});
+
+it("offers the image model chooser only with an eligible provider", async () => {
+  const update = (profiles: AIStatus["profiles"]) => {
+    const next = { ...ai, profiles, can_manage: true };
+    vi.mocked(api.ai).mockResolvedValue(next);
+    client.setQueryData(["ai"], next);
+  };
+  update([]);
+  wrap(<AISettings />);
+  await screen.findByText("AI is off.");
+  const chooser = () =>
+    screen.queryByRole("button", { name: "Choose image model" });
+  expect(chooser()).toBeNull();
+  update(ai.profiles);
+  await screen.findByRole("button", { name: "Choose image model" });
+  update(ai.profiles.filter((profile) => profile.provider !== "openai"));
+  await waitFor(() => expect(chooser()).toBeNull());
 });

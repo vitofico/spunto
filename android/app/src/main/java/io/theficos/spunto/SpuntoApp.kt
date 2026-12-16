@@ -171,7 +171,7 @@ import kotlinx.serialization.json.*
    if(isLabelsNavigationRoute(route)) TextButton(onClick={navigationOpen=true},modifier=modifier.semantics {contentDescription=navigationLabel}) {Text("${navigationTitle(context,route,navigationLabels,manifest,catalog)} ▾",style=if(compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.onSurface,maxLines=1,overflow=TextOverflow.Ellipsis)}
    else routeTitle(context,route)?.let { Text(it,modifier=modifier,style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis) }
   }
-  Scaffold(modifier=Modifier.spuntoBackground(enabled=filterable && !editingCapture || route in setOf("settings","appearance","plugins","status",WorkspaceModelsRoute,WhatsNewRoute)),containerColor=androidx.compose.ui.graphics.Color.Transparent,contentColor=MaterialTheme.colorScheme.onSurface,topBar={
+  Scaffold(modifier=Modifier.spuntoBackground(accent=MaterialTheme.colorScheme.primary.copy(alpha=if(route=="timeline") 1f else .4f),enabled=filterable && !editingCapture || route in setOf("settings","appearance","plugins","status",WorkspaceModelsRoute,WhatsNewRoute)),containerColor=androidx.compose.ui.graphics.Color.Transparent,contentColor=MaterialTheme.colorScheme.onSurface,topBar={
    if(editingCapture) TopAppBar(
     title={ Text(context.getString(R.string.new_note),maxLines=1,overflow=TextOverflow.Ellipsis) },
     actions={topBar.actions?.invoke(this)},

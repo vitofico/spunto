@@ -236,6 +236,11 @@ internal fun signOutText(resources:Resources,pending:Int,online:Boolean)=
    Column(verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
     Text(resources.getString(R.string.settings_everything_beyond_notes_labels_and_search_switch),style=MaterialTheme.typography.bodyMedium)
     Text(resources.getString(R.string.settings_new_plugins_are_added_by_whoever_runs),style=MaterialTheme.typography.bodySmall,color=quiet)
+    if(!projection.valid && projection.rows.isEmpty()) {
+     Text(resources.getString(R.string.settings_plugin_catalog_unavailable_connect_to_refresh_it),
+      Modifier.padding(top=SpuntoSpacing.s12).semantics {liveRegion=LiveRegionMode.Polite},style=MaterialTheme.typography.bodyMedium)
+     return@Column
+    }
     Row(verticalAlignment=Alignment.CenterVertically) {
      Text(if(ai.isNotEmpty()) pluginAiSummary(resources,ai).joinToString(" · ") else resources.getString(R.string.settings_ai_model_summary_unavailable),Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,color=quiet)
      TextButton(onClick={onWeb("/settings/ai")},enabled=online,modifier=Modifier.heightIn(min=48.dp)) {Text(resources.getString(R.string.settings_ai_settings))}

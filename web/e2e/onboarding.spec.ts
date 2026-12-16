@@ -70,6 +70,21 @@ async function fixture(
   return requests;
 }
 
+test("first entry keeps app shortcuts out of the guide", async ({ page }) => {
+  const requests = await fixture(page);
+  await page.goto("/");
+  await expect(
+    page.getByRole("heading", { name: "Catch a thought." }),
+  ).toBeFocused();
+  // Slash can focus Firefox Quick Find. Send it last and test Tab in a fresh page.
+  for (const key of ["n", "Control+k", "?", "g", "s", "/"])
+    await page.keyboard.press(key);
+  await expect(guide(page)).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(requests.filter(({ method }) => method !== "GET")).toEqual([]);
+});
+
 test("first entry gates capture; keyboard navigation and Skip persist on reload", async ({
   page,
   browserName,
@@ -78,21 +93,18 @@ test("first entry gates capture; keyboard navigation and Skip persist on reload"
   await page.goto("/");
   await expect(guide(page)).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "A quiet place for loose ideas." }),
+    page.getByRole("heading", { name: "Catch a thought." }),
   ).toBeFocused();
   await expect(page.getByLabel("New note")).toHaveCount(0);
   await expect(page.getByRole("main")).toHaveCount(1);
   expect(requests.some(({ path }) => path.endsWith("/notes"))).toBe(false);
-  for (const key of ["n", "/", "Control+k", "?", "g", "s"])
-    await page.keyboard.press(key);
-  await expect(guide(page)).toBeVisible();
-  await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.evaluate(() =>
     window.dispatchEvent(
       new CustomEvent("spunto:command-result", { detail: "Synthetic result" }),
     ),
   );
+  await expect(guide(page)).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   // Safari's default Tab skips buttons; Option+Tab reaches them.
   await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
   await expect(
@@ -104,7 +116,7 @@ test("first entry gates capture; keyboard navigation and Skip persist on reload"
   ).toBeFocused();
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "A quiet place for loose ideas." }),
+    page.getByRole("heading", { name: "Catch a thought." }),
   ).toBeFocused();
   await page.getByRole("button", { name: "Skip", exact: true }).click();
   await expect(page.getByLabel("New note")).not.toBeFocused();
@@ -169,7 +181,7 @@ test("Settings replay returns to its trigger on Skip and can finish at All notes
   );
   await replay.click();
   await expect(
-    page.getByRole("heading", { name: "A quiet place for loose ideas." }),
+    page.getByRole("heading", { name: "Catch a thought." }),
   ).toBeFocused();
   for (let step = 0; step < 3; step++)
     await page.getByRole("button", { name: "Next", exact: true }).click();
@@ -373,4 +385,21 @@ test("viewers finish the guide in the current space with focus on All notes", as
   await expect(page.locator(".home-picker")).toBeFocused();
   await expect(page.getByLabel("New note")).toHaveCount(0);
   expect(requests.filter((r) => r.method !== "GET")).toEqual([]);
+});
+
+test("compact guide and first note teach Save without desktop commands", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await fixture(page);
+  await page.goto("/");
+  await expect(
+    guide(page).getByText(/Write a quick note and choose Save/),
+  ).toBeVisible();
+  await expect(guide(page).getByText(/Use Save, or press/)).toBeHidden();
+  await page.getByRole("button", { name: "Skip", exact: true }).click();
+  await expect(
+    page.getByText(/Write a note above and choose Save/),
+  ).toBeVisible();
+  await expect(page.getByText(/Connect Claude Code/)).toHaveCount(0);
 });

@@ -28,9 +28,7 @@ it("teaches four steps with static marked examples and focuses each heading", ()
     "Labels live in your words.",
   );
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
-  expect(screen.getByRole("heading").textContent).toBe(
-    "A quiet place for loose ideas.",
-  );
+  expect(screen.getByRole("heading").textContent).toBe("Catch a thought.");
   for (let step = 0; step < 3; step++) {
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(document.activeElement).toBe(screen.getByRole("heading"));
@@ -100,4 +98,11 @@ it("closes topics on Escape without dismissing the guide", () => {
   expect(skip).not.toHaveBeenCalled();
   expect(document.activeElement).toBe(toggle);
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
+});
+
+it("explains browse-only access before offering any writing advice", () => {
+  render(<FirstRunGuide viewer onSkip={vi.fn()} onFinish={vi.fn()} />);
+  expect(screen.getByText(/This space is read-only/)).toBeTruthy();
+  expect(screen.queryByText(/choose Save/)).toBeNull();
+  expect(screen.queryByText(/Use Save/)).toBeNull();
 });

@@ -25,8 +25,8 @@
     <string name="settings_reviews_note_changes">Creates, edits and undoes note changes only after your explicit confirmation</string>
     <string name="core_ask_message">Your message</string>
     <string name="core_ask_message_hint">Ask a question, draft a note, or describe a change. Review every note change before saving.</string>
-    <string name="core_ask_message_placeholder">Ask about your notes or describe what to create or change…</string>
-    <string name="core_ask_followup_placeholder">Ask a follow-up or describe another change…</string>
+    <string name="core_ask_message_placeholder">Ask, create or edit a note…</string>
+    <string name="core_ask_followup_placeholder">Ask a follow-up…</string>
     <string name="core_ask_send_message">Send</string>
     <string name="core_ask_starters">Try a message</string>
     <string name="core_ask_start_question">Ask a question</string>

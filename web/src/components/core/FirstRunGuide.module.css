@@ -43,7 +43,7 @@
   margin: 0;
 }
 .content h1 {
-  font: 400 clamp(2rem, 6vw, 3rem) / 1.2 var(--f-serif);
+  font: 500 clamp(1.625rem, 5vw, 2.25rem) / 1.2 var(--f-serif);
   letter-spacing: -0.025em;
   margin: 0 0 var(--s-20);
 }
@@ -81,7 +81,8 @@
 .example .query + p {
   margin-top: var(--s-12);
 }
-.hint {
+.hint,
+.shortcut {
   color: var(--ink-2);
   margin: 0;
   font: var(--t-ui) var(--f-sans);
@@ -114,26 +115,50 @@
   font-weight: 600;
 }
 .track {
-  height: 3px;
+  height: 4px;
+  flex-shrink: 0;
+  border-radius: var(--r-full);
+  overflow: hidden;
   background: var(--rule);
   margin: var(--s-8) 0 var(--s-20);
 }
 .track > div {
   height: 100%;
+  border-radius: inherit;
   background: var(--accent);
 }
 .example span {
   font-weight: 600;
 }
-@media (max-width: 26rem) {
-  .actions {
-    flex-direction: column-reverse;
+.actions button {
+  min-height: 48px;
+  white-space: normal;
+}
+.actions button:global(.primary) {
+  flex: 1 1 9rem;
+  max-width: 16rem;
+}
+@media (max-width: 48rem), (pointer: coarse) {
+  .shortcut {
+    display: none;
   }
-  .actions button {
-    min-height: 48px;
-    white-space: normal;
+}
+@media (max-width: 32rem) {
+  .guide {
+    padding-bottom: max(var(--s-20), env(safe-area-inset-bottom));
   }
   .content {
     padding-top: var(--s-16);
+  }
+  .actions button:global(.primary) {
+    max-width: 100%;
+  }
+}
+@media (max-width: 22rem) {
+  .actions {
+    flex-direction: column-reverse;
+  }
+  .actions button:global(.primary) {
+    flex: none;
   }
 }

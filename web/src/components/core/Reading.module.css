@@ -67,6 +67,10 @@ article.card:global(.entry) > :global(.more:not([data-open]) .icon-button) {
   cursor: pointer;
   flex-wrap: wrap;
   padding: var(--s-4) 0;
+  color: var(--accent);
+}
+.options summary .meta {
+  margin-inline-start: auto;
 }
 .options summary::before {
   content: "›";
@@ -120,4 +124,27 @@ article.card:global(.entry) > :global(.more:not([data-open]) .icon-button) {
 .version {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.tasks label {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: var(--s-12);
+  cursor: pointer;
+}
+.tasks label input[type="checkbox"] {
+  margin: 0;
+  flex: none;
+}
+.tasks label:has(input:checked) {
+  color: var(--ink-3);
+}
+.tasks label:has(input:disabled) {
+  cursor: default;
+}
+.tasks button {
+  font: var(--t-ui) var(--f-sans);
+  color: var(--accent);
+  min-height: 44px;
 }

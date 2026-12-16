@@ -57,10 +57,10 @@ internal fun applyWindowNightMode(context:Context,mode:String) {
   item {
    SettingsSection(resources.getString(R.string.settings_background_style))
    AppearanceGroup {
-    Row(Modifier.fillMaxWidth().padding(SpuntoSpacing.s12).selectableGroup(),horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
+    Row(Modifier.fillMaxWidth().padding(SpuntoSpacing.s12).height(IntrinsicSize.Max).selectableGroup(),horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
      listOf("plain" to R.string.settings_background_plain,"woodgrain" to R.string.settings_background_woodgrain,"engraved-edge" to R.string.settings_background_engraved_edge).forEach { (value,label) ->
       val selected=normalizedBackgroundStyle(backgroundStyle)==value
-      Column(Modifier.weight(1f).clip(MaterialTheme.shapes.small).selectable(selected,role=Role.RadioButton,onClick={onBackgroundStyle(value)}).border(if(selected) 2.dp else 1.dp,if(selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,MaterialTheme.shapes.small)) {
+      Column(Modifier.weight(1f).fillMaxHeight().clip(MaterialTheme.shapes.small).selectable(selected,role=Role.RadioButton,onClick={onBackgroundStyle(value)}).border(if(selected) 2.dp else 1.dp,if(selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,MaterialTheme.shapes.small)) {
        Box(Modifier.fillMaxWidth().height(72.dp).spuntoBackground(style=value).clearAndSetSemantics {}) {
         if(selected) SelectionMark()
        }

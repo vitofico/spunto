@@ -5,7 +5,7 @@
     <string name="collections_connect">Connettiti al server per aprire le raccolte.</string>
     <string name="collections_choose_collection">Scegli una raccolta per questa nota o creane una nuova.</string>
     <string name="collections_new">Nuova raccolta</string>
-    <string name="collections_empty">Nessuna raccolta corrispondente.</string>
+    <string name="collections_empty">Non hai ancora raccolte.</string>
     <string name="collections_search">Cerca raccolte</string>
     <string name="collections_draft">Bozza</string>
     <string name="collections_source_count">Fonti: %1$d</string>

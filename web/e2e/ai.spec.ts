@@ -795,6 +795,67 @@ test("modern Ask uses the dedicated page, keeps follow-ups and supports notes-on
   ).toHaveCount(1);
 });
 
+test("Ask keeps the ninth-turn context warning visible next to the composer", async ({
+  page,
+}) => {
+  await fixture(page, false, false, true);
+  await page.route("**/api/v1/ai/estimate?*", (route) =>
+    route.fulfill({
+      json: {
+        estimated: true,
+        eligible_notes: 3,
+        estimated_calls: 1,
+        unlimited: true,
+        remaining: null,
+        resets_at: null,
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto("/ask");
+  const composer = page.getByRole("textbox", { name: "Your message" });
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  const estimate = page.getByText(/eligible notes/);
+  const warning = page.getByText(/Earlier displayed turns/);
+  await expect(estimate).toBeInViewport({ ratio: 1 });
+  for (let turn = 1; turn <= 9; turn++) {
+    await composer.fill("brainstorm choice " + turn);
+    await send.click();
+    await expect(page.getByRole("log").getByRole("article")).toHaveCount(turn);
+    if (turn === 8) await expect(warning).toHaveCount(0);
+  }
+  await expect(composer).toHaveAccessibleDescription(/Earlier displayed turns/);
+  await expect(estimate).not.toBeInViewport();
+  await composer.fill("brainstorm choice 10");
+  for (const viewport of [
+    { width: 360, height: 800 },
+    { width: 320, height: 568 },
+    { width: 640, height: 390 },
+    { width: 1280, height: 840 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await expect(warning).toBeInViewport({ ratio: 1 });
+    await expect(composer).toBeInViewport({ ratio: 1 });
+    await expect(send).toBeInViewport({ ratio: 1 });
+    const area = await warning.boundingBox();
+    const field = await composer.boundingBox();
+    expect(area!.y + area!.height).toBeLessThanOrEqual(field!.y);
+    expect(
+      await page
+        .getByRole("log")
+        .evaluate((el) => el.parentElement!.clientHeight),
+    ).toBeGreaterThan(60);
+  }
+  await send.click();
+  await expect(page.getByRole("log").getByRole("article")).toHaveCount(10);
+  await expect(warning).toBeInViewport({ ratio: 1 });
+  await page
+    .getByRole("button", { name: "New conversation", exact: true })
+    .click();
+  await expect(warning).toHaveCount(0);
+  await expect(estimate).toBeInViewport({ ratio: 1 });
+});
+
 test("a stale collection can restart without losing the unsent question", async ({
   page,
 }) => {

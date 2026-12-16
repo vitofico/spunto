@@ -636,7 +636,7 @@ export function PluginManager() {
           </button>
         )}
       </div>
-      <details>
+      <details className={styles.formDetails}>
         <summary>
           {t("uxsettings.filters")}
           {(category || scope || alphabetical) && " •"}

@@ -1,9 +1,27 @@
-.frame h1 {
-  margin-block: var(--s-12) var(--s-20);
+/* Route headings and command results receive focus for announcements.
+   Interactive descendants retain the standard keyboard ring. */
+.frame > h1[tabindex="-1"]:focus,
+.frame > section[tabindex="-1"]:focus {
+  outline: none;
+}
+
+.frame h2 {
+  font: var(--t-heading) var(--f-sans);
   overflow-wrap: anywhere;
 }
 
+.frame button,
+.frame :global(.button) {
+  min-height: 44px;
+}
+
+.frame > section[tabindex="-1"] {
+  padding-block-start: 0;
+}
+
 .back {
+  min-height: 44px;
+  margin-bottom: var(--s-8);
   display: inline-flex;
   align-items: center;
   gap: var(--s-8);
@@ -31,8 +49,7 @@
   flex: 1 1 14rem;
   min-width: 0;
 }
-.controls label,
-.controls button {
+.controls label {
   min-height: 44px;
 }
 .desks a,

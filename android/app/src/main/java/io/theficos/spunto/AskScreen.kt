@@ -122,7 +122,7 @@ import io.theficos.spunto.core.design.SpuntoSpacing
        .onFocusChanged {focused=it.isFocused}.semantics {contentDescription=fieldDescription;if(questionLength>limit) error(counter)}.padding(vertical=8.dp),
       decorationBox={inner ->
        Box {
-        if(question.isEmpty()) Text(placeholder,style=MaterialTheme.typography.bodyLarge,color=colors.onSurfaceVariant,maxLines=2)
+        if(question.isEmpty()) Text(placeholder,style=MaterialTheme.typography.bodyLarge,color=colors.onSurfaceVariant,maxLines=3,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         inner()
        }
       })

@@ -43,7 +43,7 @@ import io.theficos.spunto.core.design.SpuntoSpacing
  val resources=LocalContext.current.resources
  val auth by model.auth.collectAsState(); val problem by model.signInProblem.collectAsState(); val hasNotes by model.hasNotes.collectAsState(); val signingIn by model.reauthenticate.collectAsState()
  val context=LocalContext.current
- var server by rememberSaveable { mutableStateOf(auth?.serverUrl ?: "https://") }; var password by remember { mutableStateOf("") }; var code by remember { mutableStateOf("") }; var name by rememberSaveable { mutableStateOf(auth?.name ?: defaultDeviceName(context)) }
+ var server by rememberSaveable { mutableStateOf(auth?.serverUrl ?: "") }; var password by remember { mutableStateOf("") }; var code by remember { mutableStateOf("") }; var name by rememberSaveable { mutableStateOf(auth?.name ?: defaultDeviceName(context)) }
  val lockedServer=reauth && auth!=null && hasNotes
  var revealed by remember { mutableStateOf(false) }
  val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -176,7 +176,9 @@ import io.theficos.spunto.core.design.SpuntoSpacing
  val message=problem?.takeIf {it.field==field}?.message
  val focus = remember {FocusRequester()}
  LaunchedEffect(message,enabled) { if(message!=null && enabled) focus.requestFocus() }
- OutlinedTextField(value,onValue,Modifier.fillMaxWidth().focusRequester(focus),enabled=enabled,label={Text(label)},singleLine=true,isError=message!=null,visualTransformation=if(secret) PasswordVisualTransformation() else VisualTransformation.None,keyboardOptions=keyboard,keyboardActions=KeyboardActions(onGo={onGo()}),
+ OutlinedTextField(value,onValue,Modifier.fillMaxWidth().focusRequester(focus),enabled=enabled,label={Text(label)},
+  placeholder=if(field==SignInField.Server) ({Text("https://spunto.example.org")}) else null,
+  singleLine=true,isError=message!=null,visualTransformation=if(secret) PasswordVisualTransformation() else VisualTransformation.None,keyboardOptions=keyboard,keyboardActions=KeyboardActions(onGo={onGo()}),
   supportingText=(message ?: hint)?.let {text -> {Text(text,modifier=if(message!=null) Modifier.semantics {liveRegion=LiveRegionMode.Polite} else Modifier)}})
 }
 @OptIn(ExperimentalMaterial3Api::class)

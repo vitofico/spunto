@@ -1021,3 +1021,71 @@ test("label navigation keeps a path searchable even with little vertical room", 
     "/l/project/spunto",
   );
 });
+
+test("mobile capture and note tools stay in view with full tap targets and readable labels", async ({
+  page,
+}, info) => {
+  await fixture(page);
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto("/");
+  const field = page.getByLabel("New note", { exact: true });
+  await field.fill("A short list for Saturday");
+  await page.evaluate(() => document.fonts.ready);
+  const toolbar = page.locator(".composer-tools > .row:first-child");
+  const visibleTools = async () => {
+    await expect(
+      page.getByRole("button", { name: "Templates", exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Generate image", exact: true }),
+    ).toBeVisible();
+    expect(
+      await toolbar.evaluate((row) => {
+        const bounds = row.getBoundingClientRect();
+        return Array.from(row.querySelectorAll("button"))
+          .filter((button) => {
+            const b = button.getBoundingClientRect();
+            return (
+              b.left < bounds.left - 1 ||
+              b.right > bounds.right + 1 ||
+              b.width < 36 ||
+              b.height < 44 ||
+              button.scrollWidth > button.clientWidth + 1
+            );
+          })
+          .map((button) => button.outerHTML);
+      }),
+    ).toEqual([]);
+  };
+  for (const width of [320, 360, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await visibleTools();
+  }
+  await page.screenshot({ path: info.outputPath("capture.png") });
+  const format = page.getByRole("button", { name: "Format text", exact: true });
+  await format.click();
+  const panel = page.getByRole("region", { name: "Format text" });
+  const last = panel.getByRole("button", { name: "Insert time" });
+  await expect(last).toBeVisible();
+  expect(
+    await last.evaluate((button) => {
+      const group = button.parentElement!.parentElement!;
+      return group.scrollHeight - group.clientHeight;
+    }),
+  ).toBe(0);
+  await page.screenshot({ path: info.outputPath("format.png") });
+  await last.focus();
+  await page.keyboard.press("Escape");
+  await expect(field).toBeFocused();
+  await page.getByRole("button", { name: "Templates", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Templates" })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("templates.png") });
+  await page.goto("/n/" + initial.id);
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  for (const width of [390, 360, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    await visibleTools();
+    expect(await toolbar.evaluate((row) => row.clientHeight)).toBeLessThan(95);
+  }
+  await page.screenshot({ path: info.outputPath("edit.png") });
+});

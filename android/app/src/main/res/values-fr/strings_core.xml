@@ -30,7 +30,7 @@
     <string name="core_not_synced">Pas encore synchronisée</string>
     <string name="core_no_date_notes">Aucune note dans cette période.</string>
     <string name="core_quiet_place">Un endroit calme pour les idées en vrac.</string>
-    <string name="core_share_hint">Partagez du contenu vers spunto depuis toute application, ou sélectionnez du texte et choisissez Enregistrer dans spunto.</string>
+    <string name="core_share_hint">Écrivez une note ci-dessous et appuyez sur Enregistrer. Vous pouvez aussi partager du texte ou des liens avec Spunto depuis une autre application.</string>
     <string name="core_open_note">Ouvrir la note</string>
     <string name="core_not_today">Pas aujourd’hui</string>
     <string name="core_archived">Archivée</string>

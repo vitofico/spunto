@@ -25,8 +25,8 @@
     <string name="settings_reviews_note_changes">Crée, modifie et annule les modifications des notes uniquement après votre confirmation explicite</string>
     <string name="core_ask_message">Votre message</string>
     <string name="core_ask_message_hint">Posez une question, rédigez une note ou décrivez une modification. Vérifiez chaque modification avant d’enregistrer.</string>
-    <string name="core_ask_message_placeholder">Posez une question sur vos notes ou décrivez quoi créer ou modifier…</string>
-    <string name="core_ask_followup_placeholder">Posez une question complémentaire ou décrivez une autre modification…</string>
+    <string name="core_ask_message_placeholder">Posez une question, créez ou modifiez une note…</string>
+    <string name="core_ask_followup_placeholder">Poursuivez la discussion…</string>
     <string name="core_ask_send_message">Envoyer</string>
     <string name="core_ask_starters">Essayez un message</string>
     <string name="core_ask_start_question">Poser une question</string>

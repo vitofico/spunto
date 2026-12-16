@@ -25,8 +25,8 @@
     <string name="settings_reviews_note_changes">Crea, edita y deshace cambios en notas solo después de tu confirmación explícita</string>
     <string name="core_ask_message">Tu mensaje</string>
     <string name="core_ask_message_hint">Haz una pregunta, redacta una nota o describe un cambio. Revisa cada cambio antes de guardar.</string>
-    <string name="core_ask_message_placeholder">Pregunta sobre tus notas o describe qué crear o cambiar…</string>
-    <string name="core_ask_followup_placeholder">Haz una pregunta de seguimiento o describe otro cambio…</string>
+    <string name="core_ask_message_placeholder">Pregunta, crea o edita una nota…</string>
+    <string name="core_ask_followup_placeholder">Haz otra pregunta…</string>
     <string name="core_ask_send_message">Enviar</string>
     <string name="core_ask_starters">Prueba un mensaje</string>
     <string name="core_ask_start_question">Haz una pregunta</string>

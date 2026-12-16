@@ -405,6 +405,7 @@ export function Editor({
         <button
           className="button"
           aria-label={t("editor.add_label")}
+          title={t("editor.add_label")}
           onClick={() => {
             setDismissed(false);
             setSelected(0);
@@ -416,6 +417,7 @@ export function Editor({
         <button
           className="button"
           aria-label={t("editor.add_checklist")}
+          title={t("editor.add_checklist")}
           onClick={() =>
             input.current &&
             input.current.selectionStart !== input.current.selectionEnd
@@ -444,25 +446,59 @@ export function Editor({
         <button
           type="button"
           className="button"
+          title={t("template.title")}
+          aria-label={t("template.title")}
           aria-expanded={panel === "templates"}
           onClick={() => {
             togglePanel("templates");
           }}
         >
-          {t("template.title")}
+          <svg
+            aria-hidden="true"
+            className="icon command-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          >
+            <rect x="7" y="6" width="13" height="15" rx="2" />
+            <path d="M3 16V4a2 2 0 0 1 2-2h10" />
+          </svg>
+          <span>{t("template.title")}</span>
         </button>
         {imageScope && (
           <button
             className="button"
             type="button"
             aria-haspopup="dialog"
+            aria-label={t("images.title")}
+            title={t("images.title")}
             disabled={uploads.length > 0}
             onClick={() => {
               setDismissed(true);
               setImageOpen(imageScope);
             }}
           >
-            {t("images.title")}
+            <svg
+              aria-hidden="true"
+              className="icon command-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinejoin="round"
+              strokeLinecap="round"
+            >
+              <path d="M12 4H5A2 2 0 0 0 3 6V19A2 2 0 0 0 5 21H18A2 2 0 0 0 20 19V12M3 17L8 12L13 17M12 16L15 13L20 18" />
+              <path
+                fill="currentColor"
+                stroke="none"
+                d="M18 0L19.6 4.4L24 6L19.6 7.6L18 12L16.4 7.6L12 6L16.4 4.4Z"
+              />
+            </svg>
+            <span>{t("images.title")}</span>
           </button>
         )}
         {upload && (
@@ -470,6 +506,7 @@ export function Editor({
             <button
               className="button"
               aria-label={t("editor.attach_image")}
+              title={t("editor.attach_image")}
               onClick={() => file.current?.click()}
             >
               <Icon name="image" />

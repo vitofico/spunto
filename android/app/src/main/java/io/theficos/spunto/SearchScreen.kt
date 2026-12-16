@@ -136,7 +136,7 @@ import java.time.format.FormatStyle
    if(queryLength>500) context.getString(R.string.library_long) else "$queryLength / 500",
    modifier=Modifier.padding(horizontal=SpuntoSpacing.s20).semantics {liveRegion=LiveRegionMode.Polite},
    color=if(queryLength>500) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
-  FlowRow(Modifier.fillMaxWidth().padding(horizontal=SpuntoSpacing.s20),horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
+  FlowRow(Modifier.fillMaxWidth().padding(horizontal=SpuntoSpacing.s20,vertical=SpuntoSpacing.s4),horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s4)) {
    FilterChip(selected=includeArchived,onClick={includeArchived=!includeArchived},label={Text(context.getString(R.string.search_include_archived))},modifier=Modifier.heightIn(min=48.dp))
    FilterChip(selected=rememberSearches,onClick={
     rememberSearches=!rememberSearches
@@ -149,8 +149,14 @@ import java.time.format.FormatStyle
    if(query.isEmpty() || temporary) item(key="temporary") {
     SettingsSwitchRow(context.getString(R.string.local_temporary),context.getString(R.string.local_temporary_hint),temporary) { temporary=it }
    }
-   if(!temporary && query.isNotBlank() && shortcuts.size<30 && query.length<=2000) item(key="save-query") {
-    TextButton(onClick={editing=null;naming=true}) { Text(context.getString(R.string.local_save_query)) }
+   val canSaveQuery=!temporary && shortcuts.size<30 && query.length<=2000
+   if(query.isNotBlank() && (canSaveQuery || searched && results.isNotEmpty())) item(key="save-query") {
+    FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
+     if(searched && results.isNotEmpty()) Text(context.getString(R.string.search_shown,results.size),
+      Modifier.align(Alignment.CenterVertically).semantics {liveRegion=LiveRegionMode.Polite},
+      style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+     if(canSaveQuery) TextButton(onClick={editing=null;naming=true}) { Text(context.getString(R.string.local_save_query)) }
+    }
    }
    if(!temporary && query.isEmpty() && shortcuts.isNotEmpty()) {
     val filtered=shortcuts.filter {it.name.contains(filter.trim(),true)||it.query.contains(filter.trim(),true)}

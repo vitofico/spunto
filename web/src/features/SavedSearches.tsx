@@ -87,7 +87,7 @@ export function SavedSearches({
         </p>
       )}
       <form
-        className="row"
+        className={styles.saveForm}
         onSubmit={(event) => {
           event.preventDefault();
           if (!canSave) return;
@@ -114,6 +114,7 @@ export function SavedSearches({
         <input
           className="field"
           aria-label={t("search.saved_name")}
+          placeholder={t("search.saved_name")}
           ref={nameInput}
           aria-invalid={duplicate || undefined}
           value={name}

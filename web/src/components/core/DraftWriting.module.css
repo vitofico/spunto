@@ -36,10 +36,11 @@
 }
 .actions {
   align-items: stretch;
-  overflow-x: auto;
+  flex-wrap: wrap;
+  gap: var(--s-2);
 }
 .actions .action {
-  flex: 1 0 44px;
+  flex: 1 0 min-content;
   min-width: 44px;
   inline-size: auto;
   display: flex;
@@ -52,7 +53,7 @@
 }
 .actionLabel {
   font-size: var(--t-meta-size);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   max-width: 100%;
 }
 .dot,
@@ -97,37 +98,91 @@
   display: grid;
   gap: var(--s-4);
 }
-.formats {
-  max-height: min(16rem, 35vh);
-  overflow: auto;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-8);
-}
 .formats > div {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
   gap: var(--s-4);
-  border-inline-start: 2px solid var(--rule);
+  border-top: 1px solid var(--rule);
 }
 .formats button {
   min-block-size: 44px;
+  padding-inline: var(--s-8);
+  color: var(--ink);
+  text-align: start;
 }
-.templates {
-  max-height: min(28rem, 50vh);
-  overflow: auto;
-  overflow-wrap: anywhere;
+.templates:global(.card) {
   min-width: 0;
+  padding: var(--s-8) var(--s-12);
+  gap: var(--s-8);
+  overflow-wrap: anywhere;
+  border-radius: var(--r-12);
+  border: none;
+  background: var(--sunken);
+}
+.templates p {
+  margin: 0;
+}
+.templates .buttons p {
+  margin-inline-end: auto;
+  font-weight: 600;
+}
+.templates:has(details) {
+  max-block-size: min(36rem, 65dvh);
+  overflow: auto;
+  scroll-padding-block-start: 52px;
+}
+.templates .buttons {
+  position: sticky;
+  inset-block-start: -8px;
+  background: var(--sunken);
+  z-index: 1;
 }
 .templates > div {
   min-width: 0;
 }
+.templates > div:has(details) {
+  border-top: 1px solid var(--rule);
+}
 .templates :global(.row) {
   flex-wrap: wrap;
+  gap: var(--s-4);
+}
+.templates :global(.field) {
+  flex: 1 1 11rem;
 }
 .templates :global(.button) {
   white-space: normal;
   max-width: 100%;
   overflow-wrap: anywhere;
+  min-height: 44px;
+}
+.templates :global(.row) > button:first-of-type {
+  color: var(--accent-strong);
+  font-weight: 500;
+}
+@media (max-width: 680px) {
+  .tray {
+    margin-inline: 0;
+    padding-inline: var(--s-8);
+  }
+  .actions .action {
+    padding-inline: var(--s-2);
+  }
+  .tray:has(.formats) .buttons {
+    flex-wrap: nowrap;
+  }
+  .tray:has(.formats) .buttons button {
+    flex: none;
+    min-height: 44px;
+    padding-inline: var(--s-4);
+  }
+  .formats > div {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(6.7rem, 100%), 1fr));
+  }
+  .formats button {
+    justify-content: flex-start;
+    font: var(--t-ui) var(--f-sans);
+    padding-inline: var(--s-4);
+  }
 }

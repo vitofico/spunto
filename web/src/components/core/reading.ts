@@ -11,13 +11,14 @@ export function wordCount(body: string) {
 export function duration(words: number) {
   return t("reading.min", { n: Math.ceil(words / 200) });
 }
+export function taskOffsets(html: string | null | undefined) {
+  return html?.matchAll(/<input\b[^>]*\bdata-checkbox-offset="(\d+)"/gi) ?? [];
+}
 export function taskSummary(html: string | null | undefined, body: string) {
   let total = 0,
     done = 0;
   // Respect the same server-rendered task offsets as NoteBody, even in clamped previews.
-  for (const [, index] of html?.matchAll(
-    /<input\b[^>]*\bdata-checkbox-offset="(\d+)"/gi,
-  ) ?? []) {
+  for (const [, index] of taskOffsets(html)) {
     const value = body[Number(index)];
     if (value === "x" || value === "X") done++;
     total++;

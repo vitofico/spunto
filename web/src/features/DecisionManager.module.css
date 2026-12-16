@@ -1,0 +1,69 @@
+.journal h2 {
+  margin-block: 0 var(--s-12);
+  font: var(--t-heading) var(--f-sans);
+}
+
+.journal button,
+.draft button {
+  min-height: 44px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.journal .heading {
+  margin-top: var(--s-24);
+  padding-top: var(--s-20);
+  border-top: 1px solid var(--rule);
+}
+
+.draft > form,
+.filters {
+  display: grid;
+  gap: var(--s-12);
+}
+
+.draft > form > label,
+.line > label:first-child {
+  display: grid;
+  gap: var(--s-4);
+  min-width: 0;
+}
+
+.draft > p {
+  margin-block: var(--s-12);
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-8) var(--s-12);
+  align-items: end;
+}
+
+.line > label:first-child {
+  flex: 1 1 11rem;
+}
+
+.line > button,
+.filters > button {
+  border: 1px solid var(--rule);
+  background: var(--raised);
+  justify-self: start;
+}
+
+.due {
+  display: flex;
+  align-items: center;
+  min-height: 46px;
+  gap: var(--s-8);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.due input {
+  width: 1.125rem;
+  height: 1.125rem;
+  margin: 0;
+  accent-color: var(--accent);
+  flex: none;
+}

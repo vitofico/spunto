@@ -29,37 +29,8 @@ if [[ "${1:-}" == "--ci-app-lock" ]]; then
   gradle=(./gradlew --daemon --max-workers=2 --no-parallel --no-watch-fs)
   args=(-Pandroid.testInstrumentationRunnerArguments.spuntoAppLockDisposable=yes
         -Pandroid.testInstrumentationRunnerArguments.notAnnotation=io.theficos.spunto.ManualFixture)
-  # Split by measured runtime. The complement includes every future class.
-  ui=(PluginCatalogScrollTest NativeNavigationTest AppearanceLiveThemeTest
-      BrandThemeTest PluginRenderingTest HistoryAndDateControlsTest
-      TimelineHeaderTest AskEntryTest CaptureImageSaveTest ComposerSaveTest UnlockScreenTest)
-  classes=$(IFS=,; echo "${ui[*]/#/io.theficos.spunto.}")
-  case "${SPUNTO_NATIVE_SUITE:-all}" in
-    ui) filter=("-Pandroid.testInstrumentationRunnerArguments.class=$classes") ;;
-    remaining) filter=("-Pandroid.testInstrumentationRunnerArguments.notClass=$classes") ;;
-    all) filter=() ;;
-    *) echo "Unexpected native suite" >&2; exit 2 ;;
-  esac
-  "${gradle[@]}" "${args[@]}" "${filter[@]}" :app:connectedDebugAndroidTest
+  "${gradle[@]}" "${args[@]}" :app:connectedDebugAndroidTest
   cp -R app/build/outputs/androidTest-results/connected "$results/no-pin"
-  if [[ "${SPUNTO_NATIVE_SUITE:-all}" == ui ]]; then
-    python3 - "$results/no-pin" "$classes" <<'PYTHON'
-import sys
-import xml.etree.ElementTree as ET
-from pathlib import Path
-
-required = set(sys.argv[2].split(","))
-passed = {
-    case.get("classname")
-    for report in Path(sys.argv[1]).rglob("TEST-*.xml")
-    for case in ET.parse(report).iter("testcase")
-    if not any(case.find(tag) is not None for tag in ("error", "failure", "skipped"))
-}
-if not required <= passed:
-    sys.exit(f"Missing successful UI classes: {required - passed}")
-PYTHON
-    exit 0
-  fi
   # This synthetic credential belongs only to the workflow's new emulator.
   pin=258036
   enrolled=$("${adb_command[@]}" shell locksettings set-pin "$pin")
@@ -77,6 +48,12 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+ui_classes = {
+    "PluginCatalogScrollTest", "NativeNavigationTest", "AppearanceLiveThemeTest",
+    "BrandThemeTest", "PluginRenderingTest", "HistoryAndDateControlsTest",
+    "TimelineHeaderTest", "AskEntryTest", "CaptureImageSaveTest", "ComposerSaveTest",
+    "UnlockScreenTest",
+}
 expected = {
     "no-pin": {"backExitsLockScreenWhenPhoneAuthenticationIsUnavailable"},
     "with-pin": {"launcherAndSelectionStayLockedWithoutCreatingNotesAndWidgetTextStaysHidden",
@@ -86,12 +63,21 @@ expected = {
 }
 for mode, required in expected.items():
     passed = set()
+    classes = set()
     for report in (Path(sys.argv[1]) / mode).rglob("TEST-*.xml"):
         for case in ET.parse(report).iter("testcase"):
-            if case.get("classname", "").endswith(".AppLockTest") and not any(
+            if any(
                 case.find(tag) is not None for tag in ("error", "failure", "skipped")
             ):
+                continue
+            name = case.get("classname", "")
+            classes.add(name)
+            if name.endswith(".AppLockTest"):
                 passed.add(case.get("name"))
+    if mode == "no-pin":
+        missing = {f"io.theficos.spunto.{c}" for c in ui_classes} - classes
+        if missing:
+            sys.exit(f"Missing successful UI classes: {missing}")
     assert required <= passed, f"{mode}: missing successful lock tests {required - passed}"
 PYTHON
   exit 0

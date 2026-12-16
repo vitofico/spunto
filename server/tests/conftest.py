@@ -1,7 +1,7 @@
 import asyncio
 import os
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -12,6 +12,8 @@ import pytest
 from spunto.api.deps import Services
 from spunto.config import Settings, load_settings
 from spunto.main import create_app, startup
+from spunto.store.db import DB_NAME, connect
+from spunto.store.migrations import migrate
 
 PUBLIC_URL = "http://spunto.test:8080"
 CLIENT = "203.0.113.7"  # a documentation address, standing in for a browser on the LAN
@@ -139,7 +141,30 @@ async def run_server(client_address: str = CLIENT) -> AsyncIterator[Running]:
             yield Running(services, client)
 
 
+@pytest.fixture(scope="session")
+def empty_database(tmp_path_factory: pytest.TempPathFactory) -> bytes:
+    """Migrate once for API tests. Startup and migration tests still build from scratch."""
+    root = tmp_path_factory.mktemp("schema")
+    path = root / DB_NAME
+    migrate(path, root / "snapshots")
+    # migrate closes the only connection, checkpointing the WAL before we read.
+    return path.read_bytes()
+
+
 @pytest.fixture
-async def server(env) -> AsyncIterator[Running]:
+def isolated_database(data_dir: Path, empty_database: bytes) -> None:
+    data_dir.mkdir()
+    path = data_dir / DB_NAME
+    path.write_bytes(empty_database)
+    # Give each real database its own identities, as in 0001_init.sql.
+    with closing(connect(path)) as conn:
+        conn.execute(
+            "UPDATE meta SET value=lower(hex(randomblob(length(value)/2))) "
+            "WHERE key IN ('instance_id', 'sync_epoch')"
+        )
+
+
+@pytest.fixture
+async def server(env, isolated_database) -> AsyncIterator[Running]:
     async with run_server() as running:
         yield running

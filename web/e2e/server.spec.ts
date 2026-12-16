@@ -14,6 +14,7 @@ test("real server capture, image, checkbox, edit history, search and label rewri
 }, info) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  await page.clock.install();
   await signInOwner(page);
   const suffix = Date.now().toString(36) + info.project.name;
   const label = "acceptance/" + suffix;
@@ -21,7 +22,7 @@ test("real server capture, image, checkbox, edit history, search and label rewri
   const body = title + " #" + label + "\n- [ ] 🎈 Read this";
   await page.getByLabel("New note").fill(body);
   // A pause preserves the capture without publishing it.
-  await page.waitForTimeout(5300);
+  await page.clock.fastForward(5300);
   await expect(page.getByLabel("New note")).toHaveValue(body);
   await page.locator('input[type="file"]').setInputFiles({
     name: "fixture.png",

@@ -51,12 +51,13 @@ class AppearanceLiveThemeTest {
    attached=true
    compose.runOnIdle {mounted.value=true}
    compose.waitUntil(10_000) {compose.onAllNodesWithContentDescription(context.getString(R.string.core_settings)).fetchSemanticsNodes().isNotEmpty()}
+   closeSoftKeyboard()
    for(choice in builtInThemes.filterNot { it.retired }) {
     guarded();openAppearance()
     val wallpaper=wallpaperRow()
     // Repeat the original bug trigger for every offered palette, including the already selected Carta.
     if(!preferences.getBoolean("wallpaper",false)) wallpaper.assertIsOff().performClick()
-    wallpaperRow().assertIsOn()
+    wallpaper.assertIsOn()
     compose.onNode(hasScrollAction()).performScrollToNode(hasText(choice.name) and hasClickAction())
     compose.onNodeWithText(choice.name).performClick()
     compose.waitUntil(5000) {preferences.getString("theme",null)==choice.id && !preferences.getBoolean("wallpaper",true)}
@@ -98,8 +99,8 @@ class AppearanceLiveThemeTest {
   }
  }
 
+ // backToTimeline already closes the keyboard before the next navigation.
  private fun openAppearance() {
-  closeSoftKeyboard()
   compose.onNodeWithContentDescription(context.getString(R.string.core_settings)).performClick()
   val appearance=context.getString(R.string.settings_appearance)
   compose.onNode(hasScrollAction()).performScrollToNode(hasText(appearance) and hasClickAction())

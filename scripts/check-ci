@@ -53,11 +53,11 @@ android() (
   cd "$ROOT/android"
   python3 -m unittest discover -s ../scripts/tests -p 'test_*.py'
   python3 ../scripts/check-translations.py
-  runner=(scripts/dgradle)
+  runner=(scripts/dgradle --no-daemon)
   if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
-    runner=(./gradlew --max-workers=2 --no-parallel --no-watch-fs)
+    runner=(./gradlew --daemon --max-workers=2 --no-parallel --no-watch-fs)
   fi
-  "${runner[@]}" --no-daemon :core:model:test testDebugUnitTest \
+  "${runner[@]}" :core:model:test testDebugUnitTest \
     :core:design:lintDebug :core:plugins:lintDebug :data:local:lintDebug :data:sync:lintDebug \
     :plugins:dictation:lintDebug :plugins:quick-capture:lintDebug :app:lintDebug \
     :app:assembleDebug "$@"

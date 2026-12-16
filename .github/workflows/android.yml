@@ -73,7 +73,7 @@ jobs:
           ../scripts/check-ci android
           mv data/sync/build/test-results/testDebugUnitTest data/sync/build/test-results/offlineUnitTests
           mv data/sync/build/reports/tests/testDebugUnitTest data/sync/build/reports/tests/offlineUnitTests
-          ./gradlew --no-daemon :data:sync:testDebugUnitTest --rerun --tests '*RealServerIntegrationTest' \
+          ./gradlew --daemon :data:sync:testDebugUnitTest --rerun --tests '*RealServerIntegrationTest' \
             -PspuntoIntegrationUrl=http://127.0.0.1:18085 \
             '-PspuntoIntegrationPassword=browser acceptance password'
           python3 ../scripts/require-sync-test.py data/sync/build/test-results/testDebugUnitTest
@@ -89,7 +89,7 @@ jobs:
         run: |
           uv sync --project ../server --locked
           ../server/.venv/bin/python ../scripts/check-real-rollback.py spunto:android-ci -- \
-            ./gradlew --no-daemon --max-workers=2 --no-parallel --no-watch-fs \
+            ./gradlew --daemon --max-workers=2 --no-parallel --no-watch-fs \
             :data:sync:testDebugUnitTest --tests '*RealRollbackIntegrationTest'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
@@ -103,6 +103,12 @@ jobs:
           retention-days: 7
 
   android-native:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [ui, remaining]
+    env:
+      SPUNTO_NATIVE_SUITE: ${{ matrix.suite }}
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     defaults:
@@ -140,7 +146,7 @@ jobs:
 
           # Only assembly uses the runner's additional workers. Stop it on
           # setup errors and require a successful build before starting ADB.
-          ./gradlew --no-daemon --max-workers=4 --parallel --no-watch-fs :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease &
+          ./gradlew --daemon --max-workers=4 --parallel --no-watch-fs :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease &
           build_pid=$!
           trap 'kill "$build_pid" 2>/dev/null || true' EXIT
 
@@ -226,7 +232,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: android-native-validation
+          name: android-native-validation-${{ matrix.suite }}
           path: |
             android/**/build/reports/
             android/**/build/test-results/

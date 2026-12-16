@@ -242,14 +242,22 @@ test("workspace selection survives reload while labels, drafts and viewer contro
 test("shared editors autosave without Save, retain typing during an ACK and preserve automatic conflicts", async ({
   page,
 }) => {
+  await page.clock.install();
   const state = await fixture(page);
   state.editor();
   await page.goto(`/shared/n/${note.id}?workspace_id=other-space`);
   await page.getByRole("button", { name: "Edit", exact: true }).click();
   const editor = page.getByLabel("Note text");
+  const status = page.getByRole("main").getByRole("status");
+  // Only advance after React observes the edit (or the preceding ACK).
+  const autosave = async () => {
+    await expect(status).toHaveText("Unsaved changes on this device");
+    await page.clock.fastForward(5000);
+  };
   const resume = state.pauseNextSave();
   try {
     await editor.fill("First automatic edit");
+    await autosave();
     await expect
       .poll(() => state.saves, { timeout: 12_000 })
       .toEqual([{ body: "First automatic edit", version: 1 }]);
@@ -260,6 +268,7 @@ test("shared editors autosave without Save, retain typing during an ACK and pres
   await expect(editor).toHaveValue(
     "Newer typing while the first save is in flight",
   );
+  await autosave();
   await expect
     .poll(() => state.saves, { timeout: 12_000 })
     .toEqual([
@@ -269,6 +278,7 @@ test("shared editors autosave without Save, retain typing during an ACK and pres
   await expect(page.getByRole("main").getByRole("status")).toHaveText("Saved");
   state.conflict();
   await editor.fill("Automatic conflict stays on this device");
+  await autosave();
   await expect(
     page.getByRole("heading", { name: "Review conflicting edits" }),
   ).toBeVisible({ timeout: 12_000 });

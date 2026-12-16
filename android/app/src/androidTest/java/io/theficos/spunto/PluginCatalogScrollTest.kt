@@ -28,6 +28,13 @@ class PluginCatalogScrollTest {
   }}}))
  },JsonObject(emptyMap()))
  private fun list()=compose.onNode(hasScrollAction())
+ // Jump by stable key instead of having performScrollToNode scan every viewport.
+ // Keep the text lookup so an incorrect filter, name or missing row still fails.
+ private fun scrollToLastRow(bottomRow:String,substring:Boolean=false) {
+  val key=if(bottomRow=="Synthetic data 6") "test-data-g" else "test-data-h"
+  list().performScrollToKey(key)
+  list().performScrollToNode(hasText(bottomRow,substring=substring))
+ }
  private fun variedCatalog(generation:Int)=catalog(generation).let {original ->
   val rows=original.rows.filterIndexed {index,_ -> generation%2==0 || index%5!=0}.mapIndexed {index,plugin ->
    val state=listOf("enabled","waiting","failed","removed","available","disabled")[index%6]
@@ -58,7 +65,7 @@ class PluginCatalogScrollTest {
      compose.mainClock.autoAdvance=true
      if(step==6) {
       // Varied rows append tags to the name ("Synthetic data 7 · Default with AI").
-      list().performScrollToNode(hasText(bottomRow,substring=true))
+      scrollToLastRow(bottomRow,substring=true)
       list().performSemanticsAction(SemanticsActions.ScrollBy) {it(0f,10_000f)}
      } else list().performScrollToIndex(0)
      compose.waitForIdle()
@@ -100,7 +107,7 @@ class PluginCatalogScrollTest {
    NativePluginCatalogList(projection,JsonObject(emptyMap()),true,false,null,{plugin,_ -> toggled=plugin.id},{},{},{},{})
   }}
   repeat(4) {assertTrue("Flings must render different list positions",flingBothWays().size>3)}
-  list().performScrollToNode(hasText("Synthetic data 7"))
+  scrollToLastRow("Synthetic data 7")
   compose.onNodeWithText("Synthetic data 7").assertIsDisplayed()
   compose.onNode(hasContentDescription("Synthetic data 7") and isToggleable()).performClick()
   compose.runOnIdle {assertEquals("test-data-h",toggled)}
@@ -118,12 +125,12 @@ class PluginCatalogScrollTest {
    flingBothWays("Synthetic data 6")
    compose.runOnIdle {projection.value=catalog(generation+1)}
   }
-  list().performScrollToNode(hasText("Synthetic data 6"))
+  scrollToLastRow("Synthetic data 6")
   compose.onNodeWithText("Synthetic data 6").assertIsDisplayed()
   compose.onNodeWithText("Synthetic data 7").assertDoesNotExist()
   list().performScrollToIndex(0)
   compose.onNodeWithText("All 48").performClick()
-  list().performScrollToNode(hasText("Synthetic data 7"))
+  scrollToLastRow("Synthetic data 7")
   compose.onNodeWithText("Synthetic data 7").assertIsDisplayed()
  }
 
@@ -146,7 +153,7 @@ class PluginCatalogScrollTest {
    assertTrue("Refresh stress must include actual scrolling",positions.size>3)
   }
   compose.runOnIdle {projection.value=catalog();online.value=true}
-  list().performScrollToNode(hasText("Synthetic data 7"))
+  scrollToLastRow("Synthetic data 7")
   compose.onNodeWithText("Synthetic data 7").assertIsDisplayed()
   list().performScrollToIndex(0)
   compose.onNodeWithText("All 48").assertIsDisplayed()

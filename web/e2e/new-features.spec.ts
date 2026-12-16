@@ -431,10 +431,27 @@ test("decision journal creates, reviews and reopens through the browser", async 
   await expect(page.locator(`a[href="/n/${outcomeId}"]`)).toBeVisible();
   const trashTitle = "Move decision to trash";
   await page.getByRole("button", { name: trashTitle, exact: true }).click();
-  await page
-    .getByRole("dialog", { name: trashTitle, exact: true })
-    .getByRole("button", { name: trashTitle, exact: true })
-    .click();
+  // The detail page also lacks the list link. Wait for the refreshed list
+  // before checking absence and navigating away from its in-flight requests.
+  const [refreshed] = await Promise.all([
+    page.waitForResponse((response) => {
+      const request = response.request();
+      return (
+        request.method() === "POST" &&
+        new URL(response.url()).pathname ===
+          "/api/v1/plugins/decision-journal/commands/journal" &&
+        request.postDataJSON().manager === true &&
+        !request.postDataJSON().note_id
+      );
+    }),
+    page
+      .getByRole("dialog", { name: trashTitle, exact: true })
+      .getByRole("button", { name: trashTitle, exact: true })
+      .click(),
+  ]);
+  expect(refreshed.status()).toBe(200);
+  expect(await refreshed.text()).not.toContain(rootId);
+  await expect(page.getByLabel("Search decisions")).toBeVisible();
   await expect(page.locator(`a[href="/decisions/${rootId}"]`)).toHaveCount(0);
   expect((await note(page, outcomeId)).trashed).toBe(false);
   await page.goto(`/n/${rootId}`);

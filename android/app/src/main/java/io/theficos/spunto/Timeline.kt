@@ -181,7 +181,11 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
   if(!captureExpanded) NotebookFeedViewport(dockProgress,dockHeightDp.dp) { bottomPadding ->
    NoteList(model,page,grouped=true,listState,onNote,notebook=true,bottomPadding=bottomPadding,empty={
     if(from.isNotBlank() || to.isNotBlank()) Text(context.getString(R.string.core_no_date_notes),color=SpuntoColors.ink3)
-    else { Text(context.getString(R.string.core_quiet_place),style=MaterialTheme.typography.titleLarge); Text(context.getString(R.string.core_share_hint),color=MaterialTheme.colorScheme.onSurfaceVariant) }
+    else if (!writable) Text(context.getString(R.string.core_nothing_here), style=MaterialTheme.typography.titleLarge)
+    else {
+     Text(context.getString(R.string.core_quiet_place),style=MaterialTheme.typography.titleLarge)
+     Text(context.getString(R.string.core_share_hint),color=MaterialTheme.colorScheme.onSurfaceVariant)
+    }
    }) {
     if(legacyDecision) item(key="record-decision") { DecisionRecordAction(model) }
     if(writable && proposals>=3) item(key="review") { TextButton(onClick=onReview,modifier=Modifier.heightIn(min=48.dp)) { Text(context.resources.getQuantityString(R.plurals.core_suggestions_review,proposals,proposals)) } }

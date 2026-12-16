@@ -485,6 +485,17 @@ kbd {
   gap: var(--s-8);
   flex-wrap: wrap;
 }
+.note-editor .composer-tools > .row:first-child {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.composer-tools .command-icon {
+  display: none;
+}
+.composer-tools .button[aria-expanded="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
 .composer-tools > .row:last-child {
   margin-left: auto;
 }
@@ -697,7 +708,7 @@ kbd {
 .clamp[data-overflow] {
   mask-image: linear-gradient(
     to bottom,
-    #000 calc(100% - 2 * var(--body-size) * var(--body-line)),
+    #000 max(80%, calc(100% - 2 * var(--body-size) * var(--body-line))),
     transparent
   );
 }
@@ -721,6 +732,7 @@ kbd {
   font: var(--t-ui-lg) var(--f-sans);
 }
 .note-body p {
+  white-space: pre-line;
   margin: 0 0 0.6em;
 }
 .note-body p:last-child {
@@ -879,9 +891,12 @@ kbd {
   justify-content: space-between;
   gap: var(--s-12);
   align-items: center;
-  margin: var(--s-16) 0 var(--s-24);
+  margin: 0 0 var(--s-12);
   font: var(--t-meta) var(--f-sans);
   color: var(--ink-3);
+}
+.note-meta > p {
+  margin: 0;
 }
 .note-meta {
   display: flex;
@@ -1156,6 +1171,18 @@ kbd {
   background: var(--raised);
   border: 1px solid var(--rule);
   border-radius: var(--r-8);
+}
+.search-form > label,
+.search-filters label:not(.date-filter) {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  min-height: 44px;
+}
+.search-filters button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px currentColor;
 }
 .search-filter-disclosure summary {
   gap: var(--s-8);
@@ -1750,10 +1777,29 @@ mark[data-match] {
     margin-top: var(--s-24);
   }
   .note-header {
-    align-items: center;
+    position: relative;
+    margin-bottom: var(--s-4);
+    gap: var(--s-8);
   }
-  .note-header .row {
-    flex-wrap: wrap;
+  .note-header .note-meta {
+    flex-basis: 100%;
+    gap: var(--s-4) var(--s-8);
+    padding-inline-end: 44px;
+  }
+  .note-header .note-meta time {
+    flex: 1 1 10rem;
+  }
+  .note-header .note-meta > p {
+    flex: 1 0 100%;
+    margin-inline-end: -44px;
+  }
+  .note-header .note-tools > .more {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: 0;
+  }
+  .note-header .note-tools > .button {
+    padding-inline: var(--s-8);
   }
   .show-more {
     min-height: 44px;
@@ -1921,19 +1967,22 @@ mark[data-match] {
     right: -25vw;
   }
 }
-:root:not([data-background="plain"]) .entry,
-:root:not([data-background="plain"]) .auth form,
-:root:not([data-background="plain"]) .auth-state {
+:root:not([data-background="plain"]) .entry {
   background: var(--paper);
 }
 .background-choices {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--s-12);
   margin-bottom: var(--s-24);
 }
 .background-choice {
+  position: relative;
+  flex: 1 1 0;
+  min-inline-size: min-content;
   display: grid;
+  grid-template-rows: auto 1fr;
+  align-items: start;
   justify-content: stretch;
   gap: var(--s-8);
   padding: var(--s-8);
@@ -1942,18 +1991,22 @@ mark[data-match] {
   background: var(--raised);
   color: var(--ink);
   text-align: start;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .background-choice[aria-pressed="true"] {
   border-color: var(--accent);
 }
-.background-choice-label {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--s-4);
-}
 .background-choice-label [aria-hidden] {
-  color: var(--accent);
+  position: absolute;
+  inset-block-start: var(--s-16);
+  inset-inline-end: var(--s-16);
+  display: grid;
+  place-items: center;
+  inline-size: 22px;
+  block-size: 22px;
+  border-radius: 50%;
+  color: var(--on-accent);
+  background: var(--accent);
   font-weight: 700;
 }
 .background-preview {
@@ -1978,8 +2031,19 @@ mark[data-match] {
   mask: var(--engraved-edge-mask);
   opacity: 1;
 }
-:root:not([data-background="plain"]) .empty {
-  background: var(--paper);
+/* Keep text legible without cutting hard rectangles out of the artwork. */
+:root:not([data-background="plain"]) :is(.empty, .auth form, .auth-state) {
+  background: color-mix(in srgb, var(--paper) 90%, transparent);
+  box-shadow: 0 0 20px 12px color-mix(in srgb, var(--paper) 90%, transparent);
+  border-radius: var(--r-12);
+}
+:root:not([data-background="plain"])
+  .app[data-home="false"][data-artwork-surface="true"]::before {
+  opacity: 0.12;
+}
+:root[data-background="engraved-edge"]
+  .app[data-home="false"][data-artwork-surface="true"]::before {
+  opacity: 0.4;
 }
 
 /* The approved home composition: a compact capture above a shared paper notebook. */
@@ -2096,6 +2160,42 @@ mark[data-match] {
 .composer.compact .composer-tools > .row:first-child > * {
   flex: none;
   white-space: nowrap;
+}
+/* Keep all insert actions in reach on a phone, including both image actions. */
+@media (max-width: 680px) {
+  .composer-tools .command-icon {
+    display: block;
+  }
+  .composer-tools .command-icon + span {
+    display: none;
+  }
+  .composer-tools .button {
+    min-height: 44px;
+  }
+  .composer-tools > .row:first-child {
+    gap: 0;
+  }
+  .composer-tools > .row:first-child > .button {
+    min-width: 44px;
+    padding-inline: var(--s-4);
+  }
+  .composer.compact:focus-within .composer-tools > .row:first-child {
+    inset-inline: -4px;
+    justify-content: space-between;
+    padding: var(--s-4);
+  }
+  .composer.compact .composer-tools > .row:first-child > .button {
+    flex: 1 1 44px;
+    min-width: 36px;
+    max-width: 56px;
+  }
+  .composer.compact .capture-private {
+    min-height: 44px;
+  }
+  .note-editor .composer-tools > .row:first-child {
+    flex: 1 0 auto;
+    justify-content: space-evenly;
+  }
 }
 .composer.compact > :is(ul, section, p) {
   grid-column: 1 / -1;
@@ -2237,13 +2337,32 @@ mark[data-match] {
   border-color: var(--accent);
   box-shadow: inset 0 0 0 4px var(--raised);
 }
-@media (max-width: 359px) {
+@media (max-width: 480px) {
   .app[data-home="true"] .topbar {
-    padding-inline: 20px;
+    min-height: 0;
+    padding: 28px 20px 8px;
   }
   .app[data-home="true"] .topbar .wordmark {
-    font-size: clamp(1.5rem, 12vw, 2.75rem);
+    font-size: clamp(1.5rem, 11vw, 3rem);
+    letter-spacing: -0.05em;
   }
+  .app[data-home="true"] .topbar:has([data-ask-launcher]) .wordmark {
+    font-size: clamp(26px, calc(26vw - 56px), 48px);
+  }
+  .home-picker {
+    min-height: 48px;
+    padding-inline: 20px;
+  }
+  .empty {
+    margin-block: 32px;
+  }
+  .empty :is(h1, h2) {
+    font-size: 1.5rem;
+    line-height: 1.3;
+    margin-bottom: 8px;
+  }
+}
+@media (max-width: 359px) {
   .note-pane {
     margin-right: 12px;
   }

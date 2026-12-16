@@ -7,7 +7,9 @@
 }
 
 .frame label:not(.check) {
-  display: block;
+  display: grid;
+  min-width: 0;
+  gap: var(--s-4);
   margin-block: var(--s-12);
 }
 
@@ -48,12 +50,37 @@
 .assist {
   border-block: 1px solid var(--rule);
   margin-block: var(--s-20);
-  padding-bottom: var(--s-16);
+  padding-block: var(--s-8);
+}
+
+.assist > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.assist > p {
+  margin-block: 0 var(--s-8);
+  color: var(--ink-2);
+}
+
+.frame summary {
+  min-height: 44px;
+  align-content: center;
+  cursor: pointer;
+}
+
+.frame input[type="checkbox"] {
+  width: 1.125rem;
+  height: 1.125rem;
+  flex: none;
+  accent-color: var(--accent);
 }
 
 .check {
   display: flex;
-  align-items: start;
+  align-items: center;
+  min-height: 44px;
   gap: var(--s-8);
   margin-block: var(--s-8);
 }

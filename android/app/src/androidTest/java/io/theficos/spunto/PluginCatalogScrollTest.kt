@@ -81,6 +81,18 @@ class PluginCatalogScrollTest {
   return positions
  }
 
+ @Test fun unavailableCatalogHasOneExplanationAndNoEmptyFilters() {
+  val projection=mutableStateOf(NativePluginCatalog(false,-1,emptyList()))
+  compose.setContent {SpuntoTheme {
+   NativePluginCatalogList(projection.value,JsonObject(emptyMap()),false,false,null,{_,_ ->},{},{},{},{})
+  }}
+  compose.onNodeWithText("Plugin catalog unavailable. Connect to refresh it.").assertIsDisplayed()
+  compose.onNodeWithText("All 0").assertDoesNotExist()
+  compose.onNodeWithText("Filters").assertDoesNotExist()
+  compose.runOnIdle { projection.value=catalog() }
+  compose.onNodeWithText("All 48").assertIsDisplayed()
+ }
+
  @Test fun rapidFlingsAcrossGroupsAndBackKeepRowsAndControlsUsable() {
   val projection=catalog();var toggled:String?=null
   assertTrue(projection.valid);assertEquals(48,projection.rows.size)

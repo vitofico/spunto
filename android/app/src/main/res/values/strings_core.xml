@@ -30,7 +30,7 @@
     <string name="core_not_synced">Not synced yet</string>
     <string name="core_no_date_notes">No notes in this date range.</string>
     <string name="core_quiet_place">A quiet place for loose ideas.</string>
-    <string name="core_share_hint">Share anything to spunto from any app, or select text and choose Save to spunto.</string>
+    <string name="core_share_hint">Write a note below and tap Save. You can also share text or links to Spunto from another app.</string>
     <string name="core_open_note">Open note</string>
     <string name="core_not_today">Not today</string>
     <string name="core_archived">Archived</string>

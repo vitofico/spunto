@@ -202,7 +202,7 @@ it("switches the picker, static guide copy and client errors at runtime while pr
   expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("es");
   expect(
     screen.getByRole("heading", {
-      name: t("timeline.a_quiet_place_for_loose_ideas"),
+      name: t("firstrunguide.catch"),
     }),
   ).toBeTruthy();
   expect(failure.message).toBe(t("errors.that_password_didn_t_work"));

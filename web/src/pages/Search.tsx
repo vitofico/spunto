@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useLocation, useSearch as useLocationSearch } from "wouter";
 import { useManifest, useOwner, useSearch } from "../lib";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
-import { searchExcerpt } from "../lib/searchExcerpt";
+import { SearchResultBody } from "../features/SearchResultBody";
 import { NoteCard } from "../components/core/NoteCard";
 import { SavedSearches } from "../features/SavedSearches";
 import { Icon } from "../components/core/Icon";
@@ -12,6 +12,16 @@ import { terms, highlight } from "../features/LibraryMatches";
 import styles from "../features/Library.module.css";
 
 const LIMIT = 500;
+
+// The API uses inclusive UTC calendar dates, including across month boundaries.
+function dateRange(start: number | "month", end: number) {
+  const now = Date.now();
+  const day = (offset: number) =>
+    new Date(now + offset * 86400000).toISOString().slice(0, 10);
+  const to = day(end);
+  return { from: start === "month" ? to.slice(0, 8) + "01" : day(start), to };
+}
+
 export default function SearchPage() {
   useLanguage();
   const [, navigate] = useLocation();
@@ -200,28 +210,29 @@ export default function SearchPage() {
           </summary>
           <div className="search-filters">
             <div className={styles.actions}>
-              <button
-                type="button"
-                className="button"
-                onClick={() => {
-                  const day = new Date(Date.now() - 86400000)
-                    .toISOString()
-                    .slice(0, 10);
-                  update({ from: day, to: day });
-                }}
-              >
-                {t("notecard.yesterday")}
-              </button>
-              <button
-                type="button"
-                className="button"
-                onClick={() => {
-                  const day = new Date().toISOString().slice(0, 10);
-                  update({ from: day.slice(0, 8) + "01", to: day });
-                }}
-              >
-                {t("library.month")}
-              </button>
+              <small className={styles.calendar}>{t("library.utc")}</small>
+              {(
+                [
+                  ["notecard.yesterday", -1, -1],
+                  ["library.month", "month", 0],
+                  ["notecard.today", 0, 0],
+                  ["library.week", -6, 0],
+                  ["library.thirty", -29, 0],
+                ] as const
+              ).map(([label, start, end]) => {
+                const range = dateRange(start, end);
+                return (
+                  <button
+                    key={label}
+                    type="button"
+                    className="button"
+                    aria-pressed={from === range.from && to === range.to}
+                    onClick={() => update(dateRange(start, end))}
+                  >
+                    {t(label)}
+                  </button>
+                );
+              })}
               {from && (
                 <button
                   type="button"
@@ -401,9 +412,13 @@ export default function SearchPage() {
             note={note}
             searchPreview={{
               title: highlight(note.title, words),
-              excerpt: highlight(
-                searchExcerpt(note.body, words, 240, note.title),
-                words,
+              render: (body, onCheckbox) => (
+                <SearchResultBody
+                  note={note}
+                  words={words}
+                  body={body}
+                  onCheckbox={onCheckbox}
+                />
               ),
               meaning: note.match === "meaning",
             }}

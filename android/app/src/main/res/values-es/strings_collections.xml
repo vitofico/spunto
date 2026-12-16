@@ -5,7 +5,7 @@
     <string name="collections_connect">Conéctate al servidor para abrir las colecciones.</string>
     <string name="collections_choose_collection">Elige una colección para esta nota o crea una nueva.</string>
     <string name="collections_new">Nueva colección</string>
-    <string name="collections_empty">No hay colecciones que coincidan.</string>
+    <string name="collections_empty">Aún no hay colecciones.</string>
     <string name="collections_search">Buscar colecciones</string>
     <string name="collections_draft">Borrador</string>
     <string name="collections_source_count">Fuentes: %1$d</string>

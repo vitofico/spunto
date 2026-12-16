@@ -150,6 +150,14 @@
   cursor: pointer;
   font-weight: 500;
 }
+.section label.row:has(input[type="checkbox"]),
+.modelField summary {
+  min-height: 44px;
+  cursor: pointer;
+}
+.modelField summary {
+  padding-block: var(--s-12);
+}
 .section h3,
 .panel summary,
 .railGroup h3 {
@@ -1049,6 +1057,10 @@
     min-height: 44px;
   }
   /* A link on its own beside buttons, or on its own line, is a whole target too. */
+  .updates article > a,
+  .notices a,
+  .section .formActions > a,
+  .section > a,
   .row > a,
   .status > a {
     display: inline-flex;

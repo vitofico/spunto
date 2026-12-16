@@ -247,6 +247,26 @@ test("live theme controls recolor the wordmark, labels, Ask, and ambient artwork
     "color",
     rgb(palettes["carta"]!.dark!.accent!),
   );
+  for (const width of [320, 360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const bar = page.locator(".topbar");
+    await expect(bar.locator("[data-ask-launcher]")).toBeVisible();
+    const items = await bar
+      .locator(".wordmark, .hero-search, [data-ask-launcher], .home-settings")
+      .evaluateAll((nodes) =>
+        nodes.map((node) => {
+          const { x, y, width, height } = node.getBoundingClientRect();
+          return { left: x, right: x + width, center: y + height / 2 };
+        }),
+      );
+    expect(items).toHaveLength(4);
+    for (const [index, item] of items.entries()) {
+      expect(Math.abs(item.center - items[0]!.center)).toBeLessThan(2);
+      if (index)
+        expect(item.left).toBeGreaterThanOrEqual(items[index - 1]!.right);
+      expect(item.right).toBeLessThanOrEqual(width);
+    }
+  }
   const backdrop = page.locator('.app[data-artwork-surface="true"]');
   const capture = backdrop.locator(".composer.compact");
   await expect(capture).toBeVisible();

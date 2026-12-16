@@ -1,5 +1,5 @@
 import { AIUsageEstimate } from "./AIUsageEstimate";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Icon } from "../components/core/Icon";
 import { Link } from "wouter";
@@ -57,6 +57,8 @@ export default function AskConversation({
   const [turns, setTurns] = useState<Turn[]>(
     value === undefined ? [] : [{ id: 0, question, value }],
   );
+  const limitId = useId();
+  const contextLimited = turns.length > 8;
   const input = useRef<HTMLTextAreaElement>(null);
   const latest = useRef<HTMLElement>(null);
   const online = useBrowserOnline();
@@ -323,12 +325,6 @@ export default function AskConversation({
           <Icon name="add" /> {t("ask.new_conversation")}
         </button>
       </header>
-      <AIUsageEstimate action="ask" />
-      {turns.length > 8 && (
-        <p className="muted" role="status">
-          {t("ask.context_limit")}
-        </p>
-      )}
       <div className={page ? chatStyles.transcript : undefined} ref={scroll}>
         {page && (
           <div
@@ -342,6 +338,7 @@ export default function AskConversation({
             <div>{introduction}</div>
           </div>
         )}
+        <AIUsageEstimate action="ask" />
         {page && starters}
         {page ? (
           <div className={chatStyles.conversationInfo}>
@@ -511,6 +508,11 @@ export default function AskConversation({
           </button>
         )}
       </div>
+      {contextLimited && (
+        <p id={limitId} className={chatStyles.contextLimit} role="status">
+          {t("ask.context_limit")}
+        </p>
+      )}
       <form
         className={chatStyles.composer}
         onSubmit={(event) => {
@@ -539,6 +541,7 @@ export default function AskConversation({
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             disabled={!enabled || !!pending}
+            aria-describedby={contextLimited ? limitId : undefined}
             aria-invalid={draftLength > limit}
             aria-keyshortcuts="Control+Enter Meta+Enter"
             onKeyDown={(event) => {
@@ -569,7 +572,14 @@ export default function AskConversation({
         )}
         <div className={chatStyles.composerActions}>
           {modern && !!models.data?.models?.length && (
-            <label className={chatStyles.model}>
+            <label
+              className={chatStyles.model}
+              title={
+                turns.length > 0 && models.data.models.length > 1
+                  ? t("thinking.locked")
+                  : undefined
+              }
+            >
               <Icon name="tune" />
               <span className="sr-only">{t("ask.chat_model")}</span>
               <select
@@ -613,7 +623,9 @@ export default function AskConversation({
             models.data &&
             models.data.models?.length > 1 &&
             turns.length > 0 && (
-              <small className="muted">{t("thinking.locked")}</small>
+              <small className={"muted " + chatStyles.locked}>
+                {t("thinking.locked")}
+              </small>
             )}
           {modern && (
             <label className={chatStyles.onlyNotes}>

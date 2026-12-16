@@ -119,7 +119,7 @@ function CollectionLibrary({ seed }: { seed?: string }) {
     pages.data?.pages.flatMap((page) => page.collections) ?? [];
   return (
     <>
-      <h1>{t("collections.title")}</h1>
+      <h1 className="page-title">{t("collections.title")}</h1>
       <p>{t(seed ? "collections.choose_collection" : "collections.intro")}</p>
       {!online ? (
         <p role="status">{t("collections.connect")}</p>
@@ -221,7 +221,9 @@ function CollectionPage({ id, seed }: { id: string; seed?: string }) {
     return (
       <p className="error" role="alert">
         {safeError(query.error ?? source.error).message}{" "}
-        <Link href="/collections">{t("collections.title")}</Link>
+        <Link className={styles.back} href="/collections">
+          {t("collections.title")}
+        </Link>
       </p>
     );
   if ((id !== "new" && !query.data) || (seed && !source.data))
@@ -289,7 +291,12 @@ function CollectionEditor({
   const [instruction, setInstruction] = useState("");
   const [suggestion, setSuggestion] = useState<Suggestion>();
   const [delta, setDelta] = useState<{ added: number; removed: number }>();
-  const [dirty, setDirty] = useState(!current || current.draft || !!seed);
+  const [edited, setEdited] = useState(
+    () => !!seed && !current?.sources.some((item) => item.id === seed.id),
+  );
+  const dirty = saved
+    ? edited
+    : !!(title || intro || goal || sources.length || !restricted || external);
   const [savedNotice, setSavedNotice] = useState(false);
 
   const write = useMutation<
@@ -332,7 +339,7 @@ function CollectionEditor({
       setIntroCitations(result.intro_citations);
       setRestricted(result.private);
       setExternal(result.external);
-      setDirty(false);
+      setEdited(false);
       setEditing(false);
       setShowUpdates(false);
       setSavedNotice(true);
@@ -385,7 +392,7 @@ function CollectionEditor({
   const change = (update: () => void) => {
     update();
     setEditing(true);
-    setDirty(true);
+    setEdited(true);
     setSavedNotice(false);
   };
   const includeIntro = (draft: Suggestion, selected: Source[]) => {
@@ -632,8 +639,10 @@ function CollectionEditor({
   if (!editing && saved)
     return (
       <>
-        <Link href="/collections">{t("collections.title")}</Link>
-        <h1>{saved.title}</h1>
+        <Link className={styles.back} href="/collections">
+          {t("collections.title")}
+        </Link>
+        <h1 className="page-title">{saved.title}</h1>
         {(saved.intro || saved.goal) && (
           <p className={collectionStyles.summary}>
             {saved.intro || saved.goal}
@@ -718,8 +727,10 @@ function CollectionEditor({
     );
   return (
     <>
-      <Link href="/collections">{t("collections.title")}</Link>
-      <h1>{saved?.title ?? t("collections.new")}</h1>
+      <Link className={styles.back} href="/collections">
+        {t("collections.title")}
+      </Link>
+      <h1 className="page-title">{saved?.title ?? t("collections.new")}</h1>
       {dirty && <small role="status">{t("library.dirty")}</small>}
       {privateGoal ? (
         <label>
@@ -943,6 +954,7 @@ function CollectionEditor({
             ))}
           </ol>
           <button
+            className="button"
             disabled={busy || sources.length >= 10}
             onClick={() => setPicker(!picker)}
           >
@@ -976,30 +988,37 @@ function CollectionEditor({
       <div className={collectionStyles.actions}>
         <button
           className="primary"
-          disabled={busy || !dirty || !title.trim() || sources.length > 10}
+          disabled={
+            busy ||
+            (!dirty && !saved?.draft) ||
+            !title.trim() ||
+            sources.length > 10
+          }
           onClick={() => write.mutate("save")}
         >
           {t("collections.save")}
         </button>
-        {saved && !seed && !saved.draft && (
-          <button
-            disabled={busy}
-            onClick={() => {
-              setTitle(saved.title);
-              setGoal(saved.goal);
-              setIntro(saved.intro);
-              setIntroCitations(saved.intro_citations);
-              setSources(saved.sources);
-              setRestricted(saved.private);
-              setExternal(saved.external);
-              setDirty(false);
-              setEditing(false);
-              setPicker(false);
-            }}
-          >
-            {t("profilepanel.cancel")}
-          </button>
-        )}
+        {saved &&
+          !saved.draft &&
+          (!seed || saved.sources.some((item) => item.id === seed.id)) && (
+            <button
+              disabled={busy}
+              onClick={() => {
+                setTitle(saved.title);
+                setGoal(saved.goal);
+                setIntro(saved.intro);
+                setIntroCitations(saved.intro_citations);
+                setSources(saved.sources);
+                setRestricted(saved.private);
+                setExternal(saved.external);
+                setEdited(false);
+                setEditing(false);
+                setPicker(false);
+              }}
+            >
+              {t("profilepanel.cancel")}
+            </button>
+          )}
         {saved && !saved.draft && (
           <>
             <button disabled={dirty} onClick={() => setShowUse(!showUse)}>

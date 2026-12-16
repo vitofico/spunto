@@ -81,3 +81,38 @@ it("holds the focused keyword result until semantic updates are explicitly accep
   await screen.findByRole("link", { name: "word second" });
   client.clear();
 });
+
+it("uses inclusive UTC calendar ranges without dropping the search", async () => {
+  const clock = vi
+    .spyOn(Date, "now")
+    .mockReturnValue(Date.parse("2026-03-02T00:01:00Z"));
+  const client = new QueryClient();
+  try {
+    window.history.replaceState(null, "", "/search?q=word&archived=1");
+    render(
+      <QueryClientProvider client={client}>
+        <Search />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByText(/^Filters/));
+    for (const [name, start, end] of [
+      ["Yesterday", "2026-03-01", "2026-03-01"],
+      ["Today", "2026-03-02", "2026-03-02"],
+      ["Last 7 days", "2026-02-24", "2026-03-02"],
+      ["Last 30 days", "2026-02-01", "2026-03-02"],
+      ["This month", "2026-03-01", "2026-03-02"],
+    ] as const) {
+      const shortcut = screen.getByRole("button", { name });
+      fireEvent.click(shortcut);
+      await waitFor(() =>
+        expect(shortcut.getAttribute("aria-pressed")).toBe("true"),
+      );
+      expect(
+        Object.fromEntries(new URLSearchParams(location.search)),
+      ).toMatchObject({ from: start, to: end, q: "word", archived: "1" });
+    }
+  } finally {
+    clock.mockRestore();
+    client.clear();
+  }
+});

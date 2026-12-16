@@ -363,7 +363,7 @@ function DeskFrame({
           <Icon name="back" /> {deskTitle()}
         </Link>
       )}
-      <h1 tabIndex={-1} ref={heading}>
+      <h1 className="page-title" tabIndex={-1} ref={heading}>
         {title}
       </h1>
       {children}

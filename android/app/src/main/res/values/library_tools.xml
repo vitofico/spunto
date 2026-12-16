@@ -29,4 +29,5 @@
  <string name="local_library_failed">Transfer could not finish. Check that the library is unpaired, media is available, and the archive is valid. Existing notes are kept.</string>
  <string name="local_library_empty_required">Restore requires an empty library with no account or server binding.</string>
  <string name="shared_note_browser">Shared notes in browser</string>
+ <string name="search_shown">Results shown · %1$d</string>
 </resources>

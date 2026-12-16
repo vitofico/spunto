@@ -207,7 +207,16 @@
 }
 
 .page {
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  /* Keep the optional context warning between transcript and composer. */
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+}
+
+.contextLimit {
+  color: var(--ink-2);
+  margin: 0;
+  padding: var(--s-4) var(--s-8);
+  font: var(--t-meta) var(--f-sans);
+  overflow-wrap: anywhere;
 }
 
 .back {
@@ -232,7 +241,7 @@
 }
 
 .welcome {
-  padding-block: clamp(1rem, 7dvh, 5rem) var(--s-24);
+  padding-block: clamp(1rem, 4dvh, 3rem) var(--s-12);
 }
 
 .mark {
@@ -262,6 +271,12 @@
   margin: var(--s-16) 0 var(--s-8);
   font-size: clamp(2.25rem, 8cqi, 3.6rem);
   letter-spacing: -0.035em;
+}
+
+.transcript > p[role="status"] {
+  margin-block: 0 var(--s-16);
+  font: var(--t-meta) var(--f-sans);
+  overflow-wrap: anywhere;
 }
 
 .welcome p {
@@ -336,7 +351,8 @@
 
   .welcome h1 {
     margin-block: 0 var(--s-8);
-    font-size: 2rem;
+    font: var(--t-title) var(--f-serif);
+    letter-spacing: normal;
   }
 
   .starters {
@@ -403,6 +419,8 @@
 
 .sources summary {
   cursor: pointer;
+  min-height: 44px;
+  align-content: center;
 }
 
 .sources blockquote {
@@ -493,10 +511,39 @@
   font-size: var(--t-ui-size);
 }
 
+@media (max-height: 38rem) {
+  .page .locked {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .page .composerActions .model {
+    flex: 1 1 10rem;
+  }
+}
+
 @media (max-height: 32rem) {
   .page > .composer {
-    max-height: 45dvh;
+    max-height: 40dvh;
     overflow-y: auto;
+    padding-block: var(--s-4);
+    row-gap: 0;
+  }
+
+  .page textarea {
+    min-height: 44px;
+    height: 44px;
+  }
+
+  .page .transcript {
+    padding-block: var(--s-4);
+  }
+
+  .page .provider {
+    padding-block: 0;
   }
 
   .welcome {

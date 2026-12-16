@@ -83,10 +83,10 @@ internal fun LazyListScope.labelTreeItems(rows:List<LabelTreeRow>,onLabel:(Strin
    }
    if(query.isBlank()) {
    if(onThinkingDesk!=null) item(key=ThinkingDeskRoute) {
-    SheetRow(context.getString(R.string.settings_plugin_thinking_desk_name),false,glyph=R.drawable.ic_inbox,onClick=onThinkingDesk)
+    SheetRow(context.getString(R.string.settings_plugin_thinking_desk_name),false,glyph=R.drawable.ic_branch,onClick=onThinkingDesk)
    }
    if(onDecisions!=null) item(key=DecisionManagerRoute) {
-    SheetRow(context.getString(R.string.settings_bundled_title_23),snapshot.route==DecisionManagerRoute,glyph=R.drawable.ic_inbox,onClick=onDecisions)
+    SheetRow(context.getString(R.string.settings_bundled_title_23),snapshot.route==DecisionManagerRoute,glyph=R.drawable.ic_checklist,onClick=onDecisions)
    }
    if(onCollections!=null) item(key=CollectionsRoute) {
     SheetRow(context.getString(R.string.collections_title),false,glyph=R.drawable.ic_archive,onClick=onCollections)

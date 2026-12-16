@@ -30,7 +30,7 @@
     <string name="core_not_synced">Noch nicht synchronisiert</string>
     <string name="core_no_date_notes">Keine Notizen in diesem Zeitraum.</string>
     <string name="core_quiet_place">Ein ruhiger Ort für lose Gedanken.</string>
-    <string name="core_share_hint">Teile Inhalte aus jeder App mit spunto oder markiere Text und wähle In spunto speichern.</string>
+    <string name="core_share_hint">Schreibe unten eine Notiz und tippe auf Speichern. Du kannst auch Text oder Links aus einer anderen App mit Spunto teilen.</string>
     <string name="core_open_note">Notiz öffnen</string>
     <string name="core_not_today">Heute nicht</string>
     <string name="core_archived">Archiviert</string>

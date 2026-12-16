@@ -25,6 +25,7 @@ import { Dialog } from "./Dialog";
 import { activePlugins, usePlugins } from "./Slots";
 import { record } from "./vocabularyData";
 import styles from "./Feature.module.css";
+import journalStyles from "./DecisionManager.module.css";
 
 const journal = "decision-journal";
 const assistPath = "/api/v1/note-assist/decisions";
@@ -188,7 +189,10 @@ function DraftDecision({ noteId }: { noteId?: string }) {
     (!noteId && !phrase.trim()) ||
     length > 500;
   return (
-    <section aria-label={t("decisions.assisted_draft")}>
+    <section
+      className={journalStyles.draft}
+      aria-label={t("decisions.assisted_draft")}
+    >
       {!noteId && <h2>{t("decisions.assisted_draft")}</h2>}
       {!preview && (
         <form
@@ -226,7 +230,7 @@ function DraftDecision({ noteId }: { noteId?: string }) {
             </small>
           )}
           <div className={styles.row}>
-            <button type="submit" disabled={blocked}>
+            <button className="primary" type="submit" disabled={blocked}>
               {t(noteId ? "decisions.what_happened" : "decisions.continue")}
             </button>
             {assist && !noteId && !draft.isError && !source && (
@@ -444,7 +448,7 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
       item.args.cursor,
   );
   return (
-    <div className={styles.review}>
+    <div className={styles.review + " " + journalStyles.journal}>
       {noteId && <Link href={decisionsPath}>{t("decisions.all")}</Link>}
       <h1 className="page-title">
         {reviewable
@@ -462,55 +466,65 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
               {upgraded && (
                 <>
                   <DraftDecision />
-                  <h2>{t("thinking.filters")}</h2>
+                  <h2 className={journalStyles.heading}>
+                    {t("thinking.filters")}
+                  </h2>
                   <form
-                    className={styles.row}
+                    className={journalStyles.filters}
                     onSubmit={(event) => {
                       event.preventDefault();
                       criteria();
                       setQuery(search.trim());
                     }}
                   >
-                    <label>
-                      {t("decisions.search")}{" "}
-                      <input
-                        className="field"
-                        value={search}
-                        onChange={(event) => setSearch(event.target.value)}
-                        maxLength={200}
-                      />
-                    </label>
-                    <button type="submit">{t("app.search")}</button>
-                    <label>
-                      {t("decisions.status_filter")}
-                      <select
-                        value={status}
-                        onChange={(event) => {
-                          criteria();
-                          setStatus(event.target.value);
-                        }}
-                      >
-                        <option value="">{t("settingsplugins.all")}</option>
-                        {["open", "reviewed", "closed"].map((value) => (
-                          <option key={value} value={value}>
-                            {t(`decisions.status.${value}`)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={due}
-                        onChange={(event) => {
-                          criteria();
-                          setDue(event.target.checked);
-                        }}
-                      />{" "}
-                      {t("decisions.only_due")}
-                    </label>
+                    <div className={journalStyles.line}>
+                      <label>
+                        {t("decisions.search")}
+                        <input
+                          className="field"
+                          value={search}
+                          onChange={(event) => setSearch(event.target.value)}
+                          maxLength={200}
+                        />
+                      </label>
+                      <button className="button" type="submit">
+                        {t("app.search")}
+                      </button>
+                    </div>
+                    <div className={journalStyles.line}>
+                      <label>
+                        {t("decisions.status_filter")}
+                        <select
+                          className="field"
+                          value={status}
+                          onChange={(event) => {
+                            criteria();
+                            setStatus(event.target.value);
+                          }}
+                        >
+                          <option value="">{t("settingsplugins.all")}</option>
+                          {["open", "reviewed", "closed"].map((value) => (
+                            <option key={value} value={value}>
+                              {t(`decisions.status.${value}`)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className={journalStyles.due}>
+                        <input
+                          type="checkbox"
+                          checked={due}
+                          onChange={(event) => {
+                            criteria();
+                            setDue(event.target.checked);
+                          }}
+                        />{" "}
+                        {t("decisions.only_due")}
+                      </label>
+                    </div>
                     {(status || search || query || due) && (
                       <button
+                        className="button"
                         type="button"
                         onClick={() => {
                           setStatus("");

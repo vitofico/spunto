@@ -93,7 +93,9 @@ export function NoteBody({
   const names = JSON.stringify(links ?? {});
   const { html, title } = useMemo(() => {
     const safe = note.html
-      ? DOMPurify.sanitize(note.html, {
+      ? // Markdown hard breaks include a following layout newline. Remove only
+        // that redundant newline before preserving ordinary paragraph breaks.
+        DOMPurify.sanitize(note.html.replace(/<br>\n/g, "<br>"), {
           ADD_ATTR: ["data-checkbox-index", "data-checkbox-offset"],
         })
       : "";
@@ -381,7 +383,11 @@ export const NoteCard = memo(function NoteCard({
   searchPreview,
 }: {
   note: Note;
-  searchPreview?: { title: ReactNode; excerpt: ReactNode; meaning: boolean };
+  searchPreview?: {
+    title: ReactNode;
+    render: (body: string, onCheckbox?: (offset: number) => void) => ReactNode;
+    meaning: boolean;
+  };
 }) {
   const locale = useLanguage();
   const canEdit = useWorkspaceRole() !== "viewer";
@@ -470,7 +476,7 @@ export const NoteCard = memo(function NoteCard({
         onClick={(e) => {
           if (
             queued ||
-            (e.target as HTMLElement).closest("a,input,button,summary") ||
+            (e.target as HTMLElement).closest("a,input,button,summary,label") ||
             window.getSelection()?.isCollapsed === false
           )
             return;
@@ -482,21 +488,9 @@ export const NoteCard = memo(function NoteCard({
             <h3 className="entry-title">
               <Link href={"/n/" + note.id}>{searchPreview.title || name}</Link>
             </h3>
-            {searchPreview.excerpt && (
-              <p className="note-body search-excerpt">
-                {searchPreview.excerpt}
-              </p>
-            )}
-            {note.html?.includes("data-checkbox-offset") && (
-              <NoteBody
-                note={note}
-                body={ticked}
-                preview
-                clamp
-                onCheckbox={
-                  canEdit && !queued && !note.trashed ? tick : undefined
-                }
-              />
+            {searchPreview.render(
+              ticked ?? note.body,
+              canEdit && !queued && !note.trashed ? tick : undefined,
             )}
           </div>
         ) : (

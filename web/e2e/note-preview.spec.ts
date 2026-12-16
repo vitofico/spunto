@@ -23,6 +23,11 @@ const notes = [
     body: "## Complete heading\n\nSecond passage.",
     html: "<h2>Complete heading</h2><p>Second passage.</p>",
   },
+  {
+    title: "Day trip",
+    body: "Day trip\nTake the train  \nPack lunch",
+    html: "<p>Day trip\nTake the train<br>\nPack lunch</p>",
+  },
 ].map((note, index) => ({
   ...note,
   id: `0192f3c4-1111-7000-8000-00000000000${index + 1}`,
@@ -86,7 +91,7 @@ for (const width of [320, 390, 1280]) {
     });
     await page.goto("/");
     const cards = page.locator("article.entry");
-    await expect(cards).toHaveCount(4);
+    await expect(cards).toHaveCount(5);
     for (const index of [0, 1, 2]) {
       const card = cards.nth(index);
       await expect(card.locator(".entry-title")).toHaveCount(0);
@@ -150,8 +155,30 @@ for (const width of [320, 390, 1280]) {
       path: info.outputPath(`single-passage-${width}.png`),
       fullPage: true,
     });
+    const preview = cards.nth(4).locator(".note-body p");
+    await expect(preview).toHaveCSS("white-space", "pre-line");
+    await cards
+      .nth(4)
+      .getByRole("button", { name: "Show more", exact: true })
+      .click();
+    expect(await preview.innerText()).toBe(
+      "Day trip\nTake the train\nPack lunch",
+    );
     await cards.nth(1).locator("a.time").focus();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(new RegExp(`/n/${notes[1].id}$`));
+    await page.goto("/n/" + notes[4].id);
+    const read = page.locator(".note-read .note-body p");
+    await expect(read).toBeVisible();
+    expect(await read.innerText()).toBe("Day trip\nTake the train\nPack lunch");
+    if (width < 600) {
+      const back = await page.locator(".note-header .back").boundingBox();
+      const more = await page.locator(".note-header .more").boundingBox();
+      expect(Math.abs(back!.y - more!.y)).toBeLessThan(2);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBe(width);
+    }
+    await page.screenshot({ path: info.outputPath(`reader-${width}.png`) });
   });
 }

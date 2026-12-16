@@ -29,4 +29,5 @@
  <string name="local_library_failed">Trasferimento non completato. Controlla che la raccolta non sia associata, i file siano disponibili e l’archivio sia valido. Le note esistenti sono conservate.</string>
  <string name="local_library_empty_required">Il ripristino richiede una raccolta vuota senza account o server associato.</string>
  <string name="shared_note_browser">Note condivise nel browser</string>
+ <string name="search_shown">Risultati mostrati · %1$d</string>
 </resources>

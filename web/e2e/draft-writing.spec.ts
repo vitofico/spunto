@@ -131,6 +131,14 @@ test("the compact composer keeps the icon row and lets you write through a reque
     );
   }
 
+  const translate = actions[3].getByText("Translate", { exact: true });
+  expect(
+    await translate.evaluate(
+      (caption) =>
+        caption.getBoundingClientRect().height /
+        parseFloat(getComputedStyle(caption).lineHeight),
+    ),
+  ).toBeLessThan(1.5);
   const requested = page.waitForRequest(askEndpoint);
   await polish.click();
   try {

@@ -540,9 +540,9 @@ function NoteEditor({ note }: { note: NoteDetail }) {
       className="note-page"
       data-link-draft-blocked={linkDraftBlocked || undefined}
     >
-      <Back />
       <header className="note-header">
         <div className="note-meta">
+          <Back />
           <time dateTime={note.created_at}>
             {new Date(note.created_at).toLocaleString(getLanguage(), {
               dateStyle: "long",

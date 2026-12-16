@@ -5,7 +5,7 @@
     <string name="collections_connect">Verbinde dich mit dem Server, um Sammlungen zu öffnen.</string>
     <string name="collections_choose_collection">Wähle eine Sammlung für diese Notiz oder erstelle eine neue.</string>
     <string name="collections_new">Neue Sammlung</string>
-    <string name="collections_empty">Keine passenden Sammlungen vorhanden.</string>
+    <string name="collections_empty">Noch keine Sammlungen.</string>
     <string name="collections_search">Sammlungen suchen</string>
     <string name="collections_draft">Entwurf</string>
     <string name="collections_source_count">Quellen: %1$d</string>

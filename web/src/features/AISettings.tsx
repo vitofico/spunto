@@ -771,11 +771,13 @@ export function AISettings() {
           )}
         </>
       )}
-      {role === "owner" && ai?.can_manage !== false && (
-        <Suspense fallback={null}>
-          <ImageSettings />
-        </Suspense>
-      )}
+      {role === "owner" &&
+        ai?.can_manage !== false &&
+        ai?.profiles.some((profile) => profile.provider === "openai") && (
+          <Suspense fallback={null}>
+            <ImageSettings />
+          </Suspense>
+        )}
       {(query.error || check.error || reindex.error) && (
         <p role="alert" className="error">
           {(query.error ?? check.error ?? reindex.error)?.message}

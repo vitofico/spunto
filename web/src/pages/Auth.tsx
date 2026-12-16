@@ -94,6 +94,7 @@ export default function AuthPage({
     (hosted && options.password_enabled === true);
   const registering =
     hosted && options.registration_enabled === true && register;
+  const minimum = setup ? 12 : registering ? 8 : undefined;
   const oidc =
     !setup && (options?.mode === "oidc" || options?.oidc_enabled === true);
   useDocumentTitle(
@@ -300,18 +301,25 @@ export default function AuthPage({
                 autoCorrect="off"
                 spellCheck={false}
                 aria-invalid={invalid === "password" || undefined}
-                aria-describedby="auth-message"
+                aria-describedby={
+                  minimum ? "auth-minimum auth-message" : "auth-message"
+                }
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
                 autoComplete={
                   setup || registering ? "new-password" : "current-password"
                 }
-                minLength={setup ? 12 : registering ? 8 : undefined}
+                minLength={minimum}
                 maxLength={1024}
                 required
                 autoFocus={!setup && !hosted}
               />
             </label>
+            {minimum && (
+              <p className="muted" id="auth-minimum">
+                {t("auth.minimum", { value1: minimum })}
+              </p>
+            )}
             {registering && (
               <label>
                 {t("auth.confirm_password")}
@@ -340,7 +348,8 @@ export default function AuthPage({
               onClick={() => reveal(!revealed)}
               style={{
                 alignSelf: "start",
-                minHeight: 44,
+                color: "var(--accent)",
+                minHeight: 48,
                 marginBlock: "calc(-1 * var(--s-8))",
               }}
             >

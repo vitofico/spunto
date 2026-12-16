@@ -5,7 +5,7 @@
     <string name="collections_connect">Connect to the server to open Collections.</string>
     <string name="collections_choose_collection">Choose a collection for this note, or start a new one.</string>
     <string name="collections_new">New collection</string>
-    <string name="collections_empty">You have no matching collections yet.</string>
+    <string name="collections_empty">No collections yet.</string>
     <string name="collections_search">Search collections</string>
     <string name="collections_draft">Draft</string>
     <string name="collections_source_count">Sources: %1$d</string>

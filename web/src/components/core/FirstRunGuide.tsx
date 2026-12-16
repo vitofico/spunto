@@ -35,7 +35,7 @@ function SearchExample() {
 const steps = () => [
   {
     name: t("firstrunguide.capture"),
-    title: t("timeline.a_quiet_place_for_loose_ideas"),
+    title: t("firstrunguide.catch"),
     body: t("firstrunguide.write_a_thought_a_link_or_a_checklist"),
     example: (
       <p>{t("firstrunguide.remember_the_tiny_bookshop_by_the_station")}</p>
@@ -177,14 +177,18 @@ export function FirstRunGuide({
         >
           {current.title}
         </h1>
-        <p className={styles.body}>{current.body}</p>
+        <p className={styles.body}>
+          {viewer && step === 0 ? t("firstrunguide.viewer") : current.body}
+        </p>
         <figure className={styles.example}>
           <figcaption>{t("firstrunguide.example")}</figcaption>
           <div>{current.example}</div>
         </figure>
-        <p className={styles.hint}>
-          {typeof current.hint === "function" ? current.hint() : current.hint}
-        </p>
+        {typeof current.hint === "function" ? (
+          !viewer && <p className={styles.shortcut}>{current.hint()}</p>
+        ) : (
+          <p className={styles.hint}>{current.hint}</p>
+        )}
         {viewer && step === topics.length - 1 && (
           <p className={styles.hint}>{t("firstrunguide.viewer")}</p>
         )}

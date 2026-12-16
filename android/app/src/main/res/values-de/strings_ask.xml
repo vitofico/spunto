@@ -25,8 +25,8 @@
     <string name="settings_reviews_note_changes">Erfordert deine ausdrückliche Bestätigung zum Erstellen, Bearbeiten und Rückgängigmachen von Notizänderungen</string>
     <string name="core_ask_message">Deine Nachricht</string>
     <string name="core_ask_message_hint">Stelle eine Frage, entwirf eine Notiz oder beschreibe eine Änderung. Prüfe jede Änderung vor dem Speichern.</string>
-    <string name="core_ask_message_placeholder">Frage zu deinen Notizen oder beschreibe, was du erstellen oder ändern möchtest…</string>
-    <string name="core_ask_followup_placeholder">Stelle eine Folgefrage oder beschreibe eine weitere Änderung…</string>
+    <string name="core_ask_message_placeholder">Fragen, Notiz erstellen oder ändern…</string>
+    <string name="core_ask_followup_placeholder">Nachfrage stellen…</string>
     <string name="core_ask_send_message">Senden</string>
     <string name="core_ask_starters">Probiere eine Nachricht</string>
     <string name="core_ask_start_question">Eine Frage stellen</string>

@@ -37,7 +37,7 @@ export function LegalDocument({
     : [];
   const count = matches.length;
   return (
-    <details>
+    <details className={styles.formDetails}>
       <summary>{title}</summary>
       <label className={styles.formField}>
         {t("uxsettings.find_document")} · {title}
@@ -126,7 +126,7 @@ export default function About() {
       <LegalDocument title="AGPL-3.0-only" text={license} />
       <LegalDocument title={t("about.privacy")} text={privacy} />
       <h2>{t("about.notices")}</h2>
-      <ul>
+      <ul className={styles.notices}>
         {import.meta.env.PROD && (
           <li>
             <a href="/third-party-notices.txt">{t("about.notices")}</a>

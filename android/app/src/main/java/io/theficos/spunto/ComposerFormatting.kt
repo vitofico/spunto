@@ -2,6 +2,11 @@ package io.theficos.spunto
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.ScrollState
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -96,7 +101,8 @@ internal fun FormatPanel(value: TextFieldValue, maxHeight: Dp, enabled: Boolean,
     val words = remember(source) { Regex("""\S+""").findAll(source).count() }
     val hasTask = remember(value) { value.formatEdit(FormatMark.Toggle).text != value.text }
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.medium) {
-        Column(Modifier.fillMaxWidth().heightIn(max=maxHeight).verticalScroll(rememberScrollState()).padding(horizontal=10.dp)) {
+        val scroll = rememberScrollState()
+        Column(Modifier.fillMaxWidth().heightIn(max=maxHeight).toolScrollIndicator(scroll, horizontal=false).verticalScroll(scroll).padding(horizontal=10.dp)) {
             Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
                 val scope = stringResource(if(value.selection.collapsed) R.string.fmt_draft else R.string.fmt_selection)
                 Text(scope+" · "+stringResource(R.string.fmt_chars)+": "+source.codePointCount(0,source.length)+" · "+stringResource(R.string.fmt_words)+": "+words,
@@ -109,5 +115,27 @@ internal fun FormatPanel(value: TextFieldValue, maxHeight: Dp, enabled: Boolean,
                 }
             }
         }
+    }
+}
+
+/** A persistent position cue when more tools are out of view. Leave the touch targets intact. */
+@Composable
+internal fun Modifier.toolScrollIndicator(scroll: ScrollState, horizontal: Boolean): Modifier {
+    val ink = MaterialTheme.colorScheme.onSurfaceVariant
+    return drawWithContent {
+        drawContent()
+        val limit = scroll.maxValue
+        if (limit <= 0 || limit == Int.MAX_VALUE) return@drawWithContent
+        val span = if (horizontal) size.width else size.height
+        val length = span * span / (span + limit)
+        val fraction = scroll.value.toFloat() / limit
+        val rtl = layoutDirection == LayoutDirection.Rtl
+        val start = (span - length) * (if (horizontal && rtl) 1f - fraction else fraction)
+        val thickness = 2.dp.toPx()
+        val edge = if (rtl) 0f else size.width - thickness
+        drawRect(ink, if (horizontal) Offset(0f, size.height - thickness) else Offset(edge, 0f),
+            if (horizontal) Size(span, thickness) else Size(thickness, span), alpha = .12f)
+        drawRect(ink, if (horizontal) Offset(start, size.height - thickness) else Offset(edge, start),
+            if (horizontal) Size(length, thickness) else Size(thickness, length), alpha = .55f)
     }
 }

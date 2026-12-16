@@ -29,4 +29,5 @@
  <string name="local_library_failed">Le transfert a échoué. Vérifiez que la bibliothèque est non associée, les médias disponibles et l’archive valide. Les notes existantes sont conservées.</string>
  <string name="local_library_empty_required">La restauration nécessite une bibliothèque vide sans compte ni serveur associé.</string>
  <string name="shared_note_browser">Notes partagées dans le navigateur</string>
+ <string name="search_shown">Résultats affichés · %1$d</string>
 </resources>

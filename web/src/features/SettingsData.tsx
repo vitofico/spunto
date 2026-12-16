@@ -52,7 +52,7 @@ export function Data() {
       <p className="muted">
         {t("settingsdata.all_your_notes_as_markdown_their_metadata_and")}
       </p>
-      <label>
+      <label className={styles.row}>
         <input
           type="checkbox"
           checked={exclude}
@@ -66,21 +66,23 @@ export function Data() {
       </label>
       {exclude && <p className="muted">{t("transfer.quotes")}</p>}
       {report && <p role="status">{report}</p>}
-      <button
-        className="primary"
-        disabled={download.busy}
-        onClick={() => void download.start()}
-      >
-        {t("settingsdata.export_notes")}
-      </button>
-      {download.canStream && (
+      <div className={styles.row}>
         <button
+          className="primary"
           disabled={download.busy}
-          onClick={() => void download.start(true)}
+          onClick={() => void download.start()}
         >
-          {t("transfer.direct")}
+          {t("settingsdata.export_notes")}
         </button>
-      )}
+        {download.canStream && (
+          <button
+            disabled={download.busy}
+            onClick={() => void download.start(true)}
+          >
+            {t("transfer.direct")}
+          </button>
+        )}
+      </div>
       {download.progress}
       <h2 id="import-notes">{t("markdownimport.import_markdown")}</h2>
       {importer?.state === "enabled" ? (

@@ -23,7 +23,6 @@ import {
   useWorkspaceRole,
 } from "../lib";
 import type { LabelImpact } from "../lib/labelImpact";
-import { formatShortcut } from "../lib/platform";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
 import { supportsDecisionCapture } from "../features/decisionJournalData";
 import { activePlugins, ReviewLine, DailySlip } from "../features/Slots";
@@ -532,7 +531,6 @@ export default function Timeline({
                 suggested
                   ? "timeline.empty_help_suggestions"
                   : "timeline.empty_help",
-                { shortcut: formatShortcut("mod+enter") },
               )}
             </p>
           </Empty>

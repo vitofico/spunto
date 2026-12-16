@@ -789,7 +789,8 @@ internal fun languageName(context:Context,tag:String):String {
 @Composable internal fun ComposerToolbar(leading:(@Composable ()->Unit)?=null,tools:@Composable RowScope.()->Unit,save:@Composable ()->Unit) {
  Row(Modifier.fillMaxWidth().padding(start=SpuntoSpacing.s4,end=SpuntoSpacing.s8,bottom=SpuntoSpacing.s8),horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8),verticalAlignment=Alignment.CenterVertically) {
   leading?.invoke()
-  Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,content=tools)
+  val scroll=rememberScrollState()
+  Row(Modifier.weight(1f).toolScrollIndicator(scroll,horizontal=true).horizontalScroll(scroll),verticalAlignment=Alignment.CenterVertically,content=tools)
   save()
  }
 }

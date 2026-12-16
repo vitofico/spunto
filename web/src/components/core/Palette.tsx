@@ -202,7 +202,8 @@ export function Palette({
             aria-controls={result ? undefined : "palette-options"}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("palette.search_notes_labels_and_actions")}
+            placeholder={t("app.search_and_commands")}
+            title={t("palette.search_notes_labels_and_actions")}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (result) return;

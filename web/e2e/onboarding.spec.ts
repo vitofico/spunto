@@ -70,6 +70,21 @@ async function fixture(
   return requests;
 }
 
+test("first entry keeps app shortcuts out of the guide", async ({ page }) => {
+  const requests = await fixture(page);
+  await page.goto("/");
+  await expect(
+    page.getByRole("heading", { name: "Catch a thought." }),
+  ).toBeFocused();
+  // Slash can focus Firefox Quick Find. Send it last and test Tab in a fresh page.
+  for (const key of ["n", "Control+k", "?", "g", "s", "/"])
+    await page.keyboard.press(key);
+  await expect(guide(page)).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(requests.filter(({ method }) => method !== "GET")).toEqual([]);
+});
+
 test("first entry gates capture; keyboard navigation and Skip persist on reload", async ({
   page,
   browserName,
@@ -83,16 +98,13 @@ test("first entry gates capture; keyboard navigation and Skip persist on reload"
   await expect(page.getByLabel("New note")).toHaveCount(0);
   await expect(page.getByRole("main")).toHaveCount(1);
   expect(requests.some(({ path }) => path.endsWith("/notes"))).toBe(false);
-  for (const key of ["n", "/", "Control+k", "?", "g", "s"])
-    await page.keyboard.press(key);
-  await expect(guide(page)).toBeVisible();
-  await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.evaluate(() =>
     window.dispatchEvent(
       new CustomEvent("spunto:command-result", { detail: "Synthetic result" }),
     ),
   );
+  await expect(guide(page)).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   // Safari's default Tab skips buttons; Option+Tab reaches them.
   await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
   await expect(

@@ -228,9 +228,23 @@ async def test_schema_400_fallback_requires_valid_output_and_expires(
         await fresh.close()
 
 
-async def test_provider_error_is_safe_and_pauses_shared_profile(fixture_gateway):
+@pytest.mark.parametrize("mode", ["router_length", "max_tokens"])
+async def test_truncation_does_not_retry_or_pause_shared_profile(fixture_gateway, mode):
     gateway, fake = fixture_gateway
-    fake.modes.append("500")
+    fake.modes.append(mode)
+    with pytest.raises(AIError, match="ai_output_truncated") as failure:
+        await gateway.chat(Probe, "synthetic")
+    assert failure.value.category == "validation"
+    assert failure.value.retry_after is None
+    assert "private fixture" not in failure.value.detail
+    assert len(fake.requests) == 1
+    assert (await gateway.chat(Probe, "next")).ok
+
+
+@pytest.mark.parametrize("mode", ["500", "router_invalid"])
+async def test_provider_error_is_safe_and_pauses_shared_profile(fixture_gateway, mode):
+    gateway, fake = fixture_gateway
+    fake.modes.append(mode)
     with pytest.raises(AIError) as exc:
         await gateway.chat(Probe, "fixture secret note")
     assert str(exc.value) == "ai_provider_http_error"
@@ -242,11 +256,15 @@ async def test_provider_error_is_safe_and_pauses_shared_profile(fixture_gateway)
 
 async def test_timeout_bounds_slow_calls(store, profile):
     profile = profile.model_copy(update={"timeout_s": 0.01})
-    fake = FakeProvider(modes=["slow"])
+    fake = FakeProvider(modes=["slow", "slow"])
     gateway = Gateway(store, settings_for(profile), transport=httpx.ASGITransport(fake.app))
     try:
-        with pytest.raises(AIError, match="ai_provider_timeout"):
-            await gateway.chat(Probe, "check")
+        for expected in (30, 60):
+            with pytest.raises(AIError, match="ai_provider_timeout") as failure:
+                await gateway.chat(Probe, "check")
+            delay = failure.value.retry_after
+            assert delay is not None and expected - 1 < delay <= expected
+            gateway.queues[profile.name].paused_until = 0
     finally:
         await gateway.close()
 
@@ -275,9 +293,9 @@ async def test_native_anthropic_sdk_recorded_responses_and_effort(store):
         assert outbound["output_config"]["format"]["type"] == "json_schema"
         assert outbound["output_config"]["effort"] == "low"
         assert "tools" not in outbound
-        for stop in ["refusal", "max_tokens"]:
+        for stop, code in [("refusal", "ai_answer_refused"), ("max_tokens", "ai_output_truncated")]:
             fake.modes.append(stop)
-            with pytest.raises(AIError, match="ai_answer_refused"):
+            with pytest.raises(AIError, match=code):
                 await gateway.chat(Probe, "check")
         fake.requests.clear()
         fake.modes.append("400")

@@ -24,6 +24,10 @@ class AIError(Exception):
             return "AI models changed while this action was running. Run it again."
         if self.code == "ai_capability_unbound":
             return "Choose a model for this capability in Settings → AI."
+        if self.code == "ai_output_truncated":
+            return (
+                "The AI response was cut short. Try a shorter passage or request a shorter answer."
+            )
         if self.code == "ai_profile_paused":
             return "The AI provider is recovering from an outage. Wait briefly and try again."
         if self.code == "ai_provider_timeout":

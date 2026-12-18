@@ -1,4 +1,7 @@
 {
+  "The AI response was cut short. Try a shorter passage or request a shorter answer.": "La réponse de l’IA a été tronquée. Essayez un passage plus court ou demandez une réponse plus concise.",
+  "AI timed out. Try again in {seconds} s or choose a faster model in Settings → AI.": "Le délai de réponse de l’IA est dépassé. Réessayez dans {seconds} s ou choisissez un modèle plus rapide dans Réglages → IA.",
+  "AI is temporarily unavailable. Try again in {seconds} s.": "Le service d’IA est temporairement indisponible. Réessayez dans {seconds} s.",
   "This model now uses an external provider. Choose a model in a new conversation.": "Ce modèle utilise désormais un fournisseur externe. Choisissez un modèle dans une nouvelle conversation.",
   "This model is unavailable. Choose another model in a new conversation.": "Ce modèle est indisponible. Choisissez-en un autre dans une nouvelle conversation.",
   "A source changed while drafting. Try again or continue manually.": "Une source a changé pendant la rédaction. Réessayez ou continuez manuellement.",

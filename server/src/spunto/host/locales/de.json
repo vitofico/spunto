@@ -1,4 +1,7 @@
 {
+  "The AI response was cut short. Try a shorter passage or request a shorter answer.": "Die KI-Antwort wurde abgeschnitten. Versuche es mit einem kürzeren Text oder bitte um eine kürzere Antwort.",
+  "AI timed out. Try again in {seconds} s or choose a faster model in Settings → AI.": "Die KI hat nicht rechtzeitig geantwortet. Versuche es in {seconds} s erneut oder wähle unter Einstellungen → KI ein schnelleres Modell.",
+  "AI is temporarily unavailable. Try again in {seconds} s.": "Der KI-Dienst ist vorübergehend nicht verfügbar. Versuche es in {seconds} s erneut.",
   "This model now uses an external provider. Choose a model in a new conversation.": "Dieses Modell nutzt jetzt einen externen Anbieter. Wähle in einem neuen Gespräch ein Modell aus.",
   "This model is unavailable. Choose another model in a new conversation.": "Dieses Modell ist nicht verfügbar. Wähle in einem neuen Gespräch ein anderes Modell aus.",
   "A source changed while drafting. Try again or continue manually.": "Eine Quelle hat sich beim Entwerfen geändert. Versuche es erneut oder fahre manuell fort.",

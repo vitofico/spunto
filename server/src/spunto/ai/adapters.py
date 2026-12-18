@@ -88,6 +88,19 @@ class OpenAI:
         except httpx.HTTPError, TimeoutError:
             raise AIError("provider", "ai_provider_unreachable") from None
         if not response.is_success:
+            # A managed router can reject truncated structured output with a 502.
+            # Only inspect the machine fields. The payload can include raw note text.
+            if path == "/chat/completions" and response.status_code == 502:
+                try:
+                    payload = response.json()
+                except ValueError, RecursionError:
+                    payload = None
+                if isinstance(payload, dict) and isinstance(error := payload.get("error"), dict):
+                    if (
+                        error.get("code") == "invalid_output"
+                        and error.get("finish_reason") == "length"
+                    ):
+                        raise AIError("validation", "ai_output_truncated")
             raise AIError("provider", "ai_provider_http_error", status=response.status_code)
         try:
             result = response.json()
@@ -165,6 +178,8 @@ class OpenAI:
         )
         try:
             choice = result["choices"][0]
+            if choice.get("finish_reason") == "length":
+                raise AIError("validation", "ai_output_truncated")
             if choice.get("finish_reason") != "stop" or choice["message"].get("refusal"):
                 raise AIError("refused", "ai_answer_refused")
             return choice["message"]["content"]
@@ -269,7 +284,9 @@ class Anthropic:
                 "provider", "ai_provider_http_error", status=getattr(exc, "status_code", None)
             ) from None
         used(response.usage.input_tokens, response.usage.output_tokens)
-        if response.stop_reason in {"refusal", "max_tokens"} or response.stop_reason != "end_turn":
+        if response.stop_reason == "max_tokens":
+            raise AIError("validation", "ai_output_truncated")
+        if response.stop_reason != "end_turn":
             raise AIError("refused", "ai_answer_refused")
         if response.parsed_output is None:
             raise AIError("validation", "ai_invalid_output")

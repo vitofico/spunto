@@ -254,7 +254,11 @@ class Gateway:
             if current():
                 queue.pause()
             await self._count(plugin_id, capability, "provider_error", usage)
-            raise AIError("provider", "ai_provider_timeout", retry_after=30) from None
+            raise AIError(
+                "provider",
+                "ai_provider_timeout",
+                retry_after=max(0, queue.paused_until - queue.clock()),
+            ) from None
         except AIError as exc:
             if exc.category == "provider":
                 if current() and p.name in self.queues:
@@ -537,7 +541,8 @@ class Gateway:
                             fallback = True
                             quirk = {"mode": "json_object", "schema_prompt": True}
                             continue
-                        if exc.category != "validation":
+                        # A schema repair cannot increase the output budget.
+                        if exc.category != "validation" or exc.code == "ai_output_truncated":
                             raise
                         invalid.add("provider_response")
                     except (ValidationError, ValueError, TypeError) as exc:

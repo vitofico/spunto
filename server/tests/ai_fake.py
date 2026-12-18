@@ -109,6 +109,17 @@ class FakeProvider:
             )
         if mode in {"400", "500", "401", "404"}:
             return JSONResponse({"error": "fixture provider body must never escape"}, int(mode))
+        if mode in {"router_length", "router_invalid"}:
+            return JSONResponse(
+                {
+                    "error": {
+                        "code": "invalid_output",
+                        "finish_reason": "length" if mode == "router_length" else "stop",
+                        "raw_output": "private fixture",
+                    }
+                },
+                502,
+            )
         if self.on_chat:
             await self.on_chat()
         return {

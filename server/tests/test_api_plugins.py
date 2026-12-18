@@ -23,7 +23,7 @@ ORIGIN = {"Origin": PUBLIC_URL}
     ("failure", "status", "code", "guidance"),
     [
         (
-            AIError("provider", "ai_provider_http_error", status=401),
+            AIError("provider", "ai_provider_http_error", status=401, retry_after=30),
             503,
             "ai_provider_http_error",
             "credentials",
@@ -53,6 +53,26 @@ async def test_plugin_ai_failures_include_safe_actionable_guidance(failure, stat
     assert error.value.status == status
     assert error.value.code == code
     assert guidance in error.value.detail
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        AIError("unavailable", "ai_profile_paused", retry_after=41.1),
+        AIError("provider", "ai_provider_http_error", status=502, retry_after=41.1),
+        AIError("provider", "ai_provider_unreachable", retry_after=41.1),
+        AIError("provider", "ai_provider_timeout", retry_after=41.1),
+    ],
+)
+async def test_plugin_ai_retry_matches_profile_pause(failure):
+    async def fail():
+        raise failure
+
+    with plugins.use_language("it"), pytest.raises(Problem) as error:
+        await plugins._call(fail())
+    assert error.value.status == 503
+    assert error.value.headers == {"Retry-After": "42"}
+    assert "Riprova tra 42 s" in error.value.detail
 
 
 @pytest.fixture

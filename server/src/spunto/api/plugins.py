@@ -102,7 +102,25 @@ async def _call(awaitable):
         if error.code == "ai_source_changed":
             raise Problem(409, error.code, tr(error.detail)) from None
         status = {"validation": 422, "refused": 403}.get(error.category, 503)
-        raise Problem(status, error.code, tr(error.detail)) from None
+        detail = tr(error.detail)
+        headers = None
+        if status == 503 and error.retry_after:
+            seconds = max(1, math.ceil(error.retry_after))
+            headers = {"Retry-After": str(seconds)}
+            if error.code in {"ai_profile_paused", "ai_provider_unreachable"} or (
+                error.code == "ai_provider_http_error"
+                and (error.status is None or error.status == 408 or error.status >= 500)
+            ):
+                detail = tr(
+                    "AI is temporarily unavailable. Try again in {seconds} s.", seconds=seconds
+                )
+            elif error.code == "ai_provider_timeout":
+                detail = tr(
+                    "AI timed out. Try again in {seconds} s or choose a faster model "
+                    "in Settings → AI.",
+                    seconds=seconds,
+                )
+        raise Problem(status, error.code, detail, headers) from None
     except VectorUnavailable:
         raise Problem(
             503,

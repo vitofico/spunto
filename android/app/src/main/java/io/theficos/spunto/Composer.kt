@@ -755,7 +755,8 @@ import kotlinx.coroutines.flow.flowOf
   }
  } else {
   Column(modifier,verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
-   Surface(shape=if(compact) RoundedCornerShape(12.dp) else MaterialTheme.shapes.large,
+   // The unboxed note has no inset between the glyphs and the surface clip.
+   Surface(shape=when {compact -> RoundedCornerShape(12.dp);boxed -> MaterialTheme.shapes.large;else -> RectangleShape},
     color=if(boxed) MaterialTheme.colorScheme.surfaceContainer else Color.Transparent,
     border=if(boxed) BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant) else null) {
     Column(Modifier.fillMaxWidth().padding(if(compact) 12.dp else if(boxed) SpuntoSpacing.s16 else 0.dp),

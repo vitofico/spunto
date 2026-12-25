@@ -7,13 +7,29 @@ import json
 import re
 from pathlib import Path
 
-VERSION = re.compile(r"[0-9]{4}\.(?:0[1-9]|1[0-2])\.(?:0|[1-9][0-9]*)")
+DAILY = re.compile(r"[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[1-9][0-9]*")
+LEGACY = re.compile(r"[0-9]{4}\.(?:0[1-9]|1[0-2])\.(?:0|[1-9][0-9]*)")
 IMAGE = "ghcr.io/vitofico/spunto-server"
 PLATFORMS = {"linux/amd64", "linux/arm64"}
 
 
 class ReleaseError(ValueError):
     pass
+
+
+def version_key(tag):
+    # In the transition month even the highest legacy counter predates day 1.
+    if LEGACY.fullmatch(tag):
+        year, month, micro = map(int, tag.split("."))
+        return year, month, 0, micro
+    if DAILY.fullmatch(tag):
+        year, month, day, run = map(int, tag.split("."))
+        try:
+            datetime.date(year, month, day)
+        except ValueError:
+            return None
+        return year, month, day, run
+    return None
 
 
 def pages(value):
@@ -32,9 +48,8 @@ def pick(date_text, refs, packages):
     date = datetime.date.fromisoformat(date_text)
     if date.isoformat() != date_text:
         raise ReleaseError("Use a canonical YYYY-MM-DD release date.")
-    month = date.strftime("%Y.%m")
-    # Preserve the version of the original private October release.
-    micros = [0] if month == "2026.10" else [-1]
+    day = date_text.replace("-", ".")
+    highest = 0
     tags = []
     for ref in pages(refs):
         if not isinstance(ref.get("ref"), str):
@@ -47,14 +62,14 @@ def pick(date_text, refs, packages):
             raise ReleaseError("Malformed container tag inventory.")
         tags.extend(values)
     for tag in tags:
-        if VERSION.fullmatch(tag) and tag.startswith(month + "."):
-            micros.append(int(tag.rsplit(".", 1)[1]))
-    return f"{month}.{max(micros) + 1}"
+        if tag.startswith(day + ".") and DAILY.fullmatch(tag):
+            highest = max(highest, int(tag.rsplit(".", 1)[1]))
+    return f"{day}.{highest + 1}"
 
 
 def verify(manifest, configs, version, source):
-    if not VERSION.fullmatch(version) or not re.fullmatch(r"[0-9a-f]{40}", source):
-        raise ReleaseError("Require a monthly CalVer and full source commit.")
+    if version_key(version) is None or not re.fullmatch(r"[0-9a-f]{40}", source):
+        raise ReleaseError("Require a server CalVer and full source commit.")
     digest = manifest.get("digest", "")
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
         raise ReleaseError("Published image must have a SHA-256 index digest.")
@@ -92,11 +107,11 @@ def newest(refs):
         if not isinstance(ref.get("ref"), str):
             raise ReleaseError("Malformed Git tag inventory.")
         tag = ref["ref"].removeprefix("refs/tags/")
-        if VERSION.fullmatch(tag):
+        if version_key(tag) is not None:
             versions.append(tag)
     if not versions:
         raise ReleaseError("No published server tag exists.")
-    return max(versions, key=lambda tag: tuple(map(int, tag.split("."))))
+    return max(versions, key=version_key)
 
 
 def main():
@@ -106,6 +121,8 @@ def main():
     allocate.add_argument("--date", required=True)
     allocate.add_argument("--git-refs", required=True, type=Path)
     allocate.add_argument("--package-versions", required=True, type=Path)
+    validate = commands.add_parser("validate")
+    validate.add_argument("--version", required=True)
     check = commands.add_parser("verify")
     check.add_argument("--manifest", required=True, type=Path)
     check.add_argument("--configs", required=True, type=Path)
@@ -124,6 +141,9 @@ def main():
                     json.loads(args.package_versions.read_text()),
                 )
             )
+        elif args.command == "validate":
+            if version_key(args.version) is None:
+                raise ReleaseError("Use an existing server CalVer tag.")
         elif args.command == "newest":
             print(newest(json.loads(args.git_refs.read_text())))
         else:

@@ -23,13 +23,13 @@ Core retention and backups use the same sleeping, persistent worker as plugins. 
 
 ## Published container images
 
-The public core includes both the server and web app, including optional PostgreSQL accounts and collaboration. It can be [built from source](#build-and-start) without access to any other repository. Check [Releases](https://github.com/vitofico/spunto/releases) and [Core Packages](https://github.com/vitofico/spunto/pkgs/container/spunto-server) for available prebuilt core images. Android APKs use their own daily CalVer; server images use monthly `YYYY.MM.MICRO` versions.
+The public core includes both the server and web app, including optional PostgreSQL accounts and collaboration. It can be [built from source](#build-and-start) without access to any other repository. Check [Releases](https://github.com/vitofico/spunto/releases) and [Core Packages](https://github.com/vitofico/spunto/pkgs/container/spunto-server) for available prebuilt core images. Android APKs and server images use `YYYY.MM.DD.RUN` with independent counters starting at 1 each UTC day.
 
 Public core releases use the `spunto-server` package. Source builds remain available if a suitable prebuilt image has not yet been published.
 
 ```sh
 # Choose a version present in a server release:
-docker pull ghcr.io/vitofico/spunto-server:YYYY.MM.MICRO
+docker pull ghcr.io/vitofico/spunto-server:YYYY.MM.DD.RUN
 # Pin the immutable digest recorded in that release for deployment:
 docker pull ghcr.io/vitofico/spunto-server@sha256:DIGEST_FROM_THE_RELEASE
 ```

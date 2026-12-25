@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing YYYY.MM.MICRO tag to repair"
+        description: "Existing YYYY.MM.DD.RUN or legacy YYYY.MM.MICRO tag to repair"
         required: true
         type: string
 
@@ -44,16 +44,12 @@ jobs:
           ref: ${{ github.workflow_sha }}
           path: .release-tools
           sparse-checkout: scripts
-      - name: Require an existing monthly tag at the checked-out source
+      - name: Require an existing server tag at the checked-out source
         id: source
         env:
           TAG: ${{ inputs.tag }}
         run: |
-          python3 - "$TAG" <<'PY'
-          import re, sys
-          if not re.fullmatch(r"[0-9]{4}\.(?:0[1-9]|1[0-2])\.(?:0|[1-9][0-9]*)", sys.argv[1]):
-              raise SystemExit("Use an existing server CalVer tag.")
-          PY
+          python3 .release-tools/scripts/server-release.py validate --version "$TAG"
           source=$(git rev-parse "refs/tags/$TAG^{commit}")
           test "$source" = "$(git rev-parse HEAD)"
           echo "sha=$source" >> "$GITHUB_OUTPUT"
@@ -83,7 +79,7 @@ jobs:
           # Compare existing bytes before any stable-tag update. Recovery keeps
           # existing release metadata and never changes GitHub's Latest badge.
           python3 .release-tools/scripts/publish-release.py --repo "$GITHUB_REPOSITORY" \
-            --tag "$TAG" --title "$TAG" --latest false --asset server-release.json
+            --tag "$TAG" --title "Server $TAG" --latest false --asset server-release.json
       - name: Restore stable only for the newest published server tag
         env:
           GH_TOKEN: ${{ github.token }}

@@ -66,23 +66,28 @@ def validate_inputs(repo, base, server_tag, android_tag):
         raise PromotionError("Use an explicit owner/repository.")
     if not re.fullmatch(r"[0-9a-f]{40}", base):
         raise PromotionError("The tested base must be a full commit SHA.")
-    if not re.fullmatch(r"[0-9]{4}\.(?:0[1-9]|1[0-2])\.(?:0|[1-9][0-9]*)", server_tag):
-        raise PromotionError("Use a YYYY.MM.MICRO server tag.")
+    daily_version(server_tag)
     if android_tag is not None:
         android_version(android_tag)
 
 
 def android_version(tag):
+    if not tag.startswith("android/"):
+        raise PromotionError("Use an android/YYYY.MM.DD.RUN tag.")
+    return daily_version(tag.removeprefix("android/"))
+
+
+def daily_version(tag):
     match = re.fullmatch(
-        r"android/([0-9]{4})\.([0-9]{2})\.([0-9]{2})\.([1-9][0-9]*)", tag
+        r"([0-9]{4})\.([0-9]{2})\.([0-9]{2})\.([1-9][0-9]*)", tag
     )
     if not match:
-        raise PromotionError("Use an android/YYYY.MM.DD.RUN tag.")
+        raise PromotionError("Use a YYYY.MM.DD.RUN version.")
     version = tuple(map(int, match.groups()))
     try:
         datetime.date(*version[:3])
     except ValueError:
-        raise PromotionError("The Android tag must contain a valid date.") from None
+        raise PromotionError("The release tag must contain a valid date.") from None
     return version
 
 

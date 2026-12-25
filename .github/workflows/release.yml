@@ -241,9 +241,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TIMESTAMP: ${{ needs.plan.outputs.timestamp }}
         run: |
-          date=$(printf '%s' "$RELEASE_TIMESTAMP" | cut -c1-10)
-          month=$(printf '%s' "$date" | cut -c1-7 | tr '-' '.')
-          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$month." > "$RUNNER_TEMP/git-tags.json"
+          date=$(date -u -d "$RELEASE_TIMESTAMP" +%F)
+          day=$(printf '%s' "$date" | tr '-' '.')
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$day." > "$RUNNER_TEMP/git-tags.json"
           gh api --paginate --slurp "users/$GITHUB_REPOSITORY_OWNER/packages/container/spunto-server/versions?per_page=100" > "$RUNNER_TEMP/image-tags.json"
           version=$(python3 scripts/server-release.py pick --date "$date" --git-refs "$RUNNER_TEMP/git-tags.json" --package-versions "$RUNNER_TEMP/image-tags.json")
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -407,7 +407,7 @@ jobs:
           IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
         run: |
           docker buildx imagetools create --tag "$IMAGE:stable" "$IMAGE@$IMAGE_DIGEST"
-          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$VERSION" --latest=false --generate-notes --notes "Image: $IMAGE:$VERSION (linux/amd64 and linux/arm64). Verified index: $IMAGE@$IMAGE_DIGEST."
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Server $VERSION" --latest=false --generate-notes --notes "Image: $IMAGE:$VERSION (linux/amd64 and linux/arm64). Verified index: $IMAGE@$IMAGE_DIGEST."
           gh release upload "$VERSION" --repo "$GITHUB_REPOSITORY" server-release.json
       - name: Publish immutable Android assets
         if: steps.promote.outputs.published == 'true' && needs.plan.outputs.publish_android == 'true'

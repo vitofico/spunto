@@ -23,7 +23,7 @@ class DistributionConfigTest(unittest.TestCase):
         title = re.compile(settings["filterReleaseTitlesByRegEx"])
         apk = re.compile(settings["apkFilterRegEx"])
         self.assertIsNotNone(title.fullmatch("2026.10.15.6"))
-        for excluded in ("2026.10.0", "Spunto Debug", "2026.10.15.6-debug"):
+        for excluded in ("2026.10.0", "Server 2026.10.15.6", "Spunto Debug", "2026.10.15.6-debug"):
             self.assertIsNone(title.fullmatch(excluded))
         names = [
             "spunto-2026.10.15.6.apk",

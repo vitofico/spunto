@@ -31,11 +31,13 @@ jobs:
     permissions:
       contents: read
       actions: write
+      packages: read
     outputs:
       ready: ${{ steps.plan.outputs.ready }}
       source: ${{ steps.plan.outputs.source }}
       tree: ${{ steps.plan.outputs.tree }}
-      date: ${{ steps.plan.outputs.date }}
+      android_version: ${{ steps.plan.outputs.android_version }}
+      version: ${{ steps.plan.outputs.version }}
       timestamp: ${{ steps.plan.outputs.timestamp }}
       publish_android: ${{ steps.plan.outputs.publish_android }}
     steps:
@@ -78,15 +80,17 @@ jobs:
           fi
           timestamp=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
           date=$(python3 -c 'import datetime,sys; print(datetime.datetime.fromisoformat(sys.argv[1]).astimezone(datetime.UTC).date())' "$timestamp")
-          android_date=
-          if [[ "$PUBLISH_ANDROID" == true ]]; then android_date=$date; fi
-          tree=$(bash scripts/release-source.sh "$android_date")
+          version=$(bash scripts/plan-release-version.sh "$date")
+          android_version=
+          if [[ "$PUBLISH_ANDROID" == true ]]; then android_version=$version; fi
+          tree=$(bash scripts/release-source.sh "$android_version")
           python3 -m unittest discover -s scripts/tests -p 'test_*.py'
           {
             echo 'ready=true'
             echo "source=$source"
             echo "tree=$tree"
-            echo "date=$android_date"
+            echo "android_version=$android_version"
+            echo "version=$version"
             echo "timestamp=$timestamp"
             echo "publish_android=$PUBLISH_ANDROID"
           } >> "$GITHUB_OUTPUT"
@@ -97,7 +101,7 @@ jobs:
     uses: ./.github/workflows/server.yml
     with:
       release_source: ${{ needs.plan.outputs.source }}
-      release_date: ${{ needs.plan.outputs.date }}
+      release_android_version: ${{ needs.plan.outputs.android_version }}
       release_tree: ${{ needs.plan.outputs.tree }}
 
   android-checks:
@@ -106,7 +110,7 @@ jobs:
     uses: ./.github/workflows/android.yml
     with:
       release_source: ${{ needs.plan.outputs.source }}
-      release_date: ${{ needs.plan.outputs.date }}
+      release_android_version: ${{ needs.plan.outputs.android_version }}
       release_tree: ${{ needs.plan.outputs.tree }}
 
   security-checks:
@@ -115,7 +119,7 @@ jobs:
     uses: ./.github/workflows/security.yml
     with:
       release_source: ${{ needs.plan.outputs.source }}
-      release_date: ${{ needs.plan.outputs.date }}
+      release_android_version: ${{ needs.plan.outputs.android_version }}
       release_tree: ${{ needs.plan.outputs.tree }}
 
   # Two independent, unsigned builds of the planned tree. Only release can
@@ -139,9 +143,9 @@ jobs:
           ref: ${{ needs.plan.outputs.source }}
       - name: Verify the planned release source
         env:
-          RELEASE_DATE: ${{ needs.plan.outputs.date }}
+          RELEASE_ANDROID_VERSION: ${{ needs.plan.outputs.android_version }}
           RELEASE_TREE: ${{ needs.plan.outputs.tree }}
-        run: bash "$GITHUB_WORKSPACE/scripts/release-source.sh" "$RELEASE_DATE" "$RELEASE_TREE"
+        run: bash "$GITHUB_WORKSPACE/scripts/release-source.sh" "$RELEASE_ANDROID_VERSION" "$RELEASE_TREE"
       - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
         with:
           distribution: temurin
@@ -209,18 +213,31 @@ jobs:
               exit 1
             fi
           fi
+      - name: Require the planned version to remain available
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          date=${VERSION%.*}
+          available=$(bash scripts/plan-release-version.sh "${date//./-}")
+          if [[ "$VERSION" != "$available" ]]; then
+            echo "::error::Release inventory changed. Run all jobs again to plan a new version."
+            exit 1
+          fi
       - name: Commit exactly the validated versioned tree
         id: source
         env:
-          RELEASE_DATE: ${{ needs.plan.outputs.date }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          RELEASE_ANDROID_VERSION: ${{ needs.plan.outputs.android_version }}
           RELEASE_TREE: ${{ needs.plan.outputs.tree }}
           PUBLISH_ANDROID: ${{ needs.plan.outputs.publish_android }}
           GIT_AUTHOR_DATE: ${{ needs.plan.outputs.timestamp }}
           GIT_COMMITTER_DATE: ${{ needs.plan.outputs.timestamp }}
         run: |
-          bash scripts/release-source.sh "$RELEASE_DATE" "$RELEASE_TREE"
+          bash scripts/release-source.sh "$RELEASE_ANDROID_VERSION" "$RELEASE_TREE"
           if [[ "$PUBLISH_ANDROID" == true ]]; then
             tag=$(python3 scripts/android-version.py | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag"])')
+            [[ "$tag" == "android/$VERSION" ]] || { echo "::error::Planned server and Android versions differ."; exit 1; }
             git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m ":bookmark: chore: release $tag"
           else
             # A real main update is required for Git's expected-head lease;
@@ -235,18 +252,6 @@ jobs:
           print(f"name={version['versionName']}")
           print(f"tag={version['tag']}")
           PY
-      - name: Allocate an unused immutable server version
-        id: version
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TIMESTAMP: ${{ needs.plan.outputs.timestamp }}
-        run: |
-          date=$(printf '%s' "$RELEASE_TIMESTAMP" | cut -c1-10)
-          month=$(printf '%s' "$date" | cut -c1-7 | tr '-' '.')
-          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$month." > "$RUNNER_TEMP/git-tags.json"
-          gh api --paginate --slurp "users/$GITHUB_REPOSITORY_OWNER/packages/container/spunto-server/versions?per_page=100" > "$RUNNER_TEMP/image-tags.json"
-          version=$(python3 scripts/server-release.py pick --date "$date" --git-refs "$RUNNER_TEMP/git-tags.json" --package-versions "$RUNNER_TEMP/image-tags.json")
-          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Refuse an existing Android tag
         if: needs.plan.outputs.publish_android == 'true'
         env:
@@ -342,10 +347,10 @@ jobs:
           platforms: linux/amd64,linux/arm64
           build-args: |
             REVISION=${{ steps.source.outputs.sha }}
-            VERSION=${{ steps.version.outputs.version }}
+            VERSION=${{ needs.plan.outputs.version }}
           push: true
           tags: |
-            ${{ env.IMAGE }}:${{ steps.version.outputs.version }}
+            ${{ env.IMAGE }}:${{ needs.plan.outputs.version }}
           cache-from: |
             type=gha,scope=server-amd64
             type=gha,scope=server-arm64
@@ -355,7 +360,7 @@ jobs:
       - name: Verify the index and source on both platforms
         env:
           IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.plan.outputs.version }}
           RELEASE_SOURCE: ${{ steps.source.outputs.sha }}
         run: |
           docker buildx imagetools inspect "$IMAGE@$IMAGE_DIGEST" --format '{{json .Manifest}}' > "$RUNNER_TEMP/image-manifest.json"
@@ -387,7 +392,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BASE_SOURCE: ${{ needs.plan.outputs.source }}
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.plan.outputs.version }}
           ANDROID_TAG: ${{ steps.source.outputs.tag }}
           PUBLISH_ANDROID: ${{ needs.plan.outputs.publish_android }}
         run: |
@@ -403,11 +408,11 @@ jobs:
         if: steps.promote.outputs.published == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.plan.outputs.version }}
           IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
         run: |
           docker buildx imagetools create --tag "$IMAGE:stable" "$IMAGE@$IMAGE_DIGEST"
-          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$VERSION" --latest=false --generate-notes --notes "Image: $IMAGE:$VERSION (linux/amd64 and linux/arm64). Verified index: $IMAGE@$IMAGE_DIGEST."
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Server $VERSION" --latest=false --generate-notes --notes "Image: $IMAGE:$VERSION (linux/amd64 and linux/arm64). Verified index: $IMAGE@$IMAGE_DIGEST."
           gh release upload "$VERSION" --repo "$GITHUB_REPOSITORY" server-release.json
       - name: Publish immutable Android assets
         if: steps.promote.outputs.published == 'true' && needs.plan.outputs.publish_android == 'true'

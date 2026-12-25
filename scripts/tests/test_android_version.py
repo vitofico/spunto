@@ -63,6 +63,15 @@ class AndroidVersionTest(unittest.TestCase):
             VERSION.advance(properties(), "2026-10-15"), properties("2026.10.15.6", "6")
         )
 
+    def test_skip_reserved_versions_but_advance_code_once(self):
+        self.assertEqual(
+            VERSION.advance(properties(), "2026-10-15", "2026.10.15.9"),
+            properties("2026.10.15.9", "6"),
+        )
+        for planned in ("2026.10.15.5", "2026.10.16.6", "2026.10.15.0"):
+            with self.subTest(planned=planned), self.assertRaises(ValueError):
+                VERSION.advance(properties(), "2026-10-15", planned)
+
     def test_new_day_resets_only_calver_sequence_and_crosses_year(self):
         result = VERSION.advance(properties("2026.12.31.19", "999"), "2027-01-01")
         self.assertEqual(result, properties("2027.01.01.1", "1000"))

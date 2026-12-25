@@ -2,10 +2,10 @@
 # Every validation job and the publisher must assemble the identical planned tree.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-release_date=${1-}
+android_version=${1-}
 expected_tree=${2-}
-if [[ -n "$release_date" ]]; then
-  release=$(python3 scripts/prepare-android-release.py --date "$release_date")
+if [[ -n "$android_version" ]]; then
+  release=$(python3 scripts/prepare-android-release.py --version "$android_version")
   code=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["versionCode"])' <<< "$release")
   notes=fastlane/metadata/android
   if [[ -e "$notes/en-US/changelogs/pending.txt" || -e "$notes/it-IT/changelogs/pending.txt" ]]; then

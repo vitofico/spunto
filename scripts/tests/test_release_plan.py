@@ -108,7 +108,7 @@ class ReleasePlanTest(unittest.TestCase):
     def advance(self):
         self.git(self.seed, "commit", "--allow-empty", "-m", "promoted release child")
         tip = self.git(self.seed, "rev-parse", "HEAD")
-        tags = ("2026.10.2", "android/2026.10.20.1")
+        tags = ("2026.10.20.1", "android/2026.10.20.1")
         for tag in tags:
             self.git(self.seed, "tag", tag)
         self.git(self.seed, "push", "--atomic", "origin", "main", *tags)
@@ -254,16 +254,18 @@ class ReleasePlanTest(unittest.TestCase):
                 self.assertFalse(self.output.exists())
                 self.assertFalse((self.checkout / ".git/FETCH_HEAD").exists())
 
-    def test_publisher_retry_guard_precedes_preparation_and_allocation(self):
+    def test_publisher_retry_guard_precedes_recheck_and_preparation(self):
         release_job = self.workflow.split("\n  release:\n", 1)[1]
         names = re.findall(r"(?m)^      - name: (.+)$", release_job)
         self.assertEqual(
-            names[:2], [RETRY_NAME, "Commit exactly the validated versioned tree"]
+            names[:3],
+            [RETRY_NAME, "Require the planned version to remain available",
+             "Commit exactly the validated versioned tree"],
         )
-        self.assertLess(
-            release_job.index(RETRY_NAME),
-            release_job.index("Allocate an unused immutable server version"),
-        )
+        self.assertLess(self.plan.index("plan-release-version.sh"), self.plan.index("release-source.sh"))
+        self.assertIn("android_version=$version", self.plan)
+        self.assertIn("VERSION: ${{ needs.plan.outputs.version }}", release_job)
+        self.assertIn('if [[ "$VERSION" != "$available" ]]', release_job)
         self.assertIn("RUN_ATTEMPT: ${{ github.run_attempt }}", self.retry_step)
         self.assertIn(
             "RELEASE_SOURCE: ${{ needs.plan.outputs.source }}", self.retry_step

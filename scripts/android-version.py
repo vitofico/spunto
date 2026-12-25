@@ -48,7 +48,7 @@ def read_version(text):
     return {"versionName": name, "versionCode": int(raw_code), "tag": f"android/{name}"}
 
 
-def advance(text, date_text):
+def advance(text, date_text, planned_version=None):
     current = read_version(text)
     previous_date, previous_run = calendar_version(current["versionName"])
     target_date = datetime.date.fromisoformat(date_text)
@@ -62,6 +62,11 @@ def advance(text, date_text):
     if code > MAX_CODE:
         raise ValueError("Android versionCode has reached its maximum.")
     run = previous_run + 1 if target_date == previous_date else 1
+    if planned_version is not None:
+        planned_date, planned_run = calendar_version(planned_version)
+        if planned_date != target_date or planned_run < run:
+            raise ValueError("Planned version must advance Android on the release date.")
+        run = planned_run
     name = f"{target_date.year:04d}.{target_date.month:02d}.{target_date.day:02d}.{run}"
     result = re.sub(
         r"(?m)^([ \t]*spuntoVersionName[ \t]*=)[^\r\n]*$",

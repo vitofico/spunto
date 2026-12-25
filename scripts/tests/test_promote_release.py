@@ -14,11 +14,15 @@ SPEC = importlib.util.spec_from_file_location("promote_release", SCRIPT)
 PROMOTE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(PROMOTE)
 REPO = "owner/repository"
-SERVER = "2026.10.20.2"
+SERVER = "2026.10.20.1"
 ANDROID = "android/2026.10.20.1"
 
 
 class ServerTagTest(unittest.TestCase):
+    def test_mismatched_joint_release_is_rejected(self):
+        with self.assertRaisesRegex(PROMOTE.PromotionError, "must match"):
+            PROMOTE.validate_inputs(REPO, "a" * 40, "2026.10.20.2", ANDROID)
+
     def test_promote_requires_a_daily_server_version(self):
         for tag in ("2026.10.2", "2026.02.29.1", "2026.10.20.0", ANDROID):
             with self.subTest(tag=tag), self.assertRaises(PROMOTE.PromotionError):

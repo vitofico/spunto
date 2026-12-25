@@ -9,6 +9,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 FILES = [
     "scripts/release-source.sh",
+    "scripts/plan-release-version.sh",
+    "scripts/server-release.py",
     "scripts/prepare-android-release.py",
     "scripts/android-version.py",
     "android/gradle.properties",
@@ -48,6 +50,7 @@ class ReleaseSourceTest(unittest.TestCase):
             datetime.date.fromisoformat(name[:10].replace(".", "-"))
             + datetime.timedelta(days=1)
         ).isoformat()
+        self.planned = self.date.replace("-", ".") + ".7"
         self.git(self.source, "tag", f"android/{name}")
 
     def git(self, root, *args):
@@ -60,9 +63,9 @@ class ReleaseSourceTest(unittest.TestCase):
         self.git(self.root, "clone", "-q", str(self.source), str(path))
         return path
 
-    def prepare(self, root, date, tree=""):
+    def prepare(self, root, version, tree=""):
         return subprocess.run(
-            ["bash", "scripts/release-source.sh", date, tree],
+            ["bash", "scripts/release-source.sh", version, tree],
             cwd=root,
             env=self.env,
             capture_output=True,
@@ -81,7 +84,7 @@ class ReleaseSourceTest(unittest.TestCase):
         tree = ""
         for name in ("plan", "publish"):
             path = self.clone(name)
-            result = self.prepare(path, self.date, tree)
+            result = self.prepare(path, self.planned, tree)
             self.assertEqual(result.returncode, 0, result.stderr)
             tree = result.stdout.strip()
             code = next(line.split("=")[1] for line in (path / "android/gradle.properties").read_text().splitlines() if line.startswith("spuntoVersionCode="))
@@ -93,13 +96,32 @@ class ReleaseSourceTest(unittest.TestCase):
 
     def test_independent_jobs_prepare_identical_trees_without_publishing(self):
         first, second = self.clone("first"), self.clone("second")
-        a = self.prepare(first, self.date)
+        gh = self.root / "gh"
+        gh.write_text(
+            "#!/bin/sh\n"
+            'case "$4" in\n'
+            """  repos/*) echo '[[{"ref":"refs/tags/android/@DAY@.5"}]]' ;;\n"""
+            """  users/*) echo '[[{"metadata":{"container":{"tags":["@DAY@.6"]}}}]]' ;;\n"""
+            "  *) exit 1 ;;\nesac\n"
+        )
+        gh.write_text(gh.read_text().replace("@DAY@", self.date.replace("-", ".")))
+        gh.chmod(0o755)
+        env = dict(self.env, RUNNER_TEMP=str(self.root), PATH=f"{self.root}:{self.env['PATH']}",
+                   GITHUB_REPOSITORY="user/repo", GITHUB_REPOSITORY_OWNER="user")
+        planned = subprocess.check_output(
+            ["bash", "scripts/plan-release-version.sh", self.date],
+            cwd=first, env=env, text=True,
+        ).strip()
+        self.assertEqual(planned, self.planned)
+        a = self.prepare(first, planned)
         self.assertEqual(a.returncode, 0, a.stderr)
         tree = a.stdout.strip()
         self.assertRegex(tree, r"^[0-9a-f]{40}$")
-        b = self.prepare(second, self.date, tree)
+        b = self.prepare(second, self.planned, tree)
         self.assertEqual(b.returncode, 0, b.stderr)
         self.assertEqual(tree, b.stdout.strip())
+        self.assertIn(f"spuntoVersionName={planned}", (second / FILES[-2]).read_text())
+        self.assertIn(f"commit: android/{planned}", (second / FILES[-1]).read_text())
         self.assertEqual(self.git(first, "rev-list", "--count", "HEAD"), "1")
         self.assertEqual(
             self.git(second, "diff", "--cached", "--name-only").splitlines(), FILES[-2:]
@@ -107,12 +129,12 @@ class ReleaseSourceTest(unittest.TestCase):
 
     def test_mismatched_or_unstaged_source_is_rejected(self):
         first = self.clone("first")
-        result = self.prepare(first, self.date, "0" * 40)
+        result = self.prepare(first, self.planned, "0" * 40)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("differs", result.stderr)
         second = self.clone("second")
         (second / "README.md").write_text("Untested source.\n")
-        result = self.prepare(second, self.date)
+        result = self.prepare(second, self.planned)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("source outside", result.stderr)
 

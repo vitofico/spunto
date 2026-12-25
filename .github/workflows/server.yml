@@ -36,7 +36,7 @@ on:
       release_source:
         type: string
         default: ""
-      release_date:
+      release_android_version:
         type: string
         default: ""
       release_tree:
@@ -96,9 +96,9 @@ jobs:
       - name: Verify the planned release source
         if: inputs.release_tree != ''
         env:
-          RELEASE_DATE: ${{ inputs.release_date }}
+          RELEASE_ANDROID_VERSION: ${{ inputs.release_android_version }}
           RELEASE_TREE: ${{ inputs.release_tree }}
-        run: bash "$GITHUB_WORKSPACE/scripts/release-source.sh" "$RELEASE_DATE" "$RELEASE_TREE"
+        run: bash "$GITHUB_WORKSPACE/scripts/release-source.sh" "$RELEASE_ANDROID_VERSION" "$RELEASE_TREE"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: "26.9.0"
@@ -132,9 +132,9 @@ jobs:
       - name: Verify the planned release source
         if: inputs.release_tree != ''
         env:
-          RELEASE_DATE: ${{ inputs.release_date }}
+          RELEASE_ANDROID_VERSION: ${{ inputs.release_android_version }}
           RELEASE_TREE: ${{ inputs.release_tree }}
-        run: bash "$GITHUB_WORKSPACE/scripts/release-source.sh" "$RELEASE_DATE" "$RELEASE_TREE"
+        run: bash "$GITHUB_WORKSPACE/scripts/release-source.sh" "$RELEASE_ANDROID_VERSION" "$RELEASE_TREE"
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           version: "0.13.0" # the uv in server/Dockerfile
@@ -180,9 +180,9 @@ jobs:
       - name: Verify the planned release source
         if: inputs.release_tree != ''
         env:
-          RELEASE_DATE: ${{ inputs.release_date }}
+          RELEASE_ANDROID_VERSION: ${{ inputs.release_android_version }}
           RELEASE_TREE: ${{ inputs.release_tree }}
-        run: bash "$GITHUB_WORKSPACE/scripts/release-source.sh" "$RELEASE_DATE" "$RELEASE_TREE"
+        run: bash "$GITHUB_WORKSPACE/scripts/release-source.sh" "$RELEASE_ANDROID_VERSION" "$RELEASE_TREE"
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           version: "0.13.0"
@@ -251,9 +251,9 @@ jobs:
       - name: Verify the planned release source
         if: inputs.release_tree != ''
         env:
-          RELEASE_DATE: ${{ inputs.release_date }}
+          RELEASE_ANDROID_VERSION: ${{ inputs.release_android_version }}
           RELEASE_TREE: ${{ inputs.release_tree }}
-        run: bash "$GITHUB_WORKSPACE/scripts/release-source.sh" "$RELEASE_DATE" "$RELEASE_TREE"
+        run: bash "$GITHUB_WORKSPACE/scripts/release-source.sh" "$RELEASE_ANDROID_VERSION" "$RELEASE_TREE"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Export gzip OCI image
         if: github.event_name != 'schedule'
@@ -337,9 +337,9 @@ jobs:
       - name: Verify the planned release source
         if: inputs.release_tree != ''
         env:
-          RELEASE_DATE: ${{ inputs.release_date }}
+          RELEASE_ANDROID_VERSION: ${{ inputs.release_android_version }}
           RELEASE_TREE: ${{ inputs.release_tree }}
-        run: bash "$GITHUB_WORKSPACE/scripts/release-source.sh" "$RELEASE_DATE" "$RELEASE_TREE"
+        run: bash "$GITHUB_WORKSPACE/scripts/release-source.sh" "$RELEASE_ANDROID_VERSION" "$RELEASE_TREE"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: server-${{ env.ARCHITECTURE }}
@@ -387,9 +387,9 @@ jobs:
       - name: Verify the planned release source
         if: inputs.release_tree != ''
         env:
-          RELEASE_DATE: ${{ inputs.release_date }}
+          RELEASE_ANDROID_VERSION: ${{ inputs.release_android_version }}
           RELEASE_TREE: ${{ inputs.release_tree }}
-        run: bash "$GITHUB_WORKSPACE/scripts/release-source.sh" "$RELEASE_DATE" "$RELEASE_TREE"
+        run: bash "$GITHUB_WORKSPACE/scripts/release-source.sh" "$RELEASE_ANDROID_VERSION" "$RELEASE_TREE"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: server-amd64

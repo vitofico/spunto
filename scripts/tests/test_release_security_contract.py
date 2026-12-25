@@ -16,7 +16,7 @@ class ReleaseSecurityContractTest(unittest.TestCase):
             "\n  apk:", 1
         )[0]
         self.assertIn("uses: ./.github/workflows/security.yml", security_job)
-        for field in ("source", "date", "tree"):
+        for field in ("source", "android_version", "tree"):
             self.assertIn(
                 f"release_{field}: ${{{{ needs.plan.outputs.{field} }}}}", security_job
             )
@@ -39,7 +39,7 @@ class ReleaseSecurityContractTest(unittest.TestCase):
             )[0]
             self.assertIn("ref: ${{ inputs.release_source }}", body)
             self.assertIn(
-                'bash scripts/release-source.sh "$RELEASE_DATE" "$RELEASE_TREE"', body
+                'bash scripts/release-source.sh "$RELEASE_ANDROID_VERSION" "$RELEASE_TREE"', body
             )
             self.assertIn("working-directory: ${{ github.workspace }}", body)
 

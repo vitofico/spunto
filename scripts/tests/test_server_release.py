@@ -15,17 +15,24 @@ class ServerReleaseTest(unittest.TestCase):
     def test_inventory_includes_orphaned_images_and_every_page(self):
         refs = [
             [{"ref": "refs/tags/2026.10.20.9"}],
-            [{"ref": "refs/tags/android/2026.10.20.99"}],
+            [{"ref": "refs/tags/android/2026.10.20.10"}],
         ]
         packages = [
             [{"metadata": {"container": {"tags": ["2026.10.20.2", "stable"]}}}],
             [{"metadata": {"container": {"tags": ["2026.10.20.12", "2026.10.99"]}}}],
         ]
         self.assertEqual(RELEASE.pick("2026-10-20", refs, packages), "2026.10.20.13")
-        self.assertEqual(RELEASE.pick("2026-10-20", refs, []), "2026.10.20.10")
+        self.assertEqual(RELEASE.pick("2026-10-20", refs, []), "2026.10.20.11")
         self.assertEqual(RELEASE.pick("2026-10-21", refs, packages), "2026.10.21.1")
         self.assertEqual(RELEASE.pick("2026-11-01", refs, packages), "2026.11.01.1")
         self.assertEqual(RELEASE.pick("2026-10-20", [], []), "2026.10.20.1")
+
+    def test_joint_release_after_server_only_and_local_android_versions(self):
+        day = "2026-10-20"
+        refs = [{"ref": "refs/tags/android/2026.10.20.1"}, {"ref": "refs/tags/2026.10.20.2"}]
+        self.assertEqual(RELEASE.pick(day, refs, [], "2026.10.20.1"), "2026.10.20.3")
+        self.assertEqual(RELEASE.pick(day, refs, [], "2026.10.20.5"), "2026.10.20.6")
+        self.assertEqual(RELEASE.pick("2026-10-21", refs, [], "2026.10.20.5"), "2026.10.21.1")
 
     def test_bad_inventory_is_not_an_empty_inventory(self):
         for refs, packages in [

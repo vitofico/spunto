@@ -44,17 +44,21 @@ def pages(value):
             raise ReleaseError("Malformed version inventory entry.")
 
 
-def pick(date_text, refs, packages):
+def pick(date_text, refs, packages, android_version=None):
     date = datetime.date.fromisoformat(date_text)
     if date.isoformat() != date_text:
         raise ReleaseError("Use a canonical YYYY-MM-DD release date.")
     day = date_text.replace("-", ".")
     highest = 0
     tags = []
+    if android_version is not None:
+        if not DAILY.fullmatch(android_version) or version_key(android_version) is None:
+            raise ReleaseError("Invalid Android source version.")
+        tags.append(android_version)
     for ref in pages(refs):
         if not isinstance(ref.get("ref"), str):
             raise ReleaseError("Malformed Git tag inventory.")
-        tags.append(ref["ref"].removeprefix("refs/tags/"))
+        tags.append(ref["ref"].removeprefix("refs/tags/").removeprefix("android/"))
     for package in pages(packages):
         container = package.get("metadata", {}).get("container", {})
         values = container.get("tags")
@@ -119,6 +123,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     allocate = commands.add_parser("pick")
     allocate.add_argument("--date", required=True)
+    allocate.add_argument("--android-version", required=True)
     allocate.add_argument("--git-refs", required=True, type=Path)
     allocate.add_argument("--package-versions", required=True, type=Path)
     validate = commands.add_parser("validate")
@@ -139,6 +144,7 @@ def main():
                     args.date,
                     json.loads(args.git_refs.read_text()),
                     json.loads(args.package_versions.read_text()),
+                    args.android_version,
                 )
             )
         elif args.command == "validate":

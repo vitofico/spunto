@@ -129,11 +129,11 @@ def write_files(changes):
             filename.unlink(missing_ok=True)
 
 
-def prepare(root, date_text):
+def prepare(root, date_text, planned_version=None):
     paths = [root / PROPERTIES, root / RECIPE]
     originals = [path.read_bytes() for path in paths]
     previous = VERSION.read_version(originals[0].decode())
-    properties = VERSION.advance(originals[0].decode(), date_text)
+    properties = VERSION.advance(originals[0].decode(), date_text, planned_version)
     current = VERSION.read_version(properties)
     VERSION.check_history(current, [previous])
     check_tags(root, current)
@@ -144,13 +144,16 @@ def prepare(root, date_text):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--date", required=True, metavar="YYYY-MM-DD")
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--date", metavar="YYYY-MM-DD")
+    target.add_argument("--version", metavar="YYYY.MM.DD.RUN")
     parser.add_argument(
         "--root", type=Path, default=ROOT, help="checkout with fetched android/* tags"
     )
     args = parser.parse_args()
     try:
-        print(json.dumps(prepare(args.root.resolve(), args.date)))
+        date = args.date or VERSION.calendar_version(args.version)[0].isoformat()
+        print(json.dumps(prepare(args.root.resolve(), date, args.version)))
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"Android release preparation failed: {error}", file=sys.stderr)
         return 1

@@ -9,7 +9,7 @@ on:
       release_source:
         type: string
         default: ""
-      release_date:
+      release_android_version:
         type: string
         default: ""
       release_tree:
@@ -38,9 +38,9 @@ jobs:
       - name: Verify the planned release source
         if: inputs.release_tree != ''
         env:
-          RELEASE_DATE: ${{ inputs.release_date }}
+          RELEASE_ANDROID_VERSION: ${{ inputs.release_android_version }}
           RELEASE_TREE: ${{ inputs.release_tree }}
-        run: bash "$GITHUB_WORKSPACE/scripts/release-source.sh" "$RELEASE_DATE" "$RELEASE_TREE"
+        run: bash "$GITHUB_WORKSPACE/scripts/release-source.sh" "$RELEASE_ANDROID_VERSION" "$RELEASE_TREE"
       - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
         with:
           distribution: temurin
@@ -122,9 +122,9 @@ jobs:
       - name: Verify the planned release source
         if: inputs.release_tree != ''
         env:
-          RELEASE_DATE: ${{ inputs.release_date }}
+          RELEASE_ANDROID_VERSION: ${{ inputs.release_android_version }}
           RELEASE_TREE: ${{ inputs.release_tree }}
-        run: bash "$GITHUB_WORKSPACE/scripts/release-source.sh" "$RELEASE_DATE" "$RELEASE_TREE"
+        run: bash "$GITHUB_WORKSPACE/scripts/release-source.sh" "$RELEASE_ANDROID_VERSION" "$RELEASE_TREE"
       - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
         with:
           distribution: temurin

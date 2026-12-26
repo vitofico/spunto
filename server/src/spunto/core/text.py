@@ -190,6 +190,23 @@ def _title_links(line: str) -> str:
     return "".join(parts)
 
 
+def _title_autolink(value: str) -> bool:
+    """Recognize URL and email captions with bounded scans of the original text."""
+    if not value or any(char.isspace() or char in "<>" for char in value):
+        return False
+    scheme, colon, _ = value.partition(":")
+    if (
+        colon
+        and scheme
+        and scheme[0].isascii()
+        and scheme[0].isalpha()
+        and all(char.isalnum() or char in "_+.-" for char in scheme)
+    ):
+        return True
+    local, _, domain = value.partition("@")
+    return bool(local and domain and "@" not in domain)
+
+
 def _title_tags(line: str) -> str:
     parts = []
     start = 0
@@ -198,8 +215,9 @@ def _title_tags(line: str) -> str:
         if end < 0:
             break
         parts.append(line[start:at])
-        if re.fullmatch(r"(?:[a-zA-Z][\w+.-]*:[^\s<>]*|[^\s<>@]+@[^\s<>@]+)", line[at + 1 : end]):
-            parts.append(line[at + 1 : end])
+        caption = line[at + 1 : end]
+        if _title_autolink(caption):
+            parts.append(caption)
         start = end + 1
     parts.append(line[start:])
     return "".join(parts)

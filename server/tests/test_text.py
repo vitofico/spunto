@@ -68,6 +68,12 @@ def test_adversarial_titles_finish_in_a_bounded_process(marker, repetitions, exp
     )
 
 
+def test_title_autolinks_and_html_use_distinct_captions():
+    assert title_of("<name@example.org> and <b>text</b>") == "name@example.org and text"
+    assert title_of("<https://example.org/a:b>") == "https://example.org/a:b"
+    assert title_of("<a@b@c> <a href='https://example.org'>label</a>") == "label"
+
+
 def test_title_code_closer_preserves_many_shorter_runs():
     marker = "`" * 300
     content = "head " + ("`" * 299 + " x ") * 250 + "tail"

@@ -124,13 +124,21 @@ class Markdown:
             self.unsupported += 1
             return ""
         if tag == "en-todo":
-            return "- [x] " if node.get("checked") == "true" else "- [ ] "
+            return "\n- [x] " if node.get("checked") == "true" else "\n- [ ] "
         if tag == "br":
             return "  \n"
         if tag == "hr":
             return "\n\n---\n\n"
         if tag in {"code", "pre"}:
-            text = "".join(node.itertext())
+
+            def literal(element):
+                if element.tag == "br":
+                    return "\n"
+                return (element.text or "") + "".join(
+                    literal(child) + (child.tail or "") for child in element
+                )
+
+            text = literal(node)
             fence = "`" * max(
                 1 if tag == "code" else 3, max(map(len, re.findall(r"`+", text)), default=0) + 1
             )
@@ -152,7 +160,9 @@ class Markdown:
             return f"\n\n{'#' * int(tag[1])} {content.strip()}\n\n"
         if tag in {"strong", "b", "em", "i", "s", "strike", "del"} and content.strip():
             marker = "**" if tag in {"strong", "b"} else "*" if tag in {"em", "i"} else "~~"
-            return marker + content.strip() + marker
+            start = len(content) - len(content.lstrip())
+            end = len(content.rstrip())
+            return content[:start] + marker + content.strip() + marker + content[end:]
         if tag == "blockquote":
             return "\n\n" + "\n".join("> " + line for line in content.strip().splitlines()) + "\n\n"
         if tag == "a":

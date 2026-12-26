@@ -23,6 +23,13 @@ import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class) @Config(sdk=[28])
 class LocalLibraryArchiveTest {
+ @Test fun remapsOnlyNoteLinksAndStandaloneLegacyReferences() {
+  val id=uuidV7()
+  val replacement=uuidV7()
+  val literals="~~~\n/n/$id\n~~~\n\n[web](https://example.org/n/$id) `/n/$id`"
+  assertEquals("$literals\n\n[x](/n/$replacement)\n/n/$replacement",
+   rewriteArchiveNotes("$literals\n\n[x](/n/$id)\n/n/$id",mapOf(id to replacement)))
+ }
  @get:Rule val timeout=org.junit.rules.Timeout(3,java.util.concurrent.TimeUnit.MINUTES)
  private val databases=mutableListOf<SpuntoDatabase>()
  private lateinit var root:File

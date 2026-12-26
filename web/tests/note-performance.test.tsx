@@ -207,3 +207,40 @@ it("keeps saved cards and day groups unchanged while composing, then updates on 
   rerender(<Timeline />);
   expect(screen.getByRole("heading", { name: "Yesterday" })).toBeTruthy();
 });
+
+it("keeps a removed label chip off when an earlier capture finishes", async () => {
+  const session = { owner_id: "chip-fixture" };
+  queryClient.setQueryData(["meta"], { setup_pending: false });
+  queryClient.setQueryData(["session"], session);
+  queryClient.setQueryData(["manifest"], { plugins: [] });
+  queryClient.setQueryData(["labels"], {
+    labels: [{ path: "work", count: 0 }],
+  });
+  queryClient.setQueryData(
+    ["notes", { view: "timeline", label: "work", limit: 50 }],
+    { pages: [{ notes: [], next_cursor: null }], pageParams: [undefined] },
+  );
+  vi.spyOn(api, "meta").mockResolvedValue({ setup_pending: false } as never);
+  vi.spyOn(api, "session").mockResolvedValue(session);
+  let finish!: (value: Note) => void;
+  const first = new Promise<Note>((resolve) => {
+    finish = resolve;
+  });
+  const create = vi.spyOn(api, "createNote").mockReturnValue(first);
+  render(<Timeline label="work" />, { wrapper: Wrapper });
+  const editor = await screen.findByRole("textbox", { name: "New note" });
+  fireEvent.change(editor, { target: { value: "~~~\nexample\n~~~" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(create.mock.calls[0]?.[0]).toBe("~~~\nexample\n~~~\n#work"),
+  );
+  fireEvent.change(editor, { target: { value: "second" } });
+  const chip = () =>
+    screen.queryByRole("button", { name: /add #work to this note/ });
+  fireEvent.click(chip()!);
+  await act(async () => {
+    finish(note({ body: "~~~\nexample\n~~~\n#work" }));
+    await first;
+  });
+  expect(chip()).toBeNull();
+});

@@ -536,6 +536,7 @@
     "profilepanel.change_password_2": "Modifier le mot de passe",
     "profilepanel.your_web_sessions_will_be_signed_out_device": "Vos sessions web seront déconnectées. Les jetons d’appareil et d’accès gardent leurs autorisations actuelles.",
     "profilepanel.sign_out": "Se déconnecter ?",
+    "profilepanel.other_spaces": "Certains brouillons se trouvent dans d’autres espaces. Changez d’espace pour les vérifier avant de vous déconnecter.",
     "profilepanel.value1_on_this_browser_will_be_erased": "{value1} dans ce navigateur seront effacées.",
     "profilepanel.sign_out_and_erase": "Se déconnecter et effacer",
     "profilepanel.sign_out_2": "Se déconnecter",

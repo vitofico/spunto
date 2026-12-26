@@ -35,7 +35,7 @@ def _label_rule(state, silent):
     if not silent:
         token = state.push("spunto_label", "a", 0)
         token.content = state.src[label.start : label.end]
-        token.meta = {"path": label.path}
+        token.meta = {"path": label.path, "at": state.pos}
     state.pos = label.end
     return True
 
@@ -77,7 +77,7 @@ _MARKDOWN.renderer.rules["spunto_label"] = _label
 
 
 def _taskify(tokens, env, body):
-    lines = body.splitlines(keepends=True)
+    lines = re.findall(r"[^\r\n]*(?:\r\n?|\n)|[^\r\n]+$", body)
     line_offsets = [0]
     for line in lines:
         line_offsets.append(line_offsets[-1] + len(line))
@@ -88,11 +88,12 @@ def _taskify(tokens, env, body):
     env["spunto_nonce"] = nonce
     env["spunto_tasks"] = {}
     index = 0
+    indexed = {label.start for label in labels(body)}
     for token in tokens:
         if token.type != "inline" or not token.map:
             continue
         mask = _code_mask(token.content)
-        inline_lines = token.content.splitlines()
+        inline_lines = token.content.split("\n")
         newline_offsets = [-1, *(match.start() for match in re.finditer("\n", token.content))]
         edits = []
         for match in re.finditer(r"(?m)^\s*\[([ xX])\]\s", token.content):
@@ -122,6 +123,27 @@ def _taskify(tokens, env, body):
             content = "".join(parts)
             token.children = []
             _MARKDOWN.inline.parse(content, _MARKDOWN, env, token.children)
+        # Containers strip their prefix before inline parsing. A hash can then
+        # appear at column zero even though the source did not allow a label.
+        for child in token.children or []:
+            if child.type == "link_open":
+                href = child.attrGet("href")
+                if isinstance(href, str) and re.fullmatch("note://[a-fA-F0-9-]{36}", href):
+                    child.attrSet("href", "/n/" + href[7:])
+            if child.type != "spunto_label":
+                continue
+            at = child.meta["at"]
+            for left, right, value in edits:
+                if at >= left:
+                    at -= len(value) - (right - left)
+            row = bisect_right(newline_offsets, at) - 1
+            line_no = token.map[0] + row
+            offset = lines[line_no].find(inline_lines[row])
+            if (
+                offset < 0
+                or line_offsets[line_no] + offset + at - newline_offsets[row] - 1 not in indexed
+            ):
+                child.type = "text"
 
 
 def render_markdown(body: str) -> str:

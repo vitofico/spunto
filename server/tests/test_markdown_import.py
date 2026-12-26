@@ -851,3 +851,77 @@ async def test_mixed_generic_and_exported_note_layout_does_not_drop_root_note(
     path.write_bytes(content)
     with pytest.raises(ValueError, match="only notes/ and attachments/"):
         split_export(path, tmp_path / "mixed-parts")
+
+
+def test_portable_paths_preserve_nonlink_prose_and_multiline_references():
+    from spunto.core.export import _rewrite_links
+
+    path = "/n/0192aaaa-aaaa-7aaa-aaaa-aaaaaaaaaaaa"
+    body = f"[x][one] <{path}>\n\n[one]:\n  {path}"
+    assert _rewrite_links(body, {path: "new.md"}) == f"[x][one] <{path}>\n\n[one]:\n  new.md"
+
+
+def test_frontmatter_empty_decomposed_and_unclosed_fence():
+    from spunto.core.text import labels
+
+    def imported(header, body):
+        return importer.prepare("a.md", f"---\n{header}---\n{body}".encode(), 1_800_000_000_000)[
+            "body"
+        ]
+
+    assert imported("", "hello") == "hello"
+    note = imported("tags: [Cafe\u0301]\n", "~~~\ncode")
+    assert [t.path for t in labels(note)] == ["Café"]
+    assert note.endswith("~~~\ncode")
+
+
+def test_evernote_inline_spacing_newlines_and_tasks():
+
+    from spunto.core.render import render_markdown
+    from spunto.plugins.markdown_import.evernote import Markdown, xml_tree
+
+    source = xml_tree(
+        "<en-note>a<b> b </b>c<pre>a<br/>b</pre><div>before<en-todo/>item</div></en-note>",
+        "en-note",
+    )
+    html = render_markdown(Markdown({}).children(source))
+    assert "a <strong>b</strong> c" in html
+    assert "a\nb" in html
+    assert 'type="checkbox"' in html
+
+
+async def test_link_preflight_uses_saved_body_and_preserves_fragment(target):
+    src = importer.Bundle({"a.md": "[x](café.md#section)".encode(), "café.md": b"Note"}, "digest")
+    await importer.run_import(target, src, dry_run=False)
+    first = await target.notes.lookup_import("file:a.md")
+    second = await target.notes.lookup_import("file:café.md")
+    saved = await Notes(target._host.store, OWNER).get(first["id"])
+    assert saved["body"] == f"[x](/n/{second['id']}#section)"
+    oversized = importer.Bundle(
+        {"large.md": b"x" * 99980 + b" [ref](b.md)", "b.md": b"Note"}, "digest"
+    )
+    for dry in (True, False):
+        with pytest.raises(ValueError, match="100,000"):
+            await importer.run_import(target, oversized, dry_run=dry)
+    assert await target.notes.lookup_import("file:b.md") is None
+
+
+async def test_native_export_with_long_label_header_and_expanded_link(server, target):
+    notes = Notes(server.services.store, OWNER)
+    other = await notes.create("y" * 72)
+    tags = " ".join("#" + "t" * 120 + str(i) for i in range(140))
+    body = (
+        tags
+        + "\n"
+        + "x" * (100000 - len(tags) - 1 - len(f" [ref](/n/{other['id']})"))
+        + f" [ref](/n/{other['id']})"
+    )
+    source = await notes.create(body)
+    exported = build_zip(server.services.settings, OWNER)
+    try:
+        bundle = importer.read_zip(exported.read_bytes())
+        assert (await importer.run_import(target, bundle))["planned"]["created"] == 2
+        await importer.run_import(target, bundle, dry_run=False)
+        assert (await Notes(target._host.store, OWNER).get(source["id"]))["body"] == body
+    finally:
+        exported.unlink()

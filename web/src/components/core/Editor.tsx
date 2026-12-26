@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { api, useLabels, useOwner, useWorkspaceRole } from "../../lib";
+import { codeMask, labelTokens, labelKey, fold } from "../../lib/text";
 import { formatShortcut } from "../../lib/platform";
 import { Icon } from "./Icon";
 import { useLabelPopup } from "./useLabelPopup";
@@ -24,25 +25,35 @@ const FormatPanel = lazy(() => import("./FormatPanel"));
 const Templates = lazy(() => import("./Templates"));
 const DraftWriting = lazy(() => import("./WritingTray"));
 export function activeLabel(body: string, caret: number) {
-  return (
-    /(?:^|\s)#([\p{L}\p{N}_/-]*)$/u.exec(body.slice(0, caret))?.[1] ?? null
+  const match = /(?:^|[\s([])#([\p{L}\p{N}\p{M}_/-]*)$/u.exec(
+    body.slice(0, caret),
   );
+  if (!match || codeMask(body)[caret - match[1]!.length - 1]) return null;
+  return match[1]!;
 }
 export function highlightedParts(body: string) {
-  return body
-    .split(
-      /(#[\p{L}\p{N}_][\p{L}\p{N}_/-]*|`[^`\n]*`|^#{1,6}(?=\s)|\*\*|__)/gmu,
-    )
-    .map((text, index) => ({
-      text,
-      index,
-      kind:
-        text.startsWith("#") && !/^#+$/.test(text)
-          ? "label"
-          : /^(?:`|#+$|\*\*|__)/.test(text)
-            ? "markup"
-            : "",
-    }));
+  const parts: { text: string; index: number; kind: string }[] = [];
+  function prose(value: string) {
+    for (const text of value.split(/(`[^`\n]*`|^#{1,6}(?=\s)|\*\*|__)/gmu))
+      if (text)
+        parts.push({
+          text,
+          index: parts.length,
+          kind: /^(?:`|#+$|\*\*|__)/.test(text) ? "markup" : "",
+        });
+  }
+  let end = 0;
+  for (const token of labelTokens(body)) {
+    prose(body.slice(end, token.start));
+    parts.push({
+      text: body.slice(token.start, token.end),
+      index: parts.length,
+      kind: "label",
+    });
+    end = token.end;
+  }
+  prose(body.slice(end));
+  return parts;
 }
 /** Enter inside a list: the next item, or the end of the list when the item is empty. */
 export function continueList(body: string, caret: number) {
@@ -51,7 +62,8 @@ export function continueList(body: string, caret: number) {
   const line = body.slice(start, end < 0 ? body.length : end);
   const item = /^(\s*)([-*+]|(\d+)([.)]))\s+(\[[ xX]\]\s+)?/.exec(line);
   // A caret inside the marker is not a list item yet: Enter splits the line as usual.
-  if (!item || caret < start + item[0].length) return null;
+  if (!item || codeMask(body)[start] || caret < start + item[0].length)
+    return null;
   if (item[0].length === line.length && caret === start + line.length)
     return { body: body.slice(0, start) + body.slice(caret), caret: start };
   const marker = item[3] ? Number(item[3]) + 1 + item[4]! : item[2];
@@ -185,15 +197,15 @@ export function Editor({
   const [dismissed, setDismissed] = useState(true);
   const labels = useLabels();
   const prefix = dismissed ? null : activeLabel(body, caret);
+  const folded = prefix === null ? null : fold(prefix);
   const known = (labels.data?.labels ?? []).filter(
-    (l) =>
-      prefix !== null && l.path.toLowerCase().startsWith(prefix.toLowerCase()),
+    (l) => folded !== null && fold(l.path).startsWith(folded),
   );
   const options = [
     ...known.slice(0, 6).map((l) => ({ path: l.path, fresh: false })),
     ...(prefix &&
-    !/\/$/.test(prefix) &&
-    !known.some((l) => l.path.toLowerCase() === prefix.toLowerCase())
+    labelTokens("#" + prefix)[0]?.end === prefix.length + 1 &&
+    !known.some((l) => labelKey(l.path) === labelKey(prefix))
       ? [{ path: prefix, fresh: true }]
       : []),
   ];

@@ -5,6 +5,16 @@ import org.junit.Rule
 import org.junit.Test
 class MarkdownTest {
  @get:Rule val timeout=org.junit.rules.Timeout(10,java.util.concurrent.TimeUnit.MINUTES)
+ @Test fun linkRangesUseSourceLabelsAndUnicodeCaptions() {
+  val parser=org.commonmark.parser.Parser.builder().includeSourceSpans(org.commonmark.parser.IncludeSourceSpans.BLOCKS_AND_INLINES).build()
+  val id="019a0000-0000-7000-8000-000000000001"
+  val title="a".repeat(39)+"👋"
+  val body="\\#work #work [web](HTTPS://example.org) [note](/n/$id)"
+  val links=MarkdownLinks(androidx.compose.ui.graphics.Color.Black,androidx.compose.ui.graphics.Color.Black,{},{},body=body,names=mapOf(id to title),icons=false)
+  val text=inline(parser.parse(body),links) {it}
+  assertEquals("#work #work web $title",text.text)
+  assertEquals(listOf(6,12,16),text.getLinkAnnotations(0,text.length).map {it.start}.sorted())
+ }
  @Test fun hiddenUrlsCannotCaptureAProseTap() {
   val parser=org.commonmark.parser.Parser.builder().includeSourceSpans(org.commonmark.parser.IncludeSourceSpans.BLOCKS_AND_INLINES).build()
   val body="🌱 [go](https://example.org)[go](https://example.org)example"

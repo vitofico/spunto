@@ -68,6 +68,12 @@ def test_adversarial_titles_finish_in_a_bounded_process(marker, repetitions, exp
     )
 
 
+def test_title_autolinks_and_html_use_distinct_captions():
+    assert title_of("<name@example.org> and <b>text</b>") == "name@example.org and text"
+    assert title_of("<https://example.org/a:b>") == "https://example.org/a:b"
+    assert title_of("<a@b@c> <a href='https://example.org'>label</a>") == "label"
+
+
 def test_title_code_closer_preserves_many_shorter_runs():
     marker = "`" * 300
     content = "head " + ("`" * 299 + " x ") * 250 + "tail"
@@ -166,3 +172,29 @@ def test_search_input_cannot_inject_fts_syntax(text):
             conn.execute("CREATE VIRTUAL TABLE search USING fts5(body)")
             conn.execute("INSERT INTO search VALUES ('sample text')")
             conn.execute("SELECT rowid FROM search WHERE search MATCH ?", (expression,)).fetchall()
+
+
+def test_labels_respect_markdown_block_boundaries():
+    for body in ("> ~~~\n> #old\n> ~~~", "- ~~~\n  #old\n  ~~~"):
+        assert rewrite_labels(body, "old", "new") == body
+    for code in ("    ```\n\n    #old\n\n    ```", "    #old", "\t#old"):
+        assert rewrite_labels(code + "\n\n#old", "old", "new") == code + "\n\n#new"
+    assert [t.path for t in labels("`oops\n\n#work\n\n`ok`")] == ["work"]
+    assert search_query('"cook #food today" #recipe') == ('"cook food today"', ["recipe"])
+
+
+def test_render_respects_source_positions_and_internal_note_links():
+    from spunto.core.render import render_markdown
+
+    assert "/l/" not in render_markdown(">#work")
+    assert "/l/work" in render_markdown("> #work")
+    assert 'data-checkbox-offset="7"' in render_markdown("a\u2028b\n- [ ] do")
+    target = "0192aaaa-aaaa-7aaa-aaaa-aaaaaaaaaaaa"
+    assert f'href="/n/{target}"' in render_markdown(f"[x](note://{target})")
+
+
+def test_clean_merge_respects_a_deleted_terminator():
+    from spunto.core.merge import merge
+
+    assert merge("a\nb\n", "A\nb\n", "a\nb") == "A\nb"
+    assert merge("a\nb\n", "a\nb", "A\nb\n") == "A\nb"

@@ -183,3 +183,29 @@ async def test_hybrid_page_hydrates_only_final_results(integration_host, monkeyp
     assert first["next_cursor"]
     await notes.search("Synthetic", limit=4, cursor=first["next_cursor"])
     assert sizes == [4, 4]
+
+
+async def test_search_recent_and_rank_cutoff_and_cursor_refresh(integration_host):
+    host, _ = integration_host
+    notes = Notes(host.store, OWNER)
+    rows = [await notes.create("Kittens", created_at=1000 + i) for i in range(52)]
+    async with host.store.write() as conn:
+        for i, row in enumerate(rows):
+            await conn.execute("UPDATE note SET updated_at=? WHERE id=?", (1000 + i, row["id"]))
+    ranker(host, [rows[5]["id"]])
+    for page in (
+        await notes.search("Kittens", sort="recent"),
+        await notes.search("Kittens", mode="keyword"),
+    ):
+        assert page["hits"][0]["id"] == rows[-1]["id"]
+
+    async def unavailable(ctx, query):
+        raise AIError("provider", "fixture_failure")
+
+    host.plugins["semantic-search"].handlers["search_source"]["search"] = unavailable
+    page = await notes.search("Kittens", sort="recent", limit=1)
+    assert page["semantic"] == "unavailable" and page["next_cursor"]
+    await notes.edit(rows[-2]["id"], "Puppies", 1)
+    following = await notes.search("Kittens", sort="recent", limit=1, cursor=page["next_cursor"])
+    assert following["semantic"] == "unavailable"
+    assert following["hits"][0]["id"] == rows[-3]["id"]

@@ -6,6 +6,13 @@ import org.junit.Test
 import kotlinx.serialization.json.*
 class SearchMergeTest {
  @get:Rule val timeout=org.junit.rules.Timeout(10,java.util.concurrent.TimeUnit.MINUTES)
+ @Test fun pendingNonMatchCannotBeRestoredByRemoteSearch() {
+  val remote=Note("n","Task #work")
+  val pending=remote.copy(body="Task",pending=true)
+  assertTrue(mergeSearchResults(emptyList(),listOf(remote),listOf(pending)).isEmpty())
+  assertEquals("\"red\" \"blue*\"",io.theficos.spunto.core.model.matchExpression("red-blue"))
+  assertEquals("\"red blue\"",io.theficos.spunto.core.model.matchExpression("\"red-blue\""))
+ }
  @Test fun remoteHitsPreserveUnsyncedBodiesAndNewLocalMatches() {
   val edited=Note("edited","New local wording",pending=true)
   val created=Note("created","New capture",pending=true)

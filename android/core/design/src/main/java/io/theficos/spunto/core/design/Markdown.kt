@@ -87,6 +87,7 @@ fun noteLinkIds(body:String):List<String> {
  }
  walk(parser.parse(body));return result.toList()
 }
+private fun webTarget(target:String)=target.startsWith("https://",ignoreCase=true) || target.startsWith("http://",ignoreCase=true)
 internal fun internalMarkdownTarget(target:String):Boolean = target.startsWith("/n/") || attachmentTarget.matches(target)
 internal fun checklistLines(body:String)=taskMarkers(body).map {it.line}
 fun hasOpenTasks(body:String)=taskMarkers(body).any {!it.checked}
@@ -95,7 +96,7 @@ fun hasOpenTasks(body:String)=taskMarkers(body).any {!it.checked}
  val document=remember(body,hideLabels) { parser.parse(body).let {if(hideLabels) hidePreviewLabels(it,body) else it} }
  val tasks=remember(body) { taskMarkers(body).associateBy {it.line} }
  val uri=LocalUriHandler.current
- val links=MarkdownLinks(MaterialTheme.colorScheme.primary,SpuntoColors.ruleStrong,{ target -> if(internalMarkdownTarget(target)) onLink?.invoke(target) else if(target.startsWith("https://") || target.startsWith("http://")) runCatching { uri.openUri(target) } },onLabel,onText,body,noteNames,MaterialTheme.colorScheme.onPrimaryContainer,icons=maxLines==null)
+ val links=MarkdownLinks(MaterialTheme.colorScheme.primary,SpuntoColors.ruleStrong,{ target -> if(internalMarkdownTarget(target)) onLink?.invoke(target) else if(webTarget(target)) runCatching { uri.openUri(target.substringBefore(':').lowercase()+":"+target.substringAfter(':')) } },onLabel,onText,body,noteNames,MaterialTheme.colorScheme.onPrimaryContainer,icons=maxLines==null)
  if(maxLines!=null) {
   val resources=LocalContext.current.resources
   val excerpt=inline(document,links) {alt -> if(alt.isBlank()) resources.getString(R.string.design_image_label) else resources.getString(R.string.design_image,alt)}
@@ -112,6 +113,7 @@ fun markdownBodyStyle(machine:Boolean,ownerStyle:TextStyle):TextStyle =
 /** Labels are accent and filter by that label; links are ink with a rule-strong underline (03 §5.1), so the two stay distinct. */
 /** A link to another note is a chip: [chip] ink on a tint, named by [names] (what the target is called now) when the caller knows it, else by its saved caption. A clamped preview has no [icons]: Compose leaves inline content out past the first line of ellipsized text. */
 internal class MarkdownLinks(val label:Color,val underline:Color,val open:(String)->Unit,val onLabel:((String)->Unit)?,val onText:((Int?)->Unit)?=null,val body:String="",val names:Map<String,String> = emptyMap(),val chip:Color=Color.Unspecified,val icons:Boolean=true) {
+ val labelOffsets by lazy {io.theficos.spunto.core.model.labels(body).map {it.start}.toHashSet()}
  /** Maps a tap in [node]'s rendered text to the source, read from its [line]-th source line to its end. */
  fun tap(node:Node,line:Int=0):((CharSequence,Int)->Unit)? {
   val report=onText ?: return null;val start=node.sourceSpans.getOrNull(line)?.inputIndex ?: return null
@@ -225,11 +227,28 @@ fun displayImageMarkers(text:String,label:String):String =
 
 internal fun inline(node:Node,links:MarkdownLinks?,imageDescription:(String)->String):AnnotatedString {
  val code=mutableListOf<IntRange>()
+ val indexed=mutableSetOf<Int>()
  val builder=AnnotatedString.Builder()
  fun walk(n:Node) {
   fun children() { var child=n.firstChild; while(child!=null) { walk(child); child=child.next } }
   when(n) {
-   is org.commonmark.node.Text -> builder.append(if("[image:" in n.literal) displayImageMarkers(n.literal,imageDescription("")) else n.literal)
+   is org.commonmark.node.Text -> {
+    val value=if("[image:" in n.literal) displayImageMarkers(n.literal,imageDescription("")) else n.literal
+    if(links!=null && links.body.isNotEmpty() && '#' in value) {
+     val start=n.sourceSpans.firstOrNull()?.inputIndex
+     val end=n.sourceSpans.lastOrNull()?.let {it.inputIndex+it.length}
+     if(start!=null && end!=null) {
+      var cursor:Int=start
+      for(i in value.indices) if(value[i]=='#') {
+       val hash=links.body.indexOf('#',cursor)
+       if(hash !in start until end) break
+       if(hash in links.labelOffsets) indexed+=builder.length+i
+       cursor=hash+1
+      }
+     }
+    }
+    builder.append(value)
+   }
    is SoftLineBreak,is HardLineBreak -> builder.append("\n")
    is Code -> { val start=builder.length;builder.withStyle(SpanStyle(fontFamily=monoFont(),fontSize=0.88.em)) { append(n.literal) };code+=start until builder.length }
    is Emphasis -> builder.withStyle(SpanStyle(fontStyle=FontStyle.Italic)) { children() }
@@ -244,11 +263,11 @@ internal fun inline(node:Node,links:MarkdownLinks?,imageDescription:(String)->St
      builder.withLink(LinkAnnotation.Clickable(target,TextLinkStyles(SpanStyle(color=links.chip))) { links.open(target) }) {
       // Joined to the name by no-break spaces, so the icon never ends a line alone.
       if(links.icons) { appendInlineContent(noteChip,"\u2060");append("\u202F") }
-      links.names[note]?.let { append(if(it.length>40) it.take(40)+"…" else it) } ?: children()
+      links.names[note]?.let { append(if(it.codePointCount(0,it.length)>40) it.substring(0,it.offsetByCodePoints(0,40))+"…" else it) } ?: children()
      }
      builder.addStringAnnotation(noteChip,(n.sourceSpans.lastOrNull()?.let { it.inputIndex+it.length } ?: 0).toString(),start,builder.length)
     }
-    else if(links!=null && (internalMarkdownTarget(target) || target.startsWith("https://") || target.startsWith("http://"))) builder.withLink(LinkAnnotation.Clickable(target,style) { links.open(target) }) { children() }
+    else if(links!=null && (internalMarkdownTarget(target) || webTarget(target))) builder.withLink(LinkAnnotation.Clickable(target,style) { links.open(target) }) { children() }
     else builder.withStyle(SpanStyle(textDecoration=TextDecoration.Underline)) { children() }
     n.sourceSpans.lastOrNull()?.let {span ->
      if(builder.length>linkStart) builder.addStringAnnotation(sourceLinkEnd,(span.inputIndex+span.length).toString(),linkStart,builder.length)
@@ -265,7 +284,7 @@ internal fun inline(node:Node,links:MarkdownLinks?,imageDescription:(String)->St
  walk(node)
  if(links!=null) {
   val text=builder.toAnnotatedString().text
-  inlineLabels(text).filter { label -> code.none { it.first<=label.first && label.first<=it.last } }.forEach { range ->
+  inlineLabels(text).filter { label -> (links.body.isEmpty() || label.first in indexed) && code.none { it.first<=label.first && label.first<=it.last } }.forEach { range ->
    val path=text.substring(range.first+1,range.last+1)
    val style=SpanStyle(color=links.label)
    val onLabel=links.onLabel

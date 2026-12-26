@@ -3,7 +3,10 @@
 import html
 import re
 import unicodedata
+import uuid
 from dataclasses import dataclass
+
+from markdown_it import MarkdownIt
 
 
 @dataclass(frozen=True)
@@ -41,25 +44,19 @@ def _escaped(text: str, at: int) -> bool:
 
 
 def _code_mask(body: str) -> bytearray:
-    """Protect fenced blocks and matched backtick spans, keeping original offsets."""
+    """Protect code blocks and matched backtick spans, keeping original offsets."""
     mask = bytearray(len(body))
-    fence_char, fence_length = "", 0
-    offset = 0
-    for line in body.splitlines(keepends=True):
-        marker = re.match(r" {0,3}(`{3,}|~{3,})([^\r\n]*)", line)
-        if fence_char:
-            mask[offset : offset + len(line)] = b"\1" * len(line)
-            if (
-                marker
-                and marker[1][0] == fence_char
-                and len(marker[1]) >= fence_length
-                and not marker[2].strip()
-            ):
-                fence_char = ""
-        elif marker and (marker[1][0] == "~" or "`" not in marker[2]):
-            fence_char, fence_length = marker[1][0], len(marker[1])
-            mask[offset : offset + len(line)] = b"\1" * len(line)
-        offset += len(line)
+    if not ("`" in body or "~~~" in body or "    " in body or "\t" in body):
+        return mask
+    # Block parsing handles quote and list containers as well as root fences.
+    offsets = [0, *(m.end() for m in re.finditer(r"\r\n?|\n", body)), len(body)]
+    blocks = []
+    parser = MarkdownIt("commonmark", {"html": False})
+    parser.block.parse(body.replace("\r\n", "\n").replace("\r", "\n"), parser, {}, blocks)
+    for token in blocks:
+        if token.type in {"fence", "code_block"} and token.map:
+            start, end = (offsets[i] for i in token.map)
+            mask[start:end] = b"\1" * (end - start)
     runs = list(re.finditer(r"`+", body))
     index = 0
     while index < len(runs):
@@ -70,8 +67,10 @@ def _code_mask(body: str) -> bytearray:
         close = index + 1
         while close < len(runs):
             candidate = runs[close]
-            # An inline span cannot cross a fenced block.
-            if mask[candidate.start()]:
+            # Inline spans cannot cross paragraph or code block boundaries.
+            if mask[candidate.start()] or re.search(
+                r"\n[ \t\r]*\n", body[runs[close - 1].end() : candidate.start()]
+            ):
                 break
             if len(candidate[0]) == len(opener[0]):
                 mask[opener.start() : candidate.end()] = b"\1" * (candidate.end() - opener.start())
@@ -169,14 +168,43 @@ def _title_links(line: str) -> str:
             # Every opener before this bracket has the same invalid closing bracket.
             at = end + 1
             continue
-        close = line.find(")", end + 2)
-        if close < 0:
+        close = end + 2
+        depth = 1
+        while close < len(line):
+            if line[close] == "\\":
+                close += 2
+                continue
+            if line[close] == "(":
+                depth += 1
+            if line[close] == ")":
+                depth -= 1
+                if not depth:
+                    break
+            close += 1
+        if depth:
             break
         marker = at - 1 if at > start and line[at - 1] == "!" else at
         parts.extend((line[start:marker], line[at + 1 : end]))
         start = at = close + 1
     parts.append(line[start:])
     return "".join(parts)
+
+
+def _title_autolink(value: str) -> bool:
+    """Recognize URL and email captions with bounded scans of the original text."""
+    if not value or any(char.isspace() or char in "<>" for char in value):
+        return False
+    scheme, colon, _ = value.partition(":")
+    if (
+        colon
+        and scheme
+        and scheme[0].isascii()
+        and scheme[0].isalpha()
+        and all(char.isalnum() or char in "_+.-" for char in scheme)
+    ):
+        return True
+    local, _, domain = value.partition("@")
+    return bool(local and domain and "@" not in domain)
 
 
 def _title_tags(line: str) -> str:
@@ -187,13 +215,31 @@ def _title_tags(line: str) -> str:
         if end < 0:
             break
         parts.append(line[start:at])
+        caption = line[at + 1 : end]
+        if _title_autolink(caption):
+            parts.append(caption)
         start = end + 1
     parts.append(line[start:])
     return "".join(parts)
 
 
+def _title_prose(line: str) -> str:
+    line = _title_links(line)
+    line = _title_tags(line)
+    line = re.sub(r"(?<!\\)\*{1,3}(?!\s)([^*]+)(?<!\s)\*{1,3}", r"\1", line)
+    line = re.sub(r"(?<![\w\\])_{1,3}([^_]+)_{1,3}(?!\w)", r"\1", line)
+    line = re.sub(r"(?<!\\)~~(.*?)~~", r"\1", line)
+    line = re.sub(r"\\([\\`*_{}\[\]()#+.!>~-])", r"\1", line)
+    return html.unescape(line)
+
+
 def _title_code(line: str) -> str:
     runs = list(re.finditer(r"`+", line))
+    if not runs:
+        return _title_prose(line)
+    # Keep code literal while parsing surrounding link captions or emphasis.
+    key = uuid.uuid4().hex
+    spans = {}
     longest = [0] * (len(runs) + 1)
     for index in range(len(runs) - 1, -1, -1):
         longest[index] = max(len(runs[index][0]), longest[index + 1])
@@ -214,12 +260,14 @@ def _title_code(line: str) -> str:
             while len(runs[closer][0]) < width:
                 closer += 1
             close = runs[closer].start()
-        parts.extend((line[start:opener], line[opener + width : close]))
+        marker = f"{key}{opener}!"
+        spans[marker] = line[opener + width : close]
+        parts.extend((line[start:opener], marker))
         start = close + width
         while index < len(runs) and runs[index].end() <= start:
             index += 1
     parts.append(line[start:])
-    return "".join(parts)
+    return re.sub(key + r"[0-9]+!", lambda m: spans[m[0]], _title_prose("".join(parts)))
 
 
 def title_of(body: str, limit: int = 120) -> str:
@@ -227,14 +275,7 @@ def title_of(body: str, limit: int = 120) -> str:
     line = next((line.strip() for line in body.splitlines() if line.strip()), "")
     line = re.sub(r"^ {0,3}(?:#{1,6}\s+|>\s*|[-+*]\s+|\d+[.)]\s+)", "", line)
     line = re.sub(r"^\[[ xX]\]\s*", "", line)
-    line = _title_links(line)
-    line = _title_tags(line)
-    line = _title_code(line)
-    line = re.sub(r"(?<!\\)\*{1,3}([^*]+)\*{1,3}", r"\1", line)
-    line = re.sub(r"(?<![\w\\])_{1,3}([^_]+)_{1,3}(?!\w)", r"\1", line)
-    line = re.sub(r"(?<!\\)~~(.*?)~~", r"\1", line)
-    line = re.sub(r"\\([\\`*_{}\[\]()#+.!>~-])", r"\1", line)
-    line = html.unescape(line).strip()
+    line = _title_code(line).strip()
     if len(line) <= limit:
         return line
     cut = line[:limit]
@@ -252,7 +293,8 @@ def fold(text: str) -> str:
 
 def search_query(q: str, *, match_any: bool = False) -> tuple[str, list[str]]:
     """Quote FTS terms and phrases; pull inline labels out into separate filters."""
-    filters = labels(q)
+    outside = re.sub(r'"[^"\n]*"', lambda m: "x" * len(m[0]), q)
+    filters = labels(outside)
     for token in reversed(filters):
         q = q[: token.start] + " " * (token.end - token.start) + q[token.end :]
     terms: list[tuple[str, bool]] = []
@@ -273,8 +315,6 @@ def search_query(q: str, *, match_any: bool = False) -> tuple[str, list[str]]:
 
 def task_counts(body: str) -> tuple[int, int]:
     """Count checkbox lines consistently, excluding block and inline code."""
-    from markdown_it import MarkdownIt
-
     opened, total = 0, 0
     for token in MarkdownIt().parse(body):
         if token.type != "inline":

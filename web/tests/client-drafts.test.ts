@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   DraftController,
+  copyDraftText,
+  signOutCount,
   createIdempotencyKey,
   draftStorageKey,
   listDrafts,
@@ -675,5 +677,73 @@ describe("independent tab recovery", () => {
     await open().saveAutomatically();
     expect(update.mock.calls[0][3]).toMatch(/^[a-f0-9-]{36}$/);
     expect(update.mock.calls[1]).toEqual(update.mock.calls[0]);
+  });
+});
+
+describe("draft recovery", () => {
+  it("counts all affected spaces without listing another space's text", () => {
+    const a = JSON.stringify(["user", "a", "session"]);
+    const b = JSON.stringify(["user", "b", "session"]);
+    const c = JSON.stringify(["different", "c", "session"]);
+    const storage = new Map<string, string>();
+    for (const owner of [a, c])
+      storage.set(
+        draftStorageKey(owner, "composer"),
+        JSON.stringify({ body: "private", revision: 1 }),
+      );
+    const store = {
+      key: (i: number) => [...storage.keys()][i],
+      length: storage.size,
+      getItem: (k: string) => storage.get(k) ?? null,
+    } as Storage;
+    expect(listDrafts(store, b)).toEqual([]);
+    expect(signOutCount(store, b)).toBe(1);
+  });
+  it("replays later captures independently after a refusal", async () => {
+    const first = deferred<Note>();
+    const create = vi
+      .fn()
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementation(async (body: string) => note(body));
+    const controller = new DraftController(memory(), "draft", {
+      create,
+      update: vi.fn(),
+    });
+    controller.setBody("A");
+    const sending = controller.save();
+    controller.setBody("B");
+    void controller.save();
+    first.reject(new ApiError(422, "validation_failed"));
+    await sending;
+    await controller.saveAutomatically();
+    expect(create.mock.calls.map((call) => call[0])).toEqual(["A", "B"]);
+    expect(controller.waiting()).toEqual([]);
+    expect(controller.getSnapshot().body).toBe("A");
+  });
+  it("ignores an older response after a newer version is saved", () => {
+    const controller = new DraftController(
+      memory(),
+      "draft",
+      { create: vi.fn(), update: vi.fn() },
+      note("new", 2),
+    );
+    controller.syncNote(note("old", 1));
+    expect(controller.getSnapshot().body).toBe("new");
+  });
+  it("copies one pending body plus all decision fields", () => {
+    expect(
+      copyDraftText({
+        body: "edit",
+        revision: 1,
+        pending: { body: "edit", revision: 1, key },
+      }),
+    ).toBe("edit");
+    expect(
+      copyDraftText({
+        body: "",
+        revision: 1,
+        decision: { rationale: "why", review_on: "2027-01-02" },
+      }),
+    ).toBe("why\n2027-01-02");
   });
 });

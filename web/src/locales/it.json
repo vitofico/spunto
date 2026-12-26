@@ -536,6 +536,7 @@
     "profilepanel.change_password_2": "Cambia password",
     "profilepanel.your_web_sessions_will_be_signed_out_device": "Le tue sessioni web saranno disconnesse. I token dei dispositivi e di accesso mantengono l’accesso attuale.",
     "profilepanel.sign_out": "Disconnettersi?",
+    "profilepanel.other_spaces": "Alcune bozze sono in altri spazi. Cambia spazio per controllarle prima di uscire.",
     "profilepanel.value1_on_this_browser_will_be_erased": "{value1} in questo browser verrà cancellato.",
     "profilepanel.sign_out_and_erase": "Disconnetti e cancella",
     "profilepanel.sign_out_2": "Disconnetti",

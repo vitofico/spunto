@@ -8,6 +8,7 @@ import sqlite3
 import tempfile
 import zipfile
 from pathlib import Path
+from urllib.parse import unquote
 
 from markdown_it import MarkdownIt
 
@@ -21,13 +22,19 @@ from spunto.store.db import DB_NAME
 def _rewrite_links(body: str, replacements: dict[str, str]) -> str:
     if not replacements:
         return body
-    urls = "|".join(re.escape(url) for url in sorted(replacements, key=len, reverse=True))
+    parser = MarkdownIt()
+    aliases = dict(replacements)
+    for url, value in replacements.items():
+        raw = unquote(url)
+        if parser.normalizeLink(raw) == url:
+            aliases[raw] = value
+    urls = "|".join(re.escape(url) for url in sorted(aliases, key=len, reverse=True))
     protected = _code_mask(body)
     offsets = [0]
     for line in body.splitlines(keepends=True):
         offsets.append(offsets[-1] + len(line))
     destinations = set()
-    for token in MarkdownIt().parse(body):
+    for token in parser.parse(body):
         if token.type in {"code_block", "fence"} and token.map:
             start, end = offsets[token.map[0]], offsets[token.map[1]]
             protected[start:end] = b"\1" * (end - start)
@@ -52,22 +59,32 @@ def _rewrite_links(body: str, replacements: dict[str, str]) -> str:
         elif char == "]" and brackets:
             brackets.pop()
             match = inline.match(body, at + 1)
-            if match and match["url"] in destinations and match["url"] in replacements:
+            if (
+                match
+                and parser.normalizeLink(match["url"]) in destinations
+                and match["url"] in aliases
+            ):
                 start, end = match.span("url")
-                edits.append((start, end, replacements[match["url"]]))
+                edits.append((start, end, aliases[match["url"]]))
         elif char == "\n" and at and body[at - 1] == "\n":
             brackets.clear()
-    reference = re.compile(r"(?m)^ {0,3}\[[^\n\]]+\]:[ \t]*<?(?P<url>" + urls + r")(?=[\s>]|$)")
+    reference = re.compile(
+        r"(?m)^ {0,3}\[[^\n\]]+\]:[ \t]*(?:\n[ \t]*)?<?(?P<url>" + urls + r")(?=[\s>]|$)"
+    )
     for match in reference.finditer(body):
-        if match["url"] in destinations and match["url"] in replacements:
+        if parser.normalizeLink(match["url"]) in destinations and match["url"] in aliases:
             start, end = match.span("url")
             if not protected[start]:
-                edits.append((start, end, replacements[match["url"]]))
+                edits.append((start, end, aliases[match["url"]]))
     for match in re.finditer(r"<(?P<url>" + urls + r")>", body):
         start, end = match.span("url")
         if any(left <= start and right >= end for left, right, _ in edits):
             continue
-        if not protected[start] and match["url"] in destinations:
+        if (
+            not protected[start]
+            and match["url"] in destinations
+            and re.match(r"[a-zA-Z][a-zA-Z0-9+.-]{1,31}:", match["url"])
+        ):
             back = match.start()
             while back and body[back - 1] == "\\":
                 back -= 1

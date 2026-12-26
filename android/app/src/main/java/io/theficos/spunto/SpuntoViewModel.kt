@@ -18,6 +18,20 @@ import kotlinx.serialization.json.*
 class SpuntoViewModel internal constructor(application:Application,val container:ReplicaContainer):AndroidViewModel(application) {
  constructor(application:Application):this(application,(application as SpuntoApplication).container.current)
  val repository=container.repository
+ internal val localTrash by lazy {
+  io.theficos.spunto.data.local.LocalTrash(repository,listOf("pending-attachments","draft-images","recordings").map {container.privateDirectory(it)})
+ }
+ internal val ownsTrash=combine(container.auth.config,repository.dao.observeState()) {config,state ->
+  (config==null || container.replicaId=="signed-out") && localTrash.ownsTrash(state)
+ }.distinctUntilChanged()
+ internal suspend fun expireTrash() {
+  if(ownsTrash.first()) localTrash.expire()
+ }
+ internal fun deleteForever(note:Note,deleted:()->Unit)=task {
+  requireWorkspaceWrite()
+  if(ownsTrash.first() && localTrash.deleteForever(note.id,note.trashedAt)) deleted()
+  else message.value=container.context.getString(R.string.trash_delete_blocked)
+ }
  private val historyRepository by lazy { HistoryRepository(repository,container.auth) }
  val hasNotes=repository.dao.noteExists().stateIn(viewModelScope,SharingStarted.WhileSubscribed(5000),false)
  val noteChanges=repository.dao.noteChanges().scan(0L) {version,_ ->version+1}.stateIn(viewModelScope,SharingStarted.WhileSubscribed(5000),0L)
@@ -62,6 +76,7 @@ class SpuntoViewModel internal constructor(application:Application,val container
  val reauthenticate=MutableStateFlow(false)
  val remote=MutableStateFlow(JsonObject(emptyMap()))
  init {
+  task {expireTrash()}
   viewModelScope.launch {status.collect {if(it==SyncStatus.NeedsSignIn) reauthenticate.value=true}}
   viewModelScope.launch {auth.collect {config ->
    if(config!=pluginConfig) {

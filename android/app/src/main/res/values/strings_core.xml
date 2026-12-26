@@ -325,4 +325,7 @@
     <string name="core_link_waiting_to_sync">Link inserted on the server. Waiting to sync.</string>
     <string name="core_expand_composer">Expand composer</string>
     <string name="core_capture_insert">Insert</string>
+    <string name="trash_delete">Delete forever</string>
+    <string name="trash_delete_warning">This permanently deletes the note, its history and its attachments from this phone. This cannot be undone.</string>
+    <string name="trash_delete_blocked">Cannot delete this note. Check for unsaved changes or pending sync.</string>
 </resources>

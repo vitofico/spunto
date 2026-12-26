@@ -98,7 +98,7 @@ fun hasOpenTasks(body:String)=taskMarkers(body).any {!it.checked}
  val links=MarkdownLinks(MaterialTheme.colorScheme.primary,SpuntoColors.ruleStrong,{ target -> if(internalMarkdownTarget(target)) onLink?.invoke(target) else if(target.startsWith("https://") || target.startsWith("http://")) runCatching { uri.openUri(target) } },onLabel,onText,body,noteNames,MaterialTheme.colorScheme.onPrimaryContainer,icons=maxLines==null)
  if(maxLines!=null) {
   val resources=LocalContext.current.resources
-  val excerpt=inline(document,links) {alt -> resources.getString(R.string.design_image,alt)}
+  val excerpt=inline(document,links) {alt -> if(alt.isBlank()) resources.getString(R.string.design_image_label) else resources.getString(R.string.design_image,alt)}
   TappableText(excerpt,markdownBodyStyle(machine,SpuntoType.reading).copy(color=MaterialTheme.colorScheme.onSurface),null,maxLines=maxLines)
   return
  }
@@ -153,7 +153,7 @@ internal fun sourceOffset(body:String,start:Int,end:Int,rendered:CharSequence,of
 }
 @Composable private fun MarkdownBlock(current:Node,body:String,tasks:Map<Int,TaskMarker>,machine:Boolean,links:MarkdownLinks,onToggle:((Int)->Unit)?) {
  val resources=LocalContext.current.resources
- fun renderInline(node:Node)=inline(node,links) {alt -> resources.getString(R.string.design_image,alt)}
+ fun renderInline(node:Node)=inline(node,links) {alt -> if(alt.isBlank()) resources.getString(R.string.design_image_label) else resources.getString(R.string.design_image,alt)}
  if((current is Heading || current is org.commonmark.node.Paragraph) && current.sourceSpans.any {it.lineIndex in tasks}) {
   TaskParagraph(current,renderInline(current),tasks,machine,links,onToggle)
   return
@@ -218,13 +218,18 @@ private fun plain(node: Node):String = when(node) { is org.commonmark.node.Text 
 /** Inline #labels, as the core tokenizer reads them outside code: a letter- or digit-led path of up to five segments after a space or bracket. */
 private val inlineLabel=Regex("(?<=^|[\\s(\\[])#([\\p{L}\\p{N}\\p{M}_-]+(?:/[\\p{L}\\p{N}\\p{M}_-]+){0,4})(?![\\p{L}\\p{N}\\p{M}_/-])")
 internal fun inlineLabels(text:String):List<IntRange> = inlineLabel.findAll(text).filterNot { match -> match.groupValues[1].substringBefore('/').all(Char::isDigit) }.map { it.range }.toList()
+private val queuedImageMarker=Regex("""\[image:[0-9a-f-]{36}]""")
+/** Only display text changes. Storage, checklist offsets and upload replacement use the original source. */
+fun displayImageMarkers(text:String,label:String):String =
+ if("[image:" in text) queuedImageMarker.replace(text) {label} else text
+
 internal fun inline(node:Node,links:MarkdownLinks?,imageDescription:(String)->String):AnnotatedString {
  val code=mutableListOf<IntRange>()
  val builder=AnnotatedString.Builder()
  fun walk(n:Node) {
   fun children() { var child=n.firstChild; while(child!=null) { walk(child); child=child.next } }
   when(n) {
-   is org.commonmark.node.Text -> builder.append(n.literal)
+   is org.commonmark.node.Text -> builder.append(if("[image:" in n.literal) displayImageMarkers(n.literal,imageDescription("")) else n.literal)
    is SoftLineBreak,is HardLineBreak -> builder.append("\n")
    is Code -> { val start=builder.length;builder.withStyle(SpanStyle(fontFamily=monoFont(),fontSize=0.88.em)) { append(n.literal) };code+=start until builder.length }
    is Emphasis -> builder.withStyle(SpanStyle(fontStyle=FontStyle.Italic)) { children() }

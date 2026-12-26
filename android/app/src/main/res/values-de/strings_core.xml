@@ -325,4 +325,7 @@
     <string name="core_link_waiting_to_sync">Link auf dem Server eingefügt. Synchronisierung steht noch aus.</string>
     <string name="core_expand_composer">Editor vergrößern</string>
     <string name="core_capture_insert">Einfügen</string>
+    <string name="trash_delete">Endgültig löschen</string>
+    <string name="trash_delete_warning">Die Notiz, ihr Verlauf und ihre Anhänge werden von diesem Telefon gelöscht. Dies lässt sich nicht rückgängig machen.</string>
+    <string name="trash_delete_blocked">Die Notiz kann nicht gelöscht werden. Prüfe ungespeicherte Änderungen oder ausstehende Synchronisierungen.</string>
 </resources>

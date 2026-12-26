@@ -99,6 +99,16 @@ interface SpuntoDao {
  @Query("INSERT OR IGNORE INTO restore_candidates(id,version,baseHash) SELECT noteId,0,NULL FROM outbox WHERE kind='note.restore' AND noteId IS NOT NULL AND error IS NULL") suspend fun includeOlderRestores()
  @Query("DELETE FROM restore_candidates") suspend fun clearRestoreCandidates()
  @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun put(note: NoteEntity): Long
+ @Query("SELECT id FROM notes WHERE trashed=1 AND serverRev=0 AND trashedAt>0 AND trashedAt<=:cutoff")
+ suspend fun expiredLocalTrash(cutoff:Long):List<String>
+ @Query("SELECT EXISTS(SELECT 1 FROM outbox_notes x JOIN outbox q ON q.opId=x.opId WHERE x.noteId=:id AND (q.sent=1 OR q.noteId IS NOT :id OR EXISTS(SELECT 1 FROM outbox_notes y WHERE y.opId=q.opId AND y.noteId<>:id)))")
+ suspend fun hasSharedOrSentWork(id:String):Boolean
+ @Query("SELECT * FROM recording_drafts WHERE noteId=:id OR draftId=:id")
+ suspend fun noteRecordings(id:String):List<RecordingDraftEntity>
+ @Query("DELETE FROM recording_drafts WHERE noteId=:id AND state IN ('retained','discarded')")
+ suspend fun clearFinishedRecordings(id:String)
+ @Query("DELETE FROM drafts WHERE id=:id") suspend fun removeNoteDraft(id:String)
+ @Query("SELECT * FROM plugin_output WHERE noteId=:id") suspend fun noteOutputs(id:String):List<PluginOutputEntity>
  @Query("DELETE FROM notes WHERE id=:id") suspend fun removeNoteRow(id:String)
  @Query("DELETE FROM revisions WHERE noteId=:id") suspend fun clearLocalHistory(id:String)
  @Query("DELETE FROM server_revisions WHERE noteId=:id") suspend fun clearCachedHistory(id:String)

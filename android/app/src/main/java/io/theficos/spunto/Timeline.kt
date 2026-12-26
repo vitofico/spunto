@@ -88,7 +88,7 @@ internal fun timelineRows(context:Context,notes:List<Note>,grouped:Boolean,today
 internal fun entryDescription(context:Context,note:Note,time:String):String {
  val tasks=taskMarkers(note.body)
  return buildList {
-  add(context.getString(R.string.core_entry_description,time,note.title.ifBlank { context.getString(R.string.core_untitled) }))
+  add(context.getString(R.string.core_entry_description,time,context.imageLabel(note.title).ifBlank { context.getString(R.string.core_untitled) }))
   labels(note.body).map { it.path.replace('/',' ') }.distinct().takeIf { it.isNotEmpty() }?.let { add(context.getString(R.string.core_entry_labels,it.joinToString(", "))) }
   if(note.pinned) add(context.getString(R.string.core_pinned))
   if(tasks.isNotEmpty()) add(context.getString(R.string.core_tasks_done,tasks.count { it.checked },tasks.size))
@@ -312,7 +312,7 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
    val previewActions=@Composable {
     if(note.pinned) Icon(painterResource(R.drawable.ic_pin),contentDescription=null,modifier=Modifier.size(14.dp),tint=SpuntoColors.ink3)
     if(note.pending) Text("◯",style=MaterialTheme.typography.labelSmall,color=SpuntoColors.ink3)
-    if(onActions!=null) IconButton(onClick=onActions,modifier=Modifier.size(48.dp).semantics {stateDescription=note.title.ifBlank {context.getString(R.string.core_untitled)}}) {Icon(painterResource(R.drawable.ic_more),contentDescription=context.getString(R.string.core_more_actions),modifier=Modifier.size(18.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
+    if(onActions!=null) IconButton(onClick=onActions,modifier=Modifier.size(48.dp).semantics {stateDescription=context.imageLabel(note.title).ifBlank {context.getString(R.string.core_untitled)}}) {Icon(painterResource(R.drawable.ic_more),contentDescription=context.getString(R.string.core_more_actions),modifier=Modifier.size(18.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
    }
    val previewType=SpuntoType.copy(reading=SpuntoType.reading.copy(fontFamily=readingFont(),fontSize=17.sp,lineHeight=26.sp),readingSmall=SpuntoType.readingSmall.copy(fontSize=15.sp,lineHeight=22.sp))
    val hasPreviewTasks=remember(preview.body) {taskMarkers(preview.body).isNotEmpty()}
@@ -413,6 +413,7 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
  }
  val page=model.paging(spec).collectAsLazyPagingItems()
  val trash=route=="trash"
+ LaunchedEffect(model,trash) {if(trash) model.task {model.expireTrash()}}
  val decisions=spec.valid && route==DecisionViewRoute
  NoteList(model,page,grouped=!trash,rememberLazyListState(),onNote,restore=trash,empty={
   when {

@@ -325,4 +325,7 @@
     <string name="core_link_waiting_to_sync">Lien inséré sur le serveur. En attente de synchronisation.</string>
     <string name="core_expand_composer">Agrandir l’éditeur</string>
     <string name="core_capture_insert">Insérer</string>
+    <string name="trash_delete">Supprimer définitivement</string>
+    <string name="trash_delete_warning">La note, son historique et ses pièces jointes seront supprimés de ce téléphone. Cette action est irréversible.</string>
+    <string name="trash_delete_blocked">Impossible de supprimer la note. Vérifiez les modifications non enregistrées et les synchronisations en attente.</string>
 </resources>

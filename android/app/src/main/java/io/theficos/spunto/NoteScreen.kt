@@ -231,6 +231,19 @@ import kotlinx.serialization.json.*
  val feedback=LocalFeedback.current
  val context=LocalContext.current
  val toolRunner=runner ?: rememberNoteToolRunner(model,note.id)
+ val local by model.ownsTrash.collectAsState(false)
+ val deletable=writable && local && note.trashed && note.serverRev==0
+ var confirming by remember(note.id,note.trashedAt) {mutableStateOf(false)}
+ if(confirming && deletable) {
+  AlertDialog(onDismissRequest={confirming=false},
+   title={Text(context.getString(R.string.trash_delete))},
+   text={Text(context.getString(R.string.trash_delete_warning))},
+   dismissButton={TextButton(onClick={confirming=false}) {Text(context.getString(R.string.core_cancel))}},
+   confirmButton={TextButton(onClick={
+    confirming=false
+    model.deleteForever(note) {onDismiss();onTrashed()}
+   }) {Text(context.getString(R.string.trash_delete),color=MaterialTheme.colorScheme.error)}})
+ }
  var linkSession by remember(note.id) {mutableStateOf<Pair<NotePickerSession,Int>?>(null)}
  LaunchedEffect(writable) {if(!writable) linkSession=null}
  linkSession?.takeIf {writable}?.let {(session,version) ->
@@ -278,6 +291,7 @@ import kotlinx.serialization.json.*
       val trashed=!note.trashed;model.flags(note.id,trashed=trashed);onDismiss()
       if(trashed) {feedback.show(context.getString(R.string.core_moved_trash),context.getString(R.string.core_undo)) {model.flags(note.id,trashed=false)};onTrashed()} else feedback.show(context.getString(R.string.core_restored))
      }
+     if(deletable) NoteSheetRow(R.drawable.ic_trash,context.getString(R.string.trash_delete),destructive=true) {confirming=true}
     }
    }
   }
@@ -372,7 +386,7 @@ internal fun LazyListScope.revisionHistoryItems(context:Context,revisions:List<R
    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable(onClickLabel=if(open) context.getString(R.string.core_hide_version) else context.getString(R.string.core_show_version)) {open=!open},verticalAlignment=Alignment.CenterVertically) {
     Column(Modifier.weight(1f)) {
      Text(summary,style=MaterialTheme.typography.bodyMedium)
-     if(!open) Text(titleOf(rev.body).ifBlank {context.getString(R.string.core_empty_note)},style=MaterialTheme.typography.bodySmall,color=SpuntoColors.ink3,maxLines=1,overflow=TextOverflow.Ellipsis)
+     if(!open) Text(context.imageLabel(titleOf(rev.body)).ifBlank {context.getString(R.string.core_empty_note)},style=MaterialTheme.typography.bodySmall,color=SpuntoColors.ink3,maxLines=1,overflow=TextOverflow.Ellipsis)
     }
    }
    if(open) {

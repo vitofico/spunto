@@ -30,3 +30,6 @@ internal fun imageAltAt(body:String,offset:Int):String? {
  }
  return null
 }
+
+internal fun android.content.Context.imageLabel(text:String):String =
+ io.theficos.spunto.core.design.displayImageMarkers(text,getString(io.theficos.spunto.core.design.R.string.design_image_label))

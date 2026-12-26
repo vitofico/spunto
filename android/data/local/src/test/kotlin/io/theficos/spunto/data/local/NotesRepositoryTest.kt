@@ -19,6 +19,71 @@ class NotesRepositoryTest {
  private lateinit var repo:NotesRepository
  @Before fun setup() { db=Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(),SpuntoDatabase::class.java).allowMainThreadQueries().build(); repo=NotesRepository(db) }
  @After fun close() { db.close() }
+ @Test fun localTrashWaitsForRecordingButNotAfterDiscard()=runBlocking {
+  val trash=LocalTrash(repo,emptyList())
+  val id=repo.create("audio")
+  val row=RecordingDraftEntity(uuidV7(),id,id,"partial","final","","recoverable",1)
+  repo.dao.putRecording(row)
+  repo.setFlags(id,trashed=true)
+  trash.expire(Long.MAX_VALUE)
+  assertNotNull(repo.dao.get(id))
+  repo.dao.putRecording(row.copy(state="discarded"))
+  trash.expire(Long.MAX_VALUE)
+  assertNull(repo.dao.get(id))
+  assertNull(repo.dao.recording(row.id))
+ }
+ @Test fun localTrashSkipsUnsavedDraftsAndAccountReplicas()=runBlocking {
+  val trash=LocalTrash(repo,emptyList())
+  val id=repo.create("original")
+  repo.setFlags(id,trashed=true)
+  repo.dao.putDraft(DraftEntity(id,"unsaved",1))
+  trash.expire(Long.MAX_VALUE)
+  assertNotNull(repo.dao.get(id))
+  assertEquals("unsaved",repo.dao.draftSnapshot(id)!!.body)
+  assertFalse(LocalTrash(NotesRepository(db,"account-test"),emptyList()).ownsTrash(null))
+ }
+ @Test fun localTrashExpiresAtThirtyDaysAndOnlyRemovesOwnedMedia()=runBlocking {
+  val file=java.io.File.createTempFile("photo",".jpg").apply {writeText("photo")}
+  val trash=LocalTrash(repo,listOf(file.parentFile!!))
+  val id=repo.create("original #retain")
+  repo.queueImage(id,file.absolutePath,"image/jpeg")
+  repo.setFlags(id,trashed=true)
+  val at=repo.dao.get(id)!!.trashedAt
+  val age=30L*86_400_000
+  trash.expire(at+age-1)
+  assertNotNull(repo.dao.get(id))
+  assertTrue(file.exists())
+  trash.expire(at+age)
+  assertNull(repo.dao.get(id))
+  assertTrue(repo.dao.outboxForNote(id).isEmpty())
+  assertFalse(repo.dao.hasOutboxForNote(id))
+  assertTrue(repo.dao.attachmentsForNote(id).isEmpty())
+  assertFalse(file.exists())
+ }
+ @Test fun localTrashPreservesRestoredBoundAndSharedFiles()=runBlocking {
+  val file=java.io.File.createTempFile("photo",".jpg").apply {writeText("photo")}
+  val trash=LocalTrash(repo,listOf(file.parentFile!!))
+  val id=repo.create("first")
+  val other=repo.create("other")
+  repo.queueImage(id,file.absolutePath,"image/jpeg")
+  repo.queueImage(other,file.absolutePath,"image/jpeg")
+  repo.setFlags(id,trashed=true)
+  val at=repo.dao.get(id)!!.trashedAt
+  repo.setFlags(id,trashed=false)
+  assertFalse(trash.deleteForever(id,at))
+  repo.setFlags(id,trashed=true)
+  val current=repo.dao.get(id)!!.trashedAt
+  assertFalse(trash.deleteForever(id,current-1))
+  assertTrue(trash.deleteForever(id,current))
+  assertTrue(file.exists())
+  repo.setFlags(other,trashed=true)
+  repo.dao.putState(SyncStateEntity(serverUrl="https://example.org"))
+  trash.expire(Long.MAX_VALUE)
+  assertFalse(trash.deleteForever(other,repo.dao.get(other)!!.trashedAt))
+  assertTrue(file.exists())
+  file.delete()
+  Unit
+ }
  @Test fun checkboxUsesCurrentTaskAndPreservesConcurrentProseAndLineEndings()=runBlocking {
   val shown=Note(uuidV7(),"- [ ] First\r\n- [ ] Second",serverRev=1)
   repo.putNote(shown)

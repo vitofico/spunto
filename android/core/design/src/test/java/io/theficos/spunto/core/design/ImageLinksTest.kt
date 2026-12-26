@@ -5,6 +5,16 @@ import org.junit.Test
 
 class ImageLinksTest {
  private val target="/a/00000000-0000-4000-8000-000000000001"
+ @Test fun queuedImagesRenderAsLabelsWithoutChangingCodeOrUploadReferences() {
+  val marker="[image:00000000-0000-4000-8000-000000000001]"
+  val source="Before $marker and $marker after"
+  val parser=org.commonmark.parser.Parser.builder().build()
+  assertEquals("Before Image and Image after",inline(parser.parse(source),null) {"Image"}.text)
+  assertEquals(marker,inline(parser.parse("`$marker`"),null) {"Image"}.text)
+  assertEquals(listOf(marker,marker),imageAttachmentReferences(source).map {it.first})
+  assertEquals("Bild",displayImageMarkers(marker,"Bild"))
+  assertEquals("[image:example]",displayImageMarkers("[image:example]","Bild"))
+ }
  @Test fun parsedImagesKeepSourcePositionsAndReferenceDestinations() {
   val body="A thought\n\n![first]($target)\n\n> ![second][photo]\n\n[photo]: $target"
   assertEquals(listOf(target to body.indexOf("![first]"),target to body.indexOf("![second]")),imageAttachmentReferences(body))

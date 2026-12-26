@@ -133,7 +133,8 @@ export function carryRotatedDrafts(
     throw new ApiError(409, "draft_recovery_required");
   }
 }
-export function eraseOwnerDrafts(storage: Storage, owner: string) {
+function ownerDraftKeys(storage: Storage, owner: string) {
+  const keys: string[] = [];
   const prefix = `spunto:draft:v1:${encodeURIComponent(owner)}:`;
   let account: string | undefined;
   try {
@@ -145,7 +146,7 @@ export function eraseOwnerDrafts(storage: Storage, owner: string) {
     const key = storage.key(i);
     if (!key?.startsWith("spunto:draft:v1:")) continue;
     if (key.startsWith(prefix)) {
-      storage.removeItem(key);
+      keys.push(key);
       continue;
     }
     if (account) {
@@ -153,11 +154,44 @@ export function eraseOwnerDrafts(storage: Storage, owner: string) {
         const identity: unknown = JSON.parse(
           decodeURIComponent(key.split(":")[3] ?? ""),
         );
-        if (Array.isArray(identity) && identity[0] === account)
-          storage.removeItem(key);
+        if (Array.isArray(identity) && identity[0] === account) keys.push(key);
       } catch {}
     }
   }
+  return keys;
+}
+export function eraseOwnerDrafts(storage: Storage, owner: string) {
+  for (const key of ownerDraftKeys(storage, owner)) storage.removeItem(key);
+}
+export function signOutCount(storage: Storage, owner: string) {
+  return ownerDraftKeys(storage, owner).reduce((count, key) => {
+    const draft = loadDraft(storage, key);
+    return count + (draft ? unsentCount(draft) : 0);
+  }, 0);
+}
+function unsentCount(draft: Draft) {
+  return (
+    (draft.outbox?.length ?? 0) +
+    (draft.nextDrafts?.length ?? 0) +
+    (draft.pending || draft.body.trim() || draft.decision ? 1 : 0)
+  );
+}
+export function copyDraftText(draft: Draft) {
+  const text = (entry: CaptureDraft) =>
+    [entry.body, entry.decision?.rationale, entry.decision?.review_on]
+      .filter(Boolean)
+      .join("\n");
+  return [
+    ...(draft.outbox ?? []),
+    ...(draft.pending && text(draft.pending) !== text(draft)
+      ? [draft.pending]
+      : []),
+    draft,
+    ...(draft.nextDrafts ?? []),
+  ]
+    .map(text)
+    .filter((value) => value.trim())
+    .join("\n\n---\n\n");
 }
 const validCapture = (p: CaptureDraft) =>
   !!p &&
@@ -469,7 +503,7 @@ export class DraftController {
   syncNote(note: Pick<Note, "id" | "body" | "version">) {
     if (note.id !== this.draft.noteId) return;
     if (!this.snapshot.dirty) {
-      if (note.version === this.draft.version) return;
+      if (note.version <= (this.draft.version ?? 0)) return;
       this.draft = {
         body: note.body,
         revision: this.draft.revision,
@@ -553,10 +587,10 @@ export class DraftController {
   };
   canSaveAutomatically = (): boolean =>
     this.allowed &&
-    (!this.snapshot.error || this.snapshot.error.retryable) &&
     (this.queued()
       ? !!this.draft.outbox?.length
-      : this.snapshot.dirty &&
+      : (!this.snapshot.error || this.snapshot.error.retryable) &&
+        this.snapshot.dirty &&
         !this.snapshot.conflict &&
         !this.snapshot.retryBlocked &&
         (!this.composer || this.snapshot.submitted));
@@ -806,10 +840,7 @@ export function keptDrafts(storage: Storage, owner: string) {
     if (!draft) continue;
     const queued = draft.outbox?.length ?? 0;
     waiting += queued + (draft.pending ? 1 : 0);
-    unsent +=
-      queued +
-      (draft.nextDrafts?.length ?? 0) +
-      (draft.pending || draft.body.trim() || draft.decision ? 1 : 0);
+    unsent += unsentCount(draft);
   }
   return { waiting, unsent };
 }

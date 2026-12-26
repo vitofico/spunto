@@ -256,3 +256,52 @@ it("signs out at once without drafts and warns before erasing unsent notes", asy
   );
   expect(logout).toHaveBeenCalledTimes(1);
 });
+
+it("retries a superseded edit and its latest text in one sign-out review", async () => {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  const { view } = fixture();
+  const key = draftStorageKey("fixture-owner", "note-1");
+  const pending = {
+    body: "first",
+    noteId: "note-1",
+    version: 1,
+    revision: 1,
+    key: "00000000-0000-4000-8000-000000000001",
+  };
+  localStorage.setItem(
+    key,
+    JSON.stringify({
+      body: "latest",
+      noteId: "note-1",
+      version: 1,
+      revision: 2,
+      pending,
+      submitted: true,
+    }),
+  );
+  const save = vi
+    .spyOn(api, "updateNote")
+    .mockImplementation(
+      async (id, body, version) =>
+        ({ id, body, version: version + 1 }) as never,
+    );
+  render(view());
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Sign out" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Review unsent notes" }),
+  );
+  await user.click(await screen.findByRole("button", { name: "Try again" }));
+  await waitFor(() =>
+    expect(save.mock.calls.map((call) => call.slice(1, 3))).toEqual([
+      ["first", 1],
+      ["latest", 2],
+    ]),
+  );
+  expect(localStorage.getItem(key)).toBeNull();
+});

@@ -24,7 +24,16 @@ export function renderedTasks(note: Note) {
       return [];
     const item = box.closest("li")?.cloneNode(true) as HTMLElement | undefined;
     item?.querySelectorAll("ul,ol,input").forEach((child) => child.remove());
-    return [{ offset, text: item?.textContent?.trim() || t("tasks.untitled") }];
+    const line = note.body
+      .slice(offset + 2)
+      .split(/\r?\n/, 1)[0]
+      ?.trim();
+    return [
+      {
+        offset,
+        text: item?.textContent?.trim() || line || t("tasks.untitled"),
+      },
+    ];
   });
 }
 export default function TaskRows({ notes }: { notes: Note[] }) {

@@ -1,3 +1,4 @@
+import { appendLabel, labelTokens } from "../src/lib/text";
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import {
   act,
@@ -222,4 +223,33 @@ it("leaves label suggestions and save keys to the input method and respects reve
   fireEvent.change(field, { target: { value: "#wor" } });
   expect(fireEvent.keyDown(field, { key: "Tab" })).toBe(false);
   expect(field.value.trim()).toBe("#work");
+});
+
+it("completes bracketed labels, avoids URL fragments and protects code", () => {
+  expect(activeLabel("(#wo", 4)).toBe("wo");
+  expect(activeLabel("[#wo", 4)).toBe("wo");
+  expect(
+    highlightedParts("https://example.org/#frag").some(
+      (p) => p.kind === "label",
+    ),
+  ).toBe(false);
+  const sample = "~~~\n- flag";
+  expect(continueList(sample, sample.length)).toBeNull();
+  expect(appendLabel("Label capture", "ideas")).toBe("Label capture #ideas");
+  expect(appendLabel(sample + "\n~~~", "work")).toBe(sample + "\n~~~\n#work");
+  expect(labelTokens("#x² #µ #μ #²").map((t) => t.key)).toEqual([
+    "x²",
+    "μ",
+    "μ",
+  ]);
+});
+it("offers folded labels and does not offer a number as a new label", async () => {
+  vi.mocked(api.labels).mockResolvedValue({
+    labels: [{ path: "perché", count: 2 }],
+  } as never);
+  render(<Controlled initial="" />, { wrapper: Wrapper });
+  fireEvent.change(field(), { target: { value: "#perche" } });
+  expect(await screen.findByRole("option", { name: "#perché" })).toBeTruthy();
+  fireEvent.change(field(), { target: { value: "#948" } });
+  expect(screen.queryByRole("listbox")).toBeNull();
 });

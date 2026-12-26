@@ -1350,9 +1350,8 @@ class Notes:
             visible_ids = {row["id"] for row in candidates}
             candidates = [{"id": note_id} for note_id in position if note_id in visible_ids]
         else:
-            # FTS5's rank ordering can stream a limited result. Calling bm25 in
-            # SELECT and sorting entire note bodies materializes every match.
-            order = "note_fts.rank" if ranked else "n.created_at DESC,n.id DESC"
+            # Resolve ties before applying the candidate limit.
+            order = "score,n.updated_at DESC,n.id DESC" if ranked else "n.created_at DESC,n.id DESC"
             if ranked:
                 conditions.append("note_fts.rank MATCH 'bm25(2.0,1.0,0.5)'")
             query = (
@@ -1364,13 +1363,6 @@ class Notes:
                 + " AND ".join(conditions)
                 + f" ORDER BY {order} LIMIT 50"
             )
-            if ranked:
-                # Equal scores (a duplicate, say) put the newer note first; only
-                # the 50 kept candidates are sorted again.
-                query = (
-                    f"SELECT id FROM ({query}) AS ranked"  # noqa: S608
-                    " ORDER BY score,updated_at DESC,id DESC"
-                )
             candidates = await conn.execute_fetchall(query, args)
         return candidates
 
@@ -1456,6 +1448,8 @@ class Notes:
             ).hexdigest()[:16]
             position = _cursor(cursor, fingerprint)
             semantic = "on"
+            if position and isinstance(position[0], str) and position[0] in ("on", "unavailable"):
+                semantic = position.pop(0)
             if position is None:
 
                 async def keyword_page():
@@ -1488,7 +1482,17 @@ class Notes:
                     for rank, note_id in enumerate(ids, 1):
                         if note_id in keyword_ids or note_id in meaning_ids:
                             scores[note_id] = scores.get(note_id, 0) + 1 / (60 + rank)
-                ordered = sorted(scores, key=lambda note_id: (-scores[note_id], note_id))[:50]
+                if sort == "recent" and scores:
+                    async with self.store.read() as conn:
+                        newest = await conn.execute_fetchall(
+                            "SELECT id FROM note WHERE id IN ("  # noqa: S608
+                            + ",".join("?" for _ in scores)
+                            + ") ORDER BY created_at DESC,id DESC LIMIT 50",
+                            list(scores),
+                        )
+                    ordered = [row["id"] for row in newest]
+                else:
+                    ordered = sorted(scores, key=lambda note_id: (-scores[note_id], note_id))[:50]
                 position = [
                     [
                         note_id,
@@ -1526,16 +1530,30 @@ class Notes:
                     [*args, *[item[0] for item in position]],
                 )
                 found = {row["id"]: row for row in rows}
-                eligible = [
-                    (note_id, kind)
-                    for note_id, kind in position
-                    if note_id in found
-                    and (
-                        kind == "keyword"
-                        or not found[note_id]["private"]
-                        and not found[note_id]["machine"]
+                keyword_matches = {note_id for note_id, kind in position if kind != "meaning"}
+                if cursor and keyword_matches:
+                    checked = await self._keyword_candidates(
+                        conn, conditions, args, match, False, list(keyword_matches)
                     )
-                ]
+                    keyword_matches = {row["id"] for row in checked}
+                eligible = []
+                for note_id, kind in position:
+                    row = found.get(note_id)
+                    if row is None:
+                        continue
+                    keyword_hit = note_id in keyword_matches
+                    meaning_hit = kind != "keyword" and not row["private"] and not row["machine"]
+                    if keyword_hit or meaning_hit:
+                        eligible.append(
+                            (
+                                note_id,
+                                "both"
+                                if keyword_hit and meaning_hit
+                                else "keyword"
+                                if keyword_hit
+                                else "meaning",
+                            )
+                        )
                 serialized = await self._serialize_many(
                     conn,
                     await full_rows(conn, [found[note_id] for note_id, _ in eligible[:limit]]),
@@ -1548,7 +1566,7 @@ class Notes:
             remaining = [list(item) for item in eligible[limit:]]
             return {
                 "hits": hits,
-                "next_cursor": _next(remaining, fingerprint) if remaining else None,
+                "next_cursor": _next([semantic, *remaining], fingerprint) if remaining else None,
                 "semantic": semantic,
             }
 

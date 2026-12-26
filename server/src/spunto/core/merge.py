@@ -56,11 +56,14 @@ def merge(base: str, current: str, incoming: str) -> str | None:
             for text in (base, current, incoming)
         ]
         result = merge(*normalized)
-        if (
-            result is not None
-            and not current.endswith(("\n", "\r"))
-            and not incoming.endswith(("\n", "\r"))
-        ):
+        # Three-way merge the final terminator independently of line text.
+        endings = ("\n", "\r")
+        terminated = (
+            incoming.endswith(endings)
+            if current.endswith(endings) == base.endswith(endings)
+            else current.endswith(endings)
+        )
+        if result is not None and not terminated:
             return result.removesuffix(ending)
         return result
     original = base.splitlines(keepends=True)

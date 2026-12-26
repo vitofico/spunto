@@ -283,7 +283,8 @@ internal fun searchSnippet(body:String,terms:List<String>,width:Int=160,title:St
 /** REST relevance order with authoritative unsynced bodies and pending local matches. */
 internal fun mergeSearchResults(localMatches:List<Note>,remote:List<Note>,replica:List<Note>):List<Note> {
  val pending=replica.filter { it.pending }.associateBy { it.id }
- return (remote.mapNotNull { hit -> pending[hit.id]?.takeUnless { it.trashed } ?: hit.takeUnless { pending[hit.id]?.trashed==true } } + localMatches.filter { it.pending && !it.trashed }).distinctBy { it.id }
+ val matching=localMatches.filter {it.pending && !it.trashed}.associateBy {it.id}
+ return (remote.mapNotNull {hit -> if(hit.id in pending) matching[hit.id] else hit} + matching.values).distinctBy {it.id}
 }
 
 /** Accumulated server relevance order and cursor for this query; local pending bodies are merged at presentation. */

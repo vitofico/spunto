@@ -57,3 +57,13 @@ it("requires review if a source moved before toggling", async () => {
   await screen.findByText(/changed.*Review/i);
   expect(update).not.toHaveBeenCalled();
 });
+
+it("uses the source line for a task outside a list", () => {
+  expect(
+    renderedTasks({
+      ...note,
+      body: "[ ] Pay rent",
+      html: '<p><input type="checkbox" data-checkbox-offset="1"> Pay rent</p>',
+    }),
+  ).toEqual([{ offset: 1, text: "Pay rent" }]);
+});

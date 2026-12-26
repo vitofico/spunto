@@ -186,14 +186,13 @@ class LocalLibraryArchive(private val notes:NotesRepository,private val imageDir
   fun draftId(id:String)=ids[id] ?: id
   fun assetId(id:String)=assetIds[id] ?: error("media_reference_missing")
   val uuidPattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-  val noteLinks=Regex("(/n/|note://)($uuidPattern)")
   val markers=Regex("\\[(image|recording):($uuidPattern)\\]")
   val noteIdsInPayload=Regex(uuidPattern)
   val markerByNote=attachmentRows.groupBy {it.text("noteId")}.mapValues {(_,rows) ->rows.groupBy {it.text("marker")}}
   val remoteByNote=attachmentRows.groupBy {it.text("noteId")}.mapValues {(_,rows) ->rows.filter {it.text("remoteId").isNotBlank()}.groupBy {it.text("remoteId")}}
   val remoteFallback=attachmentRows.filter {it.text("remoteId").isNotBlank()}.groupBy {it.text("remoteId")}
   fun text(body:String,owner:String?=null):String {
-   val linked=noteLinks.replace(body) {match ->match.groupValues[1]+(ids[match.groupValues[2]] ?: match.groupValues[2])}
+   val linked=rewriteArchiveNotes(body,ids)
    val local=markers.replace(linked) {match ->assetIds[match.groupValues[2]]?.let {"[${match.groupValues[1]}:$it]"} ?: match.value}
    val occurrences=mutableMapOf<String,Int>()
    return rewriteArchiveMedia(local) {remote,caption,raw ->
@@ -279,6 +278,40 @@ private fun JsonObject.spokenLanguage()=optional("language")?.takeIf {it in setO
 private fun JsonObject.number(name:String)=this[name]?.jsonPrimitive?.longOrNull ?: 0L
 private fun uuid(value:String)=runCatching {UUID.fromString(value).toString()==value}.getOrDefault(false)
 private val archiveMediaParser=Parser.builder().includeSourceSpans(IncludeSourceSpans.BLOCKS_AND_INLINES).build()
+/** Rewrite only parsed destinations and legacy lines consisting of a bare note reference. */
+internal fun rewriteArchiveNotes(body:String,ids:Map<String,String>):String {
+ if("/n/" !in body && "note://" !in body) return body
+ val reference=Regex("""(?:/n/|note://)([0-9a-fA-F-]{36})(?:[?#][^\s]*)?""")
+ val result=StringBuilder(body)
+ fun visit(node:Node) {
+  val target=when(node) {
+   is Link -> node.destination
+   is org.commonmark.node.LinkReferenceDefinition -> node.destination
+   is org.commonmark.node.Text -> node.literal
+   else -> null
+  }
+  val match=target?.let(reference::matchEntire)
+  if(match!=null && node.sourceSpans.isNotEmpty()) {
+   val id=match.groupValues[1]
+   val start=node.sourceSpans.first().inputIndex
+   val end=node.sourceSpans.last().let {it.inputIndex+it.length}
+   val raw=body.substring(start,end)
+   val at=raw.lastIndexOf(match.value)
+   // Plain paths are supported only as complete standalone legacy lines.
+   val standalone=node !is org.commonmark.node.Text ||
+    (raw==match.value && (start==0 || body[start-1] in "\r\n") && (end==body.length || body[end] in "\r\n"))
+   if(standalone && at>=0) ids[id.lowercase()]?.let {replacement ->
+    val first=start+at+match.groups[1]!!.range.first
+    result.replace(first,first+id.length,replacement)
+   }
+  }
+  if(node is Link || node is Image) return
+  var child=node.firstChild
+  while(child!=null) {visit(child);child=child.next}
+ }
+ visit(archiveMediaParser.parse(body))
+ return result.toString()
+}
 /** CommonMark owns caption/destination parsing; source spans preserve the author's caption bytes. */
 private fun rewriteArchiveMedia(body:String,replace:(String,String,String)->String?):String {
  val result=StringBuilder();var copied=0;var changed=false

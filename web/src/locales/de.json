@@ -536,6 +536,7 @@
     "profilepanel.change_password_2": "Passwort ändern",
     "profilepanel.your_web_sessions_will_be_signed_out_device": "Deine Websitzungen werden abgemeldet. Geräte- und Zugriffstoken behalten ihre aktuellen Berechtigungen.",
     "profilepanel.sign_out": "Abmelden?",
+    "profilepanel.other_spaces": "Einige Entwürfe sind in anderen Bereichen. Wechsle den Bereich, um sie vor der Abmeldung zu prüfen.",
     "profilepanel.value1_on_this_browser_will_be_erased": "{value1} in diesem Browser werden gelöscht.",
     "profilepanel.sign_out_and_erase": "Abmelden und löschen",
     "profilepanel.sign_out_2": "Abmelden",

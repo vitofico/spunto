@@ -2,6 +2,7 @@
 export function caseFold(text: string) {
   return text
     .toLowerCase()
+    .replaceAll("µ", "μ")
     .replaceAll("ß", "ss")
     .replaceAll("ς", "σ")
     .replaceAll("ſ", "s")
@@ -60,7 +61,11 @@ export function codeMask(body: string) {
     if (mask[open.index] || escaped(body, open.index)) continue;
     for (let j = i + 1; j < runs.length; j++) {
       const close = runs[j]!;
-      if (mask[close.index]) break;
+      if (
+        mask[close.index] ||
+        /\n[ \t\r]*\n/.test(body.slice(runs[j - 1]!.index, close.index))
+      )
+        break;
       if (open[0].length === close[0].length) {
         mask.fill(1, open.index, close.index + close[0].length);
         i = j;
@@ -70,6 +75,9 @@ export function codeMask(body: string) {
   }
   return mask;
 }
+// Unicode 16 Digit characters beyond Decimal_Number, matching Python str.isdigit.
+const labelDigit =
+  /[\p{Nd}²³¹፩፪፫፬፭፮፯፰፱᧚⁰⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉①②③④⑤⑥⑦⑧⑨⑴⑵⑶⑷⑸⑹⑺⑻⑼⒈⒉⒊⒋⒌⒍⒎⒏⒐⓪⓵⓶⓷⓸⓹⓺⓻⓼⓽⓿❶❷❸❹❺❻❼❽❾➀➁➂➃➄➅➆➇➈➊➋➌➍➎➏➐➑➒𐩀𐩁𐩂𐩃𐹠𐹡𐹢𐹣𐹤𐹥𐹦𐹧𐹨𑁒𑁓𑁔𑁕𑁖𑁗𑁘𑁙𑁚🄀🄁🄂🄃🄄🄅🄆🄇🄈🄉🄊]/u;
 export function labelTokens(body: string): LabelToken[] {
   const mask = codeMask(body);
   const result: LabelToken[] = [];
@@ -83,7 +91,7 @@ export function labelTokens(body: string): LabelToken[] {
     let end = at + 1;
     while (end < body.length && !mask[end]) {
       const char = String.fromCodePoint(body.codePointAt(end)!);
-      if (!/[\p{L}\p{Nd}\p{M}_\-/]/u.test(char)) break;
+      if (!/[\p{L}\p{M}_\-/]/u.test(char) && !labelDigit.test(char)) break;
       end += char.length;
     }
     const path = body.slice(at + 1, end).normalize("NFC");
@@ -91,13 +99,26 @@ export function labelTokens(body: string): LabelToken[] {
     if (
       [...path].length <= 128 &&
       segments.length <= 5 &&
-      !/^\p{Nd}+$/u.test(segments[0]!) &&
-      segments.every((part) => !!part && /^[\p{L}\p{Nd}_-]+$/u.test(part))
+      ![...segments[0]!].every((c) => labelDigit.test(c)) &&
+      segments.every(
+        (part) =>
+          !!part &&
+          [...part].every((c) => /[\p{L}_-]/u.test(c) || labelDigit.test(c)),
+      )
     )
       result.push({ path, key: caseFold(path), start: at, end });
     at = end - 1;
   }
   return result;
+}
+export function appendLabel(body: string, label: string) {
+  const key = labelKey(label);
+  const sameLine = body.trimEnd() + " #" + label;
+  if (labelTokens(sameLine).some((t) => t.key === key)) return sameLine;
+  const withTag = body + (body.endsWith("\n") ? "" : "\n") + "#" + label;
+  return labelTokens(withTag).some((t) => t.key === key)
+    ? withTag
+    : "#" + label + "\n\n" + body;
 }
 export function toggleCheckbox(body: string, index: number) {
   if (!Number.isInteger(index) || index < 0) return body;

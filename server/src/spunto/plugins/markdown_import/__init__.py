@@ -46,7 +46,7 @@ MAX_ATTACHMENT_BYTES = 20_000_000
 ORDINARY_ATTACHMENT_BYTES = 5_000_000
 # UTF-8 needs up to four bytes per codepoint, including front matter. The
 # decoded body and front-matter limits below remain separate and unchanged.
-MAX_FRONT_MATTER_CHARS = 16_000
+MAX_FRONT_MATTER_CHARS = MAX_BODY * 3
 MAX_MARKDOWN_BYTES = 4 * (MAX_BODY + MAX_FRONT_MATTER_CHARS) + 32
 ImportFormat = Literal["markdown", "obsidian", "notion", "evernote"]
 NOTION_PAGE = re.compile(r"(?P<title>.+) (?P<id>[0-9a-f]{32})$", re.IGNORECASE)
@@ -430,7 +430,7 @@ def scalar(value: str):
 def frontmatter(document: str) -> tuple[dict, str]:
     if not document.startswith("---\n"):
         return {}, document
-    end = document.find("\n---\n", 4)
+    end = document.find("\n---\n", 3)
     if end < 0 or end > MAX_FRONT_MATTER_CHARS:
         raise ValueError("A note has invalid or oversized front matter")
     metadata = {}
@@ -484,6 +484,13 @@ def destinations(body: str) -> set[str]:
                 if isinstance(target, str):
                     found.add(target)
     return found
+
+
+def _suffix(url: str) -> str:
+    parsed = urlsplit(url)
+    return ("?" + parsed.query if parsed.query else "") + (
+        "#" + parsed.fragment if parsed.fragment else ""
+    )
 
 
 def local_target(note_path: str, url: str) -> str | None:
@@ -578,14 +585,20 @@ def prepare(name: str, data: bytes, now: int, source_format: ImportFormat = "mar
             recognized = labels("#" + tag)
             if (
                 len(recognized) == 1
-                and recognized[0].path == tag
+                and recognized[0].end == len(tag) + 1
                 and recognized[0].key not in existing
             ):
-                appended.append("#" + tag)
+                appended.append("#" + recognized[0].path)
                 existing.add(recognized[0].key)
         if appended:
-            body += "\n\n" + " ".join(appended)
-    if len(body) > MAX_BODY:
+            tag_line = " ".join(appended)
+            candidate = body + "\n\n" + tag_line
+            body = (
+                candidate
+                if existing <= {token.key for token in labels(candidate)}
+                else tag_line + "\n\n" + body
+            )
+    if len(body) > MAX_BODY and not own:
         raise ValueError("A note exceeds 100,000 characters")
     if len(key) > 200:
         key = key.partition(":")[0] + "-sha256:" + hashlib.sha256(key.encode()).hexdigest()
@@ -698,6 +711,15 @@ async def run_import(ctx: Ctx, source: Bundle, *, dry_run: bool = True) -> Impor
                     problems.append({"reason": "missing_link", "target": target})
                 continue
             targets[url] = target
+        # Preflight the exact size after resolving links, before any writes.
+        # Attachment URLs have the same /a/ + UUID shape for each upload.
+        projected = {
+            url: ("/n/" + note_ids[target] if target in note_ids else "/a/" + "0" * 36)
+            + _suffix(url)
+            for url, target in targets.items()
+        }
+        if len(await ctx.to_thread(_rewrite_links, note["body"], projected)) > MAX_BODY:
+            raise ValueError("A note exceeds 100,000 characters after resolving links")
         fingerprint = hashlib.sha256()
         fingerprint.update(source.files[note["name"]])
         if source.format in {"obsidian", "notion"}:
@@ -777,7 +799,7 @@ async def run_import(ctx: Ctx, source: Bundle, *, dry_run: bool = True) -> Impor
         replacements = {}
         for url, target in targets.items():
             if target in note_ids:
-                replacements[url] = "/n/" + note_ids[target]
+                replacements[url] = "/n/" + note_ids[target] + _suffix(url)
             else:
                 if target not in attached_urls:
                     attached = await ctx.attachments.write(
@@ -786,7 +808,7 @@ async def run_import(ctx: Ctx, source: Bundle, *, dry_run: bool = True) -> Impor
                         mime=mimetypes.guess_type(target)[0],
                     )
                     attached_urls[target] = attached["url"]
-                replacements[url] = attached_urls[target]
+                replacements[url] = attached_urls[target] + _suffix(url)
         body = _rewrite_links(note["body"], replacements)
         if old:
             saved = await ctx.notes.update_own(

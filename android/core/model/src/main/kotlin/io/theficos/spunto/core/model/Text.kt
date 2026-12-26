@@ -24,7 +24,8 @@ fun labels(body: String): List<Label> {
  val runs = Regex("`+").findAll(body).toList(); var ri = 0
  while (ri < runs.size) { val opener = runs[ri]; if (!mask[opener.range.first] && !escaped(body, opener.range.first)) {
    var close = ri + 1
-   while (close < runs.size && !mask[runs[close].range.first]) { if (runs[close].value.length == opener.value.length) { for (i in opener.range.first..runs[close].range.last) mask[i] = true; ri = close; break }; close++ }
+   while (close < runs.size && !mask[runs[close].range.first]) { if (Regex("\\n[ \\t\\r]*\\n").containsMatchIn(body.substring(runs[close-1].range.last+1,runs[close].range.first))) break
+    if (runs[close].value.length == opener.value.length) { for (i in opener.range.first..runs[close].range.last) mask[i] = true; ri = close; break }; close++ }
   }; ri++ }
  val found = mutableListOf<Label>(); var at = 0
  while (at < body.length) {
@@ -56,8 +57,17 @@ private fun titleLinks(line: String): String {
             at = end + 1
             continue
         }
-        val close = line.indexOf(')', end + 2)
-        if (close < 0) break
+        var close=end+2
+        var depth=1
+        while(close<line.length) {
+            when(line[close]) {
+                '\\' -> { close+=2;continue }
+                '(' -> depth++
+                ')' -> if(--depth==0) break
+            }
+            close++
+        }
+        if(depth!=0) break
         val marker = if (at > start && line[at - 1] == '!') at - 1 else at
         result.append(line, start, marker).append(line, at + 1, end)
         start = close + 1
@@ -75,6 +85,8 @@ private fun titleTags(line: String): String {
         val end = line.indexOf('>', at + 1)
         if (end < 0) break
         result.append(line, start, at)
+        val inner=line.substring(at+1,end)
+        if(Regex("""(?:[a-zA-Z][\w+.-]*:[^\s<>]*|[^\s<>@]+@[^\s<>@]+)""").matches(inner)) result.append(inner)
         start = end + 1
     }
     return result.append(line, start, line.length).toString()
@@ -82,6 +94,9 @@ private fun titleTags(line: String): String {
 
 private fun titleCode(line: String): String {
     val runs = Regex("`+").findAll(line).map { it.range }.toList()
+    if(runs.isEmpty()) return titleProse(line)
+    val key=java.util.UUID.randomUUID().toString()
+    val spans=mutableMapOf<String,String>()
     val following = IntArray(runs.size)
     var longest = 0
     var nextStart = line.length
@@ -117,22 +132,28 @@ private fun titleCode(line: String): String {
             while (runs[closer].last + 1 - runs[closer].first < width) closer++
             close = runs[closer].first
         }
-        result.append(line, start, opener).append(line, opener + width, close)
+        val marker="$key$opener!"
+        spans[marker]=line.substring(opener+width,close)
+        result.append(line,start,opener).append(marker)
         start = close + width
         while (index < runs.size && runs[index].last < start) index++
     }
-    return result.append(line, start, line.length).toString()
+    return Regex("${key}[0-9]+!").replace(titleProse(result.append(line,start,line.length).toString())) { spans.getValue(it.value) }
 }
 
-fun titleOf(body: String, limit: Int = 120): String {
- var line = body.lineSequence().map(String::trim).firstOrNull(String::isNotEmpty).orEmpty()
- line = line.replace(Regex("^ {0,3}(?:#{1,6}\\s+|>\\s*|[-+*]\\s+|\\d+[.)]\\s+)"), "").replace(Regex("^\\[[ xX]\\]\\s*"), "")
- line = titleCode(titleTags(titleLinks(line)))
- line = line.replace(Regex("(?<!\\\\)\\*{1,3}([^*]+)\\*{1,3}"), "$1").replace(Regex("(?<![\\w\\\\])_{1,3}([^_]+)_{1,3}(?!\\w)"), "$1").replace(Regex("(?<!\\\\)~~(.*?)~~"), "$1").replace(Regex("\\\\([\\\\`*_{}\\[\\]()#+.!>~-])"), "$1")
+private fun titleProse(value:String):String {
+ var line=titleTags(titleLinks(value))
+ line = line.replace(Regex("(?<!\\\\)\\*{1,3}(?!\\s)([^*]+)(?<!\\s)\\*{1,3}"), "$1").replace(Regex("(?<![\\w\\\\])_{1,3}([^_]+)_{1,3}(?!\\w)"), "$1").replace(Regex("(?<!\\\\)~~(.*?)~~"), "$1").replace(Regex("\\\\([\\\\`*_{}\\[\\]()#+.!>~-])"), "$1")
  line = line.replace(Regex("&([A-Za-z][A-Za-z0-9]*|#x[0-9A-Fa-f]+|#[0-9]+);")) { match ->
   val key=match.groupValues[1]; val cp=if(key.startsWith("#x")) key.drop(2).toIntOrNull(16) else if(key.startsWith("#")) key.drop(1).toIntOrNull() else null
   if(cp!=null && Character.isValidCodePoint(cp) && cp !in 0xd800..0xdfff) String(Character.toChars(cp)) else htmlEntities[key]?:match.value
- }.trim()
+ }
+ return line
+}
+fun titleOf(body: String, limit: Int = 120): String {
+ var line = body.lineSequence().map(String::trim).firstOrNull(String::isNotEmpty).orEmpty()
+ line = line.replace(Regex("^ {0,3}(?:#{1,6}\\s+|>\\s*|[-+*]\\s+|\\d+[.)]\\s+)"), "").replace(Regex("^\\[[ xX]\\]\\s*"), "")
+ line = titleCode(line).trim()
  require(limit>=0)
  val points=line.codePointCount(0,line.length)
  if (points <= limit) return line
@@ -140,12 +161,20 @@ fun titleOf(body: String, limit: Int = 120): String {
  if (!Character.isWhitespace(line.codePointAt(end))) { val boundary = Regex("\\s+").findAll(cut).lastOrNull()?.range?.first; if (boundary != null) cut = cut.take(boundary) }; return cut.trimEnd()
 }
 fun matchExpression(query: String): String? {
- val text = fold(query); val terms = Regex("\"([^\"]*)\"|[^\\s\"]+").findAll(text).mapNotNull { match -> Regex("[\\p{L}\\p{N}]+").findAll(match.groups[1]?.value ?: match.value).map { it.value }.joinToString(" ").ifBlank { null } }.toList()
- return terms.mapIndexed { index, term -> "\"$term" + (if (index == terms.lastIndex && !text.trimEnd().endsWith('"')) "*" else "") + "\"" }.joinToString(" ").ifBlank { null }
+ val words=Regex("[\\p{L}\\p{N}]+")
+ val terms=Regex("\"([^\"\\n]*)\"|[^\\s\"]+").findAll(fold(query)).flatMap { match ->
+  val parts=words.findAll(match.value).map {it.value}
+  if(match.groups[1]!=null) sequenceOf(parts.joinToString(" ") to true).filter {it.first.isNotBlank()}
+  else parts.map {it to false}
+ }.toList()
+ return terms.mapIndexed {index,(term,phrase) ->
+  "\"$term"+(if(index==terms.lastIndex && !phrase) "*" else "")+"\""
+ }.joinToString(" ").ifBlank {null}
 }
 data class SearchQuery(val expression:String?,val labelKeys:List<String>)
 fun searchQuery(query:String):SearchQuery {
- val tokens=labels(query);var text=query
+ val outside=Regex("\"[^\"\\n]*\"").replace(query) { " ".repeat(it.value.length) }
+ val tokens=labels(outside);var text=query
  for(token in tokens.asReversed()) text=text.replaceRange(token.start,token.end," ".repeat(token.end-token.start))
  return SearchQuery(matchExpression(text),tokens.map { it.key }.distinct())
 }

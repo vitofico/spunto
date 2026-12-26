@@ -9,7 +9,9 @@ import {
   DraftController,
   draftStorageKey,
   loadDraft,
+  signOutCount,
   keptDrafts,
+  copyDraftText,
 } from "../lib/drafts";
 import type { Session } from "../lib/types";
 import { Dialog } from "./Dialog";
@@ -226,7 +228,7 @@ function Password() {
 function unsentNotes() {
   const owner = currentOwner();
   try {
-    return owner ? keptDrafts(localStorage, owner).unsent : 0;
+    return owner ? signOutCount(localStorage, owner) : 0;
   } catch {
     /* Unreadable storage holds nothing to warn about. */
     return 0;
@@ -265,20 +267,7 @@ function SignOut() {
       if (!key?.startsWith(prefix)) continue;
       const d = loadDraft(localStorage, key);
       if (!d) continue;
-      const entries = [
-        ...(d.outbox ?? []),
-        ...(d.pending && d.pending.body !== d.body ? [d.pending] : []),
-        d,
-        ...(d.nextDrafts ?? []),
-      ];
-      const text = entries
-        .map((e) =>
-          [e.body, e.decision?.rationale, e.decision?.review_on]
-            .filter(Boolean)
-            .join("\n"),
-        )
-        .filter((s) => s.trim())
-        .join("\n\n");
+      const text = copyDraftText(d);
       if (!text && !d.pending) continue;
       const retry = async () => {
         if (
@@ -315,7 +304,8 @@ function SignOut() {
           do {
             await controller.saveAutomatically();
           } while (
-            controller.waiting().length &&
+            (controller.waiting().length ||
+              (!!d.noteId && controller.getSnapshot().dirty)) &&
             controller.canSaveAutomatically() &&
             !controller.getSnapshot().error &&
             currentOwner() === owner
@@ -411,6 +401,9 @@ function SignOut() {
         >
           {prompt.review ? (
             <>
+              {unsent > keptDrafts(localStorage, owner).unsent && (
+                <p>{t("profilepanel.other_spaces")}</p>
+              )}
               {rows}
               {notice && <p role="status">{notice}</p>}
             </>

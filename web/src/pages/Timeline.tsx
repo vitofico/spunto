@@ -1,4 +1,4 @@
-import { labelKey } from "../lib/text";
+import { labelKey, appendLabel } from "../lib/text";
 import { t, useLanguage } from "../lib/i18n";
 import {
   lazy,
@@ -164,10 +164,10 @@ export default function Timeline({
       draft.body.trim() &&
       !labelTokens(draft.body).some((token) => token.key === labelKey(label))
     )
-      draft.setBody(draft.body.trimEnd() + " #" + label);
+      draft.setBody(appendLabel(draft.body, label));
     setDraftEpoch((draft) => draft + 1);
-    await draft.save();
     setAddLabel(true);
+    await draft.save();
     document.getElementById("composer")?.focus();
   }
   async function removeLabel() {

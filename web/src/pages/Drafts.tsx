@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
 import { useOwner } from "../lib/query";
-import { listDrafts } from "../lib/drafts";
+import { listDrafts, copyDraftText } from "../lib/drafts";
 import { discardLocalDraft } from "../lib/editor";
 import { t, useLanguage } from "../lib/i18n";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
@@ -49,15 +49,7 @@ export default function Drafts() {
       <p>{t("drafts.scope")}</p>
       {!items.length && <p>{t("drafts.empty")}</p>}
       {items.map(({ key, origin, draft }) => {
-        const captures = [
-          ...(draft.outbox ?? []),
-          ...(draft.pending ? [draft.pending] : []),
-          ...(draft.body.trim() ? [draft] : []),
-          ...(draft.nextDrafts ?? []),
-        ];
-        const text = captures
-          .map((capture) => capture.body)
-          .join("\n\n---\n\n");
+        const text = copyDraftText(draft);
         return (
           <article className="entry" key={key}>
             <h2>

@@ -25,7 +25,11 @@ import {
 import type { LabelImpact } from "../lib/labelImpact";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
 import { supportsDecisionCapture } from "../features/decisionJournalData";
-import { activePlugins, ReviewLine, DailySlip } from "../features/Slots";
+import {
+  activePlugins,
+  ReviewLine,
+  DailySlip,
+} from "../features/TimelineSlots";
 import { Editor } from "../components/core/Editor";
 import { Icon } from "../components/core/Icon";
 import { MoreMenu } from "../components/core/Menu";
@@ -129,9 +133,11 @@ export default function Timeline({
     () => notes.data?.pages.flatMap((p) => p.notes) ?? [],
     [notes.data],
   );
-  const count =
-    labels.data?.labels.find((l) => labelKey(l.path) === labelKey(label ?? ""))
-      ?.count ?? all.length;
+  const count = useMemo(() => {
+    if (!label) return;
+    const key = labelKey(label);
+    return labels.data?.labels.find((l) => labelKey(l.path) === key)?.count;
+  }, [label, labels.data]);
   const title = label
     ? "#" + label
     : view === "archive"
@@ -278,7 +284,7 @@ export default function Timeline({
       {label ? (
         <div className="label-title">
           <h1 ref={heading} className="page-title" tabIndex={-1}>
-            #{label} <span className="muted">{count}</span>
+            #{label} <span className="muted">{count ?? all.length}</span>
           </h1>
           {canEdit && (
             <LabelMenu

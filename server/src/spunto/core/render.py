@@ -9,7 +9,7 @@ from urllib.parse import quote
 import nh3
 from markdown_it import MarkdownIt
 
-from spunto.core.text import _code_mask, labels
+from spunto.core.text import _code_mask, has_task_marker, labels
 
 _MARKDOWN = MarkdownIt("commonmark", {"html": False})
 
@@ -146,10 +146,7 @@ def _taskify(tokens, env, body):
                 child.type = "text"
 
 
-def render_markdown(body: str) -> str:
-    env = {}
-    tokens = _MARKDOWN.parse(body, env)
-    _taskify(tokens, env, body)
+def _cleaner() -> nh3.Cleaner:
     tags = set(nh3.ALLOWED_TAGS) | {"input"}
     attributes = {key: set(value) for key, value in nh3.ALLOWED_ATTRIBUTES.items()}
     attributes.setdefault("a", set()).add("class")
@@ -160,9 +157,20 @@ def render_markdown(body: str) -> str:
         "data-checkbox-offset",
         "aria-label",
     }
-    return nh3.clean(
-        _MARKDOWN.renderer.render(tokens, _MARKDOWN.options, env),
+    return nh3.Cleaner(
         tags=tags,
         attributes=attributes,
         link_rel="noopener noreferrer nofollow",
     )
+
+
+_CLEANER = _cleaner()
+
+
+def render_markdown(body: str) -> str:
+    env = {}
+    tokens = _MARKDOWN.parse(body, env)
+    # The source pass also resolves labels and note links, so skip it only when none can occur.
+    if "#" in body or "note" in body or has_task_marker(body):
+        _taskify(tokens, env, body)
+    return _CLEANER.clean(_MARKDOWN.renderer.render(tokens, _MARKDOWN.options, env))

@@ -253,3 +253,51 @@ it("offers folded labels and does not offer a number as a new label", async () =
   fireEvent.change(field(), { target: { value: "#948" } });
   expect(screen.queryByRole("listbox")).toBeNull();
 });
+
+it("checks for an existing label beyond the six visible suggestions", () => {
+  const paths = [
+    "Work/A",
+    "Work/B",
+    "Work/C",
+    "Work/D",
+    "Work/E",
+    "Work/F",
+    "Work",
+  ];
+  queryClient.setQueryData(["labels"], {
+    labels: paths.map((path) => ({ path, count: 1 })),
+  });
+  render(<Controlled initial="" />, { wrapper: Wrapper });
+  fireEvent.change(field(), { target: { value: "#work" } });
+  expect(screen.getAllByRole("option").map((el) => el.textContent)).toEqual(
+    paths.slice(0, 6).map((path) => "#" + path),
+  );
+  fireEvent.change(field(), { target: { value: "#wor" } });
+  expect(screen.getAllByRole("option")).toHaveLength(7);
+  fireEvent.change(field(), { target: { value: "#Work/" } });
+  expect(screen.getAllByRole("option")).toHaveLength(6);
+});
+
+it("keeps the editor usable when slash commands fail to load and retries with the current query", async () => {
+  vi.doMock("../src/features/Slots", () => {
+    throw new Error("offline");
+  });
+  try {
+    render(<Controlled initial="" />, { wrapper: Wrapper });
+    const input = field();
+    fireEvent.change(input, { target: { value: "draft\n/" } });
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    fireEvent.change(input, { target: { value: "draft\n/query" } });
+    vi.doMock("../src/features/Slots", () => ({
+      SlashCommands: ({ query }: { query: string }) => (
+        <p>Commands for {query}</p>
+      ),
+    }));
+    fireEvent.click(retry);
+    await screen.findByText("Commands for query");
+    expect(field()).toBe(input);
+    expect(input.value).toBe("draft\n/query");
+  } finally {
+    vi.doUnmock("../src/features/Slots");
+  }
+});

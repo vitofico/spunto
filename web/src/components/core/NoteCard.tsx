@@ -26,7 +26,7 @@ import {
   useWorkspaceRole,
   type Note,
 } from "../../lib";
-import { EntryMeta } from "../../features/Slots";
+import { EntryMeta } from "../../features/TimelineSlots";
 import { Icon } from "./Icon";
 import { MoreMenu } from "./Menu";
 import { useToast } from "./Toast";
@@ -258,20 +258,21 @@ export function NoteBody({
     </>
   );
 }
+function PluginProvenance({ note }: { note: Note }) {
+  const manifest = useManifest();
+  const ref = note.source.ref;
+  const plugin = manifest.data?.plugins.find((p) => p.id === ref);
+  return (
+    <span className="chip">
+      <span aria-hidden="true">✧ </span>
+      {t("notecard.via")} {plugin?.name ?? ref ?? t("notecard.a_plugin")}
+    </span>
+  );
+}
 /** Whose words these are: "via Claude Code" for agents, "✧ via Weekly digest" for plugin-written notes. */
 export function Provenance({ note }: { note: Note }) {
   useLanguage();
-  const manifest = useManifest();
-  if (note.machine) {
-    const ref = note.source.ref;
-    const plugin = manifest.data?.plugins.find((p) => p.id === ref);
-    return (
-      <span className="chip">
-        <span aria-hidden="true">✧ </span>
-        {t("notecard.via")} {plugin?.name ?? ref ?? t("notecard.a_plugin")}
-      </span>
-    );
-  }
+  if (note.machine) return <PluginProvenance note={note} />;
   if (note.origin === "owner" && note.updated_via_agent)
     return <span className="chip">{t("notecard.edited_by_agent")}</span>;
   if (note.origin !== "agent") return null;
@@ -567,7 +568,9 @@ export const NoteCard = memo(function NoteCard({
             <Link href={"/n/" + note.id}>{t("review.compare")}</Link>
           </span>
         )}
-        <EntryMeta note={note} />
+        {note.annotations?.some((a) => a.kind === "meta") && (
+          <EntryMeta note={note} />
+        )}
         {queued && (
           <span className="waiting">{t("notecard.waiting_to_sync")}</span>
         )}
@@ -627,19 +630,23 @@ export function dayLabel(value: string) {
             date.getFullYear() !== today.getFullYear() ? "numeric" : undefined,
         });
 }
-export function groupedNotes(notes: Note[]) {
-  const groups = new Map<string, { title: string; notes: Note[] }>();
+export function notesByDay(notes: Note[]) {
+  const groups = new Map<string, Note[]>();
   for (const note of notes) {
     const day = note.pinned
-      ? t("notecard.pinned")
+      ? "pinned"
       : new Date(note.created_at).toDateString();
     const existing = groups.get(day);
-    if (existing) existing.notes.push(note);
-    else
-      groups.set(day, {
-        title: note.pinned ? t("notecard.pinned") : dayLabel(note.created_at),
-        notes: [note],
-      });
+    if (existing) existing.push(note);
+    else groups.set(day, [note]);
   }
   return [...groups.values()];
+}
+export function groupedNotes(notes: Note[]) {
+  return notesByDay(notes).map((group) => ({
+    title: group[0].pinned
+      ? t("notecard.pinned")
+      : dayLabel(group[0].created_at),
+    notes: group,
+  }));
 }

@@ -1,6 +1,7 @@
 import { localizeCatalog } from "./localizePlugins";
 import { t, useLanguage } from "./i18n";
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -15,7 +16,13 @@ import {
 import { api, onRequestSettled, onUnauthorized } from "./api";
 import { ApiError } from "./errors";
 import { carryRotatedDrafts, eraseOwnerDrafts, keptDrafts } from "./drafts";
-import type { NoteFilters, SearchFilters, Session, Workspace } from "./types";
+import type {
+  Manifest,
+  NoteFilters,
+  SearchFilters,
+  Session,
+  Workspace,
+} from "./types";
 import {
   invalidateRequests,
   sessionIdentity,
@@ -523,12 +530,16 @@ export function useManifest(enabled = true) {
     queryFn: api.catalog,
     enabled: enabled && language !== "en",
   });
+  const provenance = language === "en" ? undefined : catalog.data?.plugins;
+  const select = useCallback(
+    (data: Manifest) => localizeCatalog(data, provenance),
+    [language, provenance],
+  );
   return useQuery({
     queryKey: ["manifest"],
     queryFn: api.manifest,
     enabled,
-    select: (data) =>
-      localizeCatalog(data, language === "en" ? [] : catalog.data?.plugins),
+    select,
   });
 }
 export function useHistory(id: string, enabled = true) {

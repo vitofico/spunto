@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import { api } from "../lib/api";
 import { t, useLanguage } from "../lib/i18n";
-import { activePlugins, usePlugins } from "./Slots";
+import { activePlugins, usePlugins } from "./TimelineSlots";
 import styles from "./Feature.module.css";
 
 export default function PluginRailViews({ close }: { close?: () => void }) {

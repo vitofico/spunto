@@ -63,11 +63,17 @@ fun viewMembership(output:PluginOutputEntity):ViewMembershipEntity?=runCatching 
 
 fun openTaskCount(body:String):Int = taskMarkers(body).count { !it.checked }
 
+// Read exactly the public Note fields. Folded text can double the cursor payload for long notes.
+internal const val SEARCH_COLUMNS =
+ "n.id,n.body,n.title,n.createdAt,n.updatedAt,n.serverRev,n.pinned,n.archived,n.trashed," +
+ "n.privateNote,n.machine,n.conflictOf,n.sourceUrl,n.sourceKind,n.sourceRef,n.pending,n.syncError," +
+ "n.pinnedAt,n.archivedAt,n.trashedAt,n.privateAt,n.origin,n.updatedViaAgent"
+
 /** Keep archive matches in search and apply the same normalized descendant semantics as the timeline. */
 internal fun searchCandidates(query:io.theficos.spunto.core.model.SearchQuery,fromInclusive:Long?,beforeExclusive:Long?):SupportSQLiteQuery {
  val args=mutableListOf<Any?>()
  val sql=buildString {
-  append("SELECT n.*")
+  append("SELECT $SEARCH_COLUMNS")
   if(query.expression==null) append(" FROM notes n")
   else {
    // SQLite can otherwise scan the trash index first and rerun MATCH for each live note.

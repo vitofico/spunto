@@ -69,7 +69,7 @@ data class RefreshNoteEntity(@PrimaryKey val id: String)
 @Entity(tableName = "sync_log")
 data class SyncLogEntity(@PrimaryKey(autoGenerate = true) val id: Long = 0, val at: Long, val outcome: String, val reason: String?)
 
-data class RankedNote(@Embedded val note: NoteEntity, val info: ByteArray)
+data class RankedNote(@Embedded val note: Note, val info: ByteArray)
 data class SlipNoteRow(val id:String,val body:String,val createdAt:Long,val privateNote:Boolean,val archived:Boolean,val trashed:Boolean)
 @Dao
 interface SpuntoDao {
@@ -115,7 +115,8 @@ interface SpuntoDao {
  @Query("DELETE FROM history_cache WHERE noteId=:id") suspend fun clearHistoryCache(id:String)
  @Query("DELETE FROM view_memberships WHERE noteId=:id") suspend fun clearNoteMemberships(id:String)
  @Transaction suspend fun remove(id:String) { removeNoteRow(id);clearLocalHistory(id);clearCachedHistory(id);clearHistoryCache(id);clearNoteMemberships(id) }
- @Query("SELECT notes.*, matchinfo(notes_fts, 'pcnalx') AS info FROM notes JOIN notes_fts ON notes.rowid=notes_fts.rowid WHERE notes_fts MATCH :query AND notes.trashed=0") suspend fun search(query: String): List<RankedNote>
+ @Query("SELECT $SEARCH_COLUMNS, matchinfo(notes_fts, 'pcnalx') AS info FROM notes n JOIN notes_fts ON n.rowid=notes_fts.rowid WHERE notes_fts MATCH :query AND n.trashed=0") suspend fun search(query: String): List<RankedNote>
+ @RawQuery suspend fun labelSearch(query:SupportSQLiteQuery):List<Note>
  @RawQuery suspend fun rankedSearch(query:SupportSQLiteQuery):List<RankedNote>
  @Update suspend fun updateOutboxRow(op:OutboxEntity)
  @Query("UPDATE notes SET pendingBaseHash=NULL WHERE id=:id AND pendingBaseHash IS NOT NULL") suspend fun forgetPendingBase(id:String)

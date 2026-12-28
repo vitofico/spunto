@@ -8,7 +8,7 @@ import type { Note, Suggestion } from "../lib/types";
 import { useToast } from "../components/core/Toast";
 import { Dialog } from "./Dialog";
 import { SuggestionPreview } from "./LazyPluginViews";
-import { usePlugins, visibleSuggestions } from "./Slots";
+import { usePlugins, visibleSuggestions } from "./TimelineSlots";
 import { useSuggestionFeedback } from "./suggestionFeedback";
 import {
   appliedSuggestionTitle,

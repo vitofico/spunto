@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -40,7 +41,14 @@ internal data class AskModelChoice(val model: String, val localOnly: Boolean) {
  fun retainedFor(draft: String): AskModelChoice? = takeIf { draft.isNotEmpty() }
 }
 
-private data class AskTurn(val id:Int,val question:String,val result:JsonObject,val write:AskWriteState?)
+private data class AskTurn(val id:Int,val question:String,val result:JsonObject,val write:AskWriteState?,val save:AskSaveState=AskSaveState())
+
+/** Owned by the turn, so scrolling its answer away neither cancels a save nor offers it twice. */
+private class AskSaveState {
+ var saving by mutableStateOf(false)
+ var saved by mutableStateOf<JsonObject?>(null)
+ var failure by mutableStateOf("")
+}
 
 /** Ephemeral state stays in the composition: leaving, switching accounts, or clearing discards it. */
 @Composable internal fun AskConversation(model:SpuntoViewModel,onNote:(String)->Unit,initial:JsonObject?=null,initialQuestion:String="",fullPage:Boolean=false,collectionId:String?=null) {
@@ -78,6 +86,9 @@ private data class AskTurn(val id:Int,val question:String,val result:JsonObject,
   var failure by remember {mutableStateOf<String?>(null)}
   var retry by remember {mutableStateOf("")}
   var staleCollection by remember {mutableStateOf(false)}
+  // Questions stopped since the last answer: the server may still finish them.
+  var stopped by remember {mutableIntStateOf(0)}
+  var announcement by remember {mutableStateOf("")}
   var revision by remember {mutableIntStateOf(0)}
   var active by remember {mutableStateOf(true)}
   var request by remember {mutableStateOf<Job?>(null)}
@@ -99,26 +110,34 @@ private data class AskTurn(val id:Int,val question:String,val result:JsonObject,
    revision++;conversationGeneration++;request?.cancel();clearHandle(continuation);continuation=null;turns=emptyList();writeStates.clear()
    if(!keepDraft) question=""
    selection=selection?.retainedFor(question)
-   pending=null;failure=null;retry="";preview=null;staleCollection=false
+   pending=null;failure=null;retry="";preview=null;staleCollection=false;stopped=0;announcement=""
   }
   DisposableEffect(Unit) {onDispose {active=false;revision++;request?.cancel();clearHandle(continuation)}}
   LaunchedEffect(enabled) {if(!enabled) discard()}
   fun submit(submitted:String) {
    if(pending!=null || staleCollection || !enabled || !online || config==null) return
    val attempt=++revision
-   pending=submitted;failure=null;retry=submitted;question=""
+   pending=submitted;failure=null;retry=submitted;question="";announcement=""
    fun current()=active && revision==attempt && model.auth.value==config && model.pluginReplicaEpoch==epoch && model.container.manifest.enabled("ask")
    request=model.ask(submitted,continuation,current=::current,onHandle={continuation=it},onError={if(current()) {failure=it;question=submitted;pending=null}},onCollectionChanged={
     if(current()) {staleCollection=true;failure=resources.getString(R.string.core_ask_collection_changed);question=submitted;pending=null}
-   },conversational=modern,notesOnly=notesOnly,collectionId=collectionId,chatModel=selection?.model,chatModelLocalOnly=selection?.localOnly==true,onComplete={if(current()) pending=null}) {raw ->
+   },conversational=modern,notesOnly=notesOnly,collectionId=collectionId,chatModel=selection?.model,chatModelLocalOnly=selection?.localOnly==true,stopped=stopped,onComplete={if(current()) pending=null}) {raw ->
     val result=raw as? JsonObject
     if(current() && result!=null) {
      turns=(turns+turn(attempt,submitted,result)).takeLast(20)
      writeStates.keys.retainAll(turns.mapNotNull {it.write?.action?.id}.toSet())
-     continuation=askContinuation(result);pending=null;retry=""
+     continuation=askContinuation(result);pending=null;retry="";stopped=0
+     announcement=resources.getString(R.string.core_ask_answer_ready)
     }
     else clearHandle(askContinuation(raw))
    }
+  }
+  fun stop() {
+   val submitted=pending ?: return
+   revision++;request?.cancel()
+   pending=null;retry="";question=submitted
+   // Without an answer to keep, dropping the conversation also ends the work on the server.
+   if(turns.isEmpty()) {clearHandle(continuation);continuation=null} else stopped++
   }
   val intro=when {
    collectionId!=null -> R.string.core_ask_collection_intro
@@ -128,10 +147,12 @@ private data class AskTurn(val id:Int,val question:String,val result:JsonObject,
   }
   val route=catalog.objects("plugins").firstOrNull {it.string("id")=="ask"}
   val destination=((route?.get("ai_destinations") as? JsonObject)?.get("chat") as? JsonObject)?.takeIf {it.bool("leaves_network")}
-  LaunchedEffect(turns.size,pending) {
-   if(turns.isNotEmpty() || pending!=null) listState.scrollToItem(turns.size+if(pending!=null) 1 else 0)
+  LaunchedEffect(turns.size,pending,failure) {
+   val waiting=pending!=null || failure!=null
+   if(turns.isNotEmpty() || waiting) listState.scrollToItem(turns.size+if(waiting) 1 else 0)
   }
   Column(Modifier.fillMaxSize().imePadding()) {
+   Box(Modifier.size(1.dp).semantics {liveRegion=LiveRegionMode.Polite;contentDescription=announcement})
    LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=listState,contentPadding=PaddingValues(SpuntoSpacing.s20),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s16)) {
     item(key="conversation") {
      Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -197,19 +218,23 @@ private data class AskTurn(val id:Int,val question:String,val result:JsonObject,
       val sources=askSources(turn.result)
       if(turn.write==null && sources.isNotEmpty()) {
        var expanded by remember {mutableStateOf(false)}
-       TextButton(onClick={expanded=!expanded}) {Text(resources.getString(R.string.core_ask_sources)+" · "+sources.size)}
+       TextButton(onClick={expanded=!expanded},modifier=Modifier.disclosure(expanded) {expanded=!expanded}) {Text(resources.getString(R.string.core_ask_sources)+" · "+sources.size)}
        if(expanded) sources.forEachIndexed {index,id ->
         AskSource(model,id,index+1) {if(fullPage) preview=id to askPassage(turn.result,id) else onNote(id)}
        }
       }
       val actionGeneration=conversationGeneration
-      AskTurnActions(model,turn.result,turn.write,actionScope,onNote,current={active && conversationGeneration==actionGeneration && model.auth.value==config && model.pluginReplicaEpoch==epoch && model.container.manifest.enabled("ask")})
+      AskTurnActions(model,turn.result,turn.write,turn.save,actionScope,onNote,current={active && conversationGeneration==actionGeneration && model.auth.value==config && model.pluginReplicaEpoch==epoch && model.container.manifest.enabled("ask")})
      }
     }
     pending?.let {submitted -> item(key="pending") {
      Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.CenterEnd) {AskMessage(submitted)}
      LinearProgressIndicator(Modifier.fillMaxWidth())
-     Text(resources.getString(if(noteActions) R.string.core_ask_action_pending else R.string.core_reading_notes))
+     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+      Text(resources.getString(if(noteActions) R.string.core_ask_action_pending else R.string.core_reading_notes),
+       Modifier.weight(1f).semantics {liveRegion=LiveRegionMode.Polite})
+      TextButton(onClick=::stop) {Text(resources.getString(R.string.core_stop))}
+     }
     }}
     failure?.let {error -> item(key="failure") {
      Text(error,Modifier.semantics {liveRegion=LiveRegionMode.Polite},color=MaterialTheme.colorScheme.error)
@@ -244,7 +269,7 @@ private data class AskTurn(val id:Int,val question:String,val result:JsonObject,
    copied=null
   }
  }
- TextButton(onClick={expanded=!expanded}) {
+ TextButton(onClick={expanded=!expanded},modifier=Modifier.disclosure(expanded) {expanded=!expanded}) {
   Text(resources.getString(R.string.thinking_turn,number))
   Icon(painterResource(R.drawable.ic_expand),null,Modifier.size(16.dp))
  }
@@ -302,26 +327,22 @@ private fun askPassage(data:JsonObject,id:String):String = outputComponents(data
  TextButton(onClick={onNote(id)}) {Text((number?.let {"[$it] "} ?: "")+(note?.title?.takeIf {it.isNotBlank()} ?: resources.getString(R.string.settings_open_note)))}
 }
 
-@Composable private fun AskTurnActions(model:SpuntoViewModel,result:JsonObject,write:AskWriteState?,actionScope:CoroutineScope,onNote:(String)->Unit,current:()->Boolean) {
+@Composable private fun AskTurnActions(model:SpuntoViewModel,result:JsonObject,write:AskWriteState?,save:AskSaveState,actionScope:CoroutineScope,onNote:(String)->Unit,current:()->Boolean) {
  val resources=LocalContext.current.resources
  val clipboard=LocalClipboardManager.current
- val scope=rememberCoroutineScope()
- var saving by remember {mutableStateOf(false)}
- var saved by remember {mutableStateOf<JsonObject?>(null)}
- var failure by remember {mutableStateOf("")}
  var copied by remember {mutableStateOf(false)}
  val online by model.online.collectAsState()
  val command=askAnswerSave(result)
  Column {
   if(write==null) Row(horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s12)) {
    TextButton(onClick={if(current()) {clipboard.setText(AnnotatedString(resultCopyText(resources,result)));copied=true}}) {Text(resources.getString(if(copied) R.string.core_ask_copied else R.string.settings_copy))}
-   if(command!=null) TextButton(enabled=online && !saving && saved==null,onClick={
-    if(current()) {saving=true;failure=""
-    runCommand(model,"ask","save-answer",command,{if(current()) {if(askSources(it).isNotEmpty()) saved=it else failure=resultCopyText(resources,it).ifBlank {resources.getString(R.string.core_ask_failure)}}},{if(current()) saving=false},scope,onError={if(current()) failure=it})}
-   }) {Text(resources.getString(if(saved!=null) R.string.core_ask_saved else if(saving) R.string.settings_working_this_can_take_a_moment_with else R.string.core_ask_save))}
+   if(command!=null) TextButton(enabled=online && !save.saving && save.saved==null,onClick={
+    if(current()) {save.saving=true;save.failure=""
+    runCommand(model,"ask","save-answer",command,{if(current()) {if(askSources(it).isNotEmpty()) save.saved=it else save.failure=resultCopyText(resources,it).ifBlank {resources.getString(R.string.core_ask_failure)}}},{if(current()) save.saving=false},actionScope,onError={if(current()) save.failure=it})}
+   }) {Text(resources.getString(if(save.saved!=null) R.string.core_ask_saved else if(save.saving) R.string.settings_working_this_can_take_a_moment_with else R.string.core_ask_save))}
   }
-  askSources(saved).forEach {AskSource(model,it,null,onNote)}
-  if(failure.isNotBlank()) Text(failure,color=MaterialTheme.colorScheme.error)
+  askSources(save.saved).forEach {AskSource(model,it,null,onNote)}
+  if(save.failure.isNotBlank()) Text(save.failure,color=MaterialTheme.colorScheme.error)
   write?.let {AskWriteActions(model,it,result,actionScope,onNote,current)}
  }
 }

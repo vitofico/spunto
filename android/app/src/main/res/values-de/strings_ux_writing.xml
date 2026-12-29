@@ -33,4 +33,6 @@
     <string name="fmt_select">Wähle zuerst Text aus.</string>
     <string name="fmt_rest">Andere Werkzeuge</string>
     <string name="fmt_none">Der Entwurfstext wird nicht gesendet.</string>
+    <string name="edits_discard_title">Ungespeicherte Änderungen verwerfen?</string>
+    <string name="edits_keep">Weiter bearbeiten</string>
 </resources>

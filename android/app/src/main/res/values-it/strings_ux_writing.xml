@@ -33,4 +33,6 @@
     <string name="fmt_select">Seleziona prima del testo.</string>
     <string name="fmt_rest">Altri strumenti</string>
     <string name="fmt_none">Il testo della bozza non viene inviato.</string>
+    <string name="edits_discard_title">Scartare le modifiche non salvate?</string>
+    <string name="edits_keep">Continua a modificare</string>
 </resources>

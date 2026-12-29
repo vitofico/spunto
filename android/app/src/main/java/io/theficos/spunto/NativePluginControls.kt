@@ -94,7 +94,7 @@ import java.time.format.DateTimeFormatter
   pluginMissingModel(plugin)?.let {Text(resources.getString(R.string.settings_it_waits_until_is_set_up_in ,aiModelName(resources,it)),color=MaterialTheme.colorScheme.onSurfaceVariant)}
   if((plugin.raw["ai_route"] as? JsonObject)?.isNotEmpty()==true) {Text(resources.getString(R.string.settings_uses_a_route_set_for_this_plugin));TextButton(onClick={onWeb("/settings/plugins/${plugin.id}")},enabled=online) {Text(resources.getString(R.string.settings_change_route_in_the_web_app))}}
   PluginHeading(resources.getString(R.string.settings_where_it_shows_up));Text(plugin.slots(resources).joinToString("\n").ifEmpty {resources.getString(R.string.settings_no_screen_contributions_are_declared)})
-  if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error)
+  if(error.isNotBlank()) Text(error,Modifier.semantics {liveRegion=LiveRegionMode.Polite},color=MaterialTheme.colorScheme.error)
   if(!online) Text(resources.getString(R.string.settings_changes_need_a_connection))
  }},confirmButton={TextButton(onClick=onAccept,enabled=online && !busy && plugin.canEnable) {Text(if(busy) resources.getString(R.string.settings_saving) else if(plugin.permissionReviewRequired) resources.getString(R.string.settings_accept_updated_permissions) else resources.getString(R.string.settings_turn_on_26563))}},dismissButton={TextButton(onClick=onDismiss,enabled=!busy) {Text(resources.getString(R.string.settings_cancel))}})
 }

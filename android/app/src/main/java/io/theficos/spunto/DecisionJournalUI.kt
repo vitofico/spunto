@@ -95,16 +95,25 @@ private fun DecisionDatePicker(value:String,enabled:Boolean,onPicked:(String)->U
     }
 }
 
+private const val DECISION_RATIONALE_LIMIT = 700
+internal fun validDecisionRationale(value: String) = value.codePointCount(0, value.length) <= DECISION_RATIONALE_LIMIT
+
 @Composable
 internal fun DecisionCaptureFields(
     decision: DecisionJournal, available: Boolean, editable: Boolean,
     onChange: (DecisionJournal) -> Unit,
 ) {
     if (!available) Text(stringResource(R.string.decision_capture_unavailable), color = MaterialTheme.colorScheme.error)
+    val length = decision.rationale.codePointCount(0, decision.rationale.length)
+    val tooLong = !validDecisionRationale(decision.rationale)
     OutlinedTextField(
-        decision.rationale, { if (it.codePointCount(0, it.length) <= 700) onChange(decision.copy(rationale = it)) },
+        decision.rationale, { onChange(decision.copy(rationale = it)) }, isError = tooLong,
         enabled = editable && available, modifier = Modifier.fillMaxWidth(),
         label = { Text(stringResource(R.string.decision_optional_field, stringResource(R.string.decision_reason))) },
+        supportingText = if (length <= DECISION_RATIONALE_LIMIT - 100) null else ({
+            if (tooLong) Text(stringResource(R.string.thinking_over, length - DECISION_RATIONALE_LIMIT), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            else Text("$length / $DECISION_RATIONALE_LIMIT")
+        }),
     )
     val validDate = validDecisionDate(decision.reviewOn)
     OutlinedTextField(

@@ -11,7 +11,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.theficos.spunto.core.plugins.bool
@@ -65,7 +67,7 @@ internal fun libraryCommandAvailable(manifest:JsonObject,pluginId:String,command
    val message=error
    when {
     !online -> Text(resources.getString(R.string.library_stats_connect))
-    message!=null -> Text(message,color=MaterialTheme.colorScheme.error)
+    message!=null -> Text(message,Modifier.semantics {liveRegion=LiveRegionMode.Polite},color=MaterialTheme.colorScheme.error)
     else -> LinearProgressIndicator(Modifier.fillMaxWidth())
    }
   },confirmButton={

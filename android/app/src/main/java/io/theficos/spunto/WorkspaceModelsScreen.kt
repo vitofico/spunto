@@ -36,7 +36,7 @@ private val capabilityLabels = mapOf(
 )
 
 @Composable
-internal fun WorkspaceModelsScreen(model: SpuntoViewModel) {
+internal fun WorkspaceModelsScreen(model: SpuntoViewModel, onBackReady: ((() -> Unit)?) -> Unit = {}, onBack: () -> Unit = {}) {
     val config by model.auth.collectAsState()
     val owner by model.workspaceIsOwner.collectAsState()
     val online by model.online.collectAsState()
@@ -70,6 +70,8 @@ internal fun WorkspaceModelsScreen(model: SpuntoViewModel) {
                     else -> resources.getString(R.string.settings_couldn_t_reach_the_server_check_your)
                 }
             },
+            onBackReady = onBackReady,
+            onBack = onBack,
         )
     }
 }
@@ -81,6 +83,8 @@ internal fun WorkspaceModelsEditor(
     inventory: suspend (WorkspaceModelSettings) -> WorkspaceModelInventory,
     save: suspend (WorkspaceModelSettings, Map<String, WorkspaceModelChoice>) -> WorkspaceModelSettings,
     message: (Exception) -> String,
+    onBackReady: ((() -> Unit)?) -> Unit = {},
+    onBack: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     var saved by remember { mutableStateOf<WorkspaceModelSettings?>(null) }
@@ -132,6 +136,7 @@ internal fun WorkspaceModelsEditor(
 
     val snapshot = saved
     val dirty = snapshot != null && choices != snapshot.selections
+    ConfirmDiscardOnBack(dirty, onBackReady, onBack)
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
         if (!online) Text(stringResource(R.string.core_ask_connect), Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
         else if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())

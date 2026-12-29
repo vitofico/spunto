@@ -223,15 +223,16 @@ internal suspend fun searchPickerNotes(api:ApiClient,query:String,cursor:String?
  val focus=LocalFocusManager.current
  var query by remember {mutableStateOf("")}
  var retry by remember {mutableIntStateOf(0)}
+ val tooLong=searchQueryLength(query)>500
  var pages by remember(query,retry,online,refreshKey) {mutableStateOf(SearchPages())}
  var selected by remember(query,retry,online,refreshKey,excludedIds) {mutableStateOf<Note?>(null)}
  var staged by remember(refreshKey) {mutableStateOf(emptyList<Note>())}
  var loadRequests by remember(query,retry,online,refreshKey) {mutableIntStateOf(0)}
- var loading by remember(query,retry,online,refreshKey) {mutableStateOf(online)}
+ var loading by remember(query,retry,online,refreshKey) {mutableStateOf(online && !tooLong)}
  var searchError by remember(query,retry,online,refreshKey) {mutableStateOf("")}
 
  LaunchedEffect(query,retry,online,refreshKey) {
-  if(!online) return@LaunchedEffect
+  if(!online || tooLong) return@LaunchedEffect
   val requested=query
   var loaded=loadRequests
   if(requested.isNotBlank()) delay(180)
@@ -244,8 +245,9 @@ internal suspend fun searchPickerNotes(api:ApiClient,query:String,cursor:String?
  }
 
  Column(modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
-  OutlinedTextField(query,{value -> if(searchQueryLength(value)<=500) {selected=null;query=value;onQueryChanged()}},enabled=enabled,
-   label={Text(stringResource(R.string.core_search_notes))},singleLine=true,modifier=Modifier.fillMaxWidth(),
+  OutlinedTextField(query,{selected=null;query=it;onQueryChanged()},enabled=enabled,
+   label={Text(stringResource(R.string.core_search_notes))},singleLine=true,modifier=Modifier.fillMaxWidth(),isError=tooLong,
+   supportingText=if(!tooLong) null else {{Text(stringResource(R.string.library_long),Modifier.semantics {liveRegion=LiveRegionMode.Polite})}},
    trailingIcon={if(query.isNotEmpty()) IconButton(
     enabled=enabled,onClick={selected=null;query="";onQueryChanged()},
     modifier=Modifier.semantics {contentDescription=resources.getString(R.string.core_clear_search)}
@@ -276,7 +278,7 @@ internal suspend fun searchPickerNotes(api:ApiClient,query:String,cursor:String?
   val listModifier=Modifier.weight(1f).fillMaxWidth()
   LazyColumn(if(multiActions==null) listModifier.selectableGroup() else listModifier) {
    if(!online) item {Text(stringResource(R.string.settings_connect_to_the_server_to_use_this))}
-   else if(!loading && searchError.isBlank() && matches.isEmpty() && pages.cursor==null) item {
+   else if(!tooLong && !loading && searchError.isBlank() && matches.isEmpty() && pages.cursor==null) item {
     Text(if(query.isBlank()) stringResource(R.string.core_picker_no_notes) else stringResource(R.string.core_search_empty,query.trim()))
    }
    items(matches,key={it.id}) {note ->

@@ -33,4 +33,6 @@
     <string name="fmt_select">Primero selecciona texto.</string>
     <string name="fmt_rest">Otras herramientas</string>
     <string name="fmt_none">No se envía el texto del borrador.</string>
+    <string name="edits_discard_title">¿Descartar los cambios sin guardar?</string>
+    <string name="edits_keep">Seguir editando</string>
 </resources>

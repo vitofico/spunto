@@ -2,6 +2,7 @@ package io.theficos.spunto
 
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import io.theficos.spunto.data.sync.ApiException
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -124,6 +125,21 @@ class AskRequestTest {
   conversationAskRequest("Follow-up?",continuation,{id,args -> commands+=id to args;JsonObject(emptyMap())},{true},{fail("Existing handle must be reused")})
   assertEquals(listOf("ask"),commands.map {it.first})
   assertEquals(4,commands.single().second["after_turn"]!!.jsonPrimitive.int)
+ }
+
+ @Test fun questionAfterAStoppedOneCatchesUpWithTheTurnTheServerFinished()=runBlocking {
+  val continuation=buildJsonObject {put("conversation_id","existing");put("after_turn",4)}
+  val turns=mutableListOf<Int>()
+  suspend fun ask(serverTurn:Int,stopped:Int)=conversationAskRequest("Next?",continuation,{_,args ->
+   turns+=args.getValue("after_turn").jsonPrimitive.int
+   if(turns.last()!=serverTurn) throw ApiException(409,"ask_conversation_changed")
+   JsonPrimitive("Answer")
+  },{true},{},stopped=stopped)
+  assertEquals(JsonPrimitive("Answer"),ask(serverTurn=6,stopped=2))
+  assertEquals(listOf(4,5,6),turns)
+  turns.clear()
+  try {ask(serverTurn=5,stopped=0);fail("Another device changed the conversation")} catch(error:ApiException) {assertEquals("ask_conversation_changed",error.code)}
+  assertEquals(listOf(4),turns)
  }
 
  @Test fun oldServerReceivesExactlyOneLegacyQuestionWithoutConversationArguments()=runBlocking {

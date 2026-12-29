@@ -418,7 +418,7 @@ private fun proposalKind(resources:Resources,action:String)=when(action) { "add_
  LazyColumn(contentPadding=PaddingValues(SpuntoSpacing.s20),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s16)) {
   if(proposals.isEmpty()) item { Text(resources.getString(R.string.settings_all_caught_up),style=MaterialTheme.typography.titleLarge) }
   proposals.groupBy { proposalKind(resources,payload(it.payload).string("action")) }.forEach { (kind,group) ->
-   item { Text(kind,style=MaterialTheme.typography.titleMedium) }
+   item { Text(kind,Modifier.semantics { heading() },style=MaterialTheme.typography.titleMedium) }
    items(if(expanded[kind]==true) group else group.take(3),key={it.id}) { item ->
     val data=proposalData(item)
     Surface(color=MaterialTheme.colorScheme.surfaceContainer,shape=MaterialTheme.shapes.medium) {

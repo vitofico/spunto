@@ -12,4 +12,8 @@
     <string name="daily_length">Bis zu 20.000 Zeichen pro Eintrag</string>
     <string name="shared_earlier">Frühere Notizen zu dieser Seite (%1$d)</string>
     <string name="plugin_totals_unavailable">Zum Aktualisieren des Speicherbedarfs online gehen.</string>
+    <string name="daily_failed">Der Server konnte diesen Eintrag nicht speichern. Versuche es später erneut.</string>
+    <string name="daily_failed_trashed">Die Notiz für diesen Tag liegt im Papierkorb. Stelle sie wieder her und versuche es erneut.</string>
+    <string name="daily_failed_invalid">Der Server hat Text, Tag oder Uhrzeit dieses Eintrags nicht akzeptiert.</string>
+    <string name="daily_failed_access">Dieses Telefon darf hier keine Einträge hinzufügen. Melde dich erneut an und versuche es noch einmal.</string>
 </resources>

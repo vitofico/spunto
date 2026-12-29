@@ -12,4 +12,8 @@
     <string name="daily_length">Up to 20,000 characters per entry</string>
     <string name="shared_earlier">Earlier notes on this page (%1$d)</string>
     <string name="plugin_totals_unavailable">Connect to refresh storage totals.</string>
+    <string name="daily_failed">The server couldn’t save this entry. Try again later.</string>
+    <string name="daily_failed_trashed">The note for that day is in the trash. Restore it, then try again.</string>
+    <string name="daily_failed_invalid">The server didn’t accept the text, day or time of this entry.</string>
+    <string name="daily_failed_access">This phone isn’t allowed to add entries here. Sign in again, then retry.</string>
 </resources>

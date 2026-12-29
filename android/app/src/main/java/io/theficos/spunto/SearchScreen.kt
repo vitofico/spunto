@@ -207,7 +207,7 @@ import java.time.format.FormatStyle
    if(hasMore || loadingPage) item(key="more") {TextButton(onClick={moreRequests++},enabled=!loadingPage,modifier=Modifier.heightIn(min=48.dp)) {Text(context.getString(if(loadingPage) R.string.core_loading else R.string.core_show_more))}}
    if(query.isNotBlank() && searched && !loadingPage && results.isEmpty()) item(key="none") {
     Column(Modifier.padding(vertical=SpuntoSpacing.s12),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s4)) {
-     Text(context.getString(R.string.core_search_empty,query.trim()),style=MaterialTheme.typography.bodyLarge)
+     Text(context.getString(R.string.core_search_empty,query.trim()),Modifier.semantics {liveRegion=LiveRegionMode.Polite},style=MaterialTheme.typography.bodyLarge)
      Text(context.getString(R.string.core_search_hint),style=MaterialTheme.typography.bodySmall,color=SpuntoColors.ink3)
      if(!includeArchived) TextButton(onClick={includeArchived=true}) {Text(context.getString(R.string.search_include_archived))}
      if(from.isNotBlank() || to.isNotBlank()) TextButton(onClick={applyDates("","")}) {Text(context.getString(R.string.library_widen))}

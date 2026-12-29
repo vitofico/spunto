@@ -38,13 +38,6 @@ internal data class ReadingOptions(val mode:Boolean=false,val large:Boolean=fals
  }
 }
 
-@Composable private fun ReadingOption(label:Int,checked:Boolean,onChange:(Boolean)->Unit) {
- Row(Modifier.heightIn(min=48.dp).toggleable(checked,role=Role.Checkbox,onValueChange=onChange).padding(end=12.dp),verticalAlignment=Alignment.CenterVertically) {
-  Checkbox(checked=checked,onCheckedChange=null,modifier=Modifier.padding(end=8.dp))
-  Text(LocalContext.current.getString(label),style=MaterialTheme.typography.bodyMedium)
- }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun ReadingTools(note:Note,writable:Boolean,options:ReadingOptions,words:Int,onChange:(ReadingOptions)->Unit,onHistory:()->Unit) {
  val context=LocalContext.current
@@ -58,13 +51,13 @@ internal data class ReadingOptions(val mode:Boolean=false,val large:Boolean=fals
   }
   if(expanded) {
    if(writable && !note.trashed) {
-    ReadingOption(R.string.reading_mode,options.mode) {onChange(options.copy(mode=it))}
+    CheckboxRow(R.string.reading_mode,options.mode) {onChange(options.copy(mode=it))}
     Text(context.getString(R.string.reading_hint),style=MaterialTheme.typography.bodySmall,color=SpuntoColors.ink3)
    }
    FlowRow {
-    ReadingOption(R.string.reading_large,options.large) {onChange(options.copy(large=it))}
-    ReadingOption(R.string.reading_space,options.space) {onChange(options.copy(space=it))}
-    if(!note.machine) ReadingOption(R.string.reading_sans,options.sans) {onChange(options.copy(sans=it))}
+    CheckboxRow(R.string.reading_large,options.large) {onChange(options.copy(large=it))}
+    CheckboxRow(R.string.reading_space,options.space) {onChange(options.copy(space=it))}
+    if(!note.machine) CheckboxRow(R.string.reading_sans,options.sans) {onChange(options.copy(sans=it))}
     TextButton(onClick={onChange(ReadingOptions())},enabled=options!=ReadingOptions()) {Text(context.getString(R.string.reading_reset))}
    }
    val locale=LocalConfiguration.current.locales[0]

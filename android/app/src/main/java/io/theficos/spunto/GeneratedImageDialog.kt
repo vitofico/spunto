@@ -114,7 +114,7 @@ internal fun GeneratedImageDialog(
                         Modifier.fillMaxWidth().heightIn(max=300.dp))
                     if(caption.isNotBlank()) Text(caption.trim(),style=MaterialTheme.typography.bodySmall)
                     var showPrompt by remember(shown) { mutableStateOf(false) }
-                    TextButton(onClick={showPrompt=!showPrompt}) {
+                    TextButton(onClick={showPrompt=!showPrompt},modifier=Modifier.disclosure(showPrompt) {showPrompt=!showPrompt}) {
                         Text(stringResource(if(showPrompt) R.string.core_show_less else R.string.image_prompt)+" · "+model?.profile+" · "+model?.model)
                     }
                     if(showPrompt) Text(prompt.trim(),style=MaterialTheme.typography.bodySmall)

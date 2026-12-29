@@ -43,6 +43,10 @@ class SpuntoViewModel internal constructor(application:Application,val container
  private val keptConflicts=MutableStateFlow(container.preferences.getStringSet("conflicts-kept",null).orEmpty().toSet())
  /** Conflicted copies still waiting for a decision on this phone; "Keep both" settles one here only. */
  val conflicts=combine(repository.conflicts,keptConflicts) { rows,kept -> rows.filter { it.id !in kept } }.stateIn(viewModelScope,SharingStarted.WhileSubscribed(5000),emptyList())
+ /** Collection edits by page. In memory only, and dropped once the page is left or the account or epoch changes. */
+ internal val collectionSessions=mutableMapOf<String,CollectionSession>()
+ internal fun collectionSession(route:String,auth:AuthConfig,epoch:String):CollectionSession =
+  collectionSessions[route]?.takeIf {it.auth==auth && it.epoch==epoch} ?: CollectionSession(auth,epoch,route).also {collectionSessions[route]=it}
  /** A timeline long-press asked for this note's history; the note page opens it once. */
  val historyFor=MutableStateFlow<String?>(null)
  fun keepBothConflict(id:String) { keptConflicts.value+=id;container.preferences.edit().putStringSet("conflicts-kept",keptConflicts.value).apply() }
@@ -220,12 +224,12 @@ class SpuntoViewModel internal constructor(application:Application,val container
   }
  }
  fun request(path:String,method:String="GET",body:JsonObject?=null,onResult:(JsonElement)->Unit={})=task { val config=auth.value ?: return@task; onResult(pluginApi(config,container.context.resources).request(path,method,body)) }
- fun ask(question:String,continuation:JsonObject?=null,current:()->Boolean={true},onHandle:(JsonObject)->Unit={},onError:((String)->Unit)?=null,onCollectionChanged:()->Unit={},conversational:Boolean=false,notesOnly:Boolean=false,collectionId:String?=null,chatModel:String?=null,chatModelLocalOnly:Boolean=false,onComplete:()->Unit,onResult:(JsonElement)->Unit)=task {
+ fun ask(question:String,continuation:JsonObject?=null,current:()->Boolean={true},onHandle:(JsonObject)->Unit={},onError:((String)->Unit)?=null,onCollectionChanged:()->Unit={},conversational:Boolean=false,notesOnly:Boolean=false,collectionId:String?=null,chatModel:String?=null,chatModelLocalOnly:Boolean=false,stopped:Int=0,onComplete:()->Unit,onResult:(JsonElement)->Unit)=task {
   val config=auth.value
   val epoch=pluginReplicaEpoch
   fun valid()=config!=null && workspaceIsOwner.value && auth.value==config && pluginReplicaEpoch==epoch && container.manifest.enabled("ask") && current()
   try {
-   completeAskRequest(request={config?.let {conversationAskRequest(question,continuation,{command,args -> pluginApi(it,container.context.resources).request("/api/v1/plugins/ask/commands/$command","POST",args)},::valid,onHandle,conversationSupported=supportsAskConversation(container.manifest.value),noteActionsSupported=supportsAskNoteActions(container.manifest.value,it.workspaceRole),conversational=conversational,notesOnly=notesOnly,collectionId=collectionId,chatModel=chatModel,chatModelLocalOnly=chatModelLocalOnly)}},onComplete=onComplete,onResult={if(valid()) onResult(it)})
+   completeAskRequest(request={config?.let {conversationAskRequest(question,continuation,{command,args -> pluginApi(it,container.context.resources).request("/api/v1/plugins/ask/commands/$command","POST",args)},::valid,onHandle,conversationSupported=supportsAskConversation(container.manifest.value),noteActionsSupported=supportsAskNoteActions(container.manifest.value,it.workspaceRole),conversational=conversational,notesOnly=notesOnly,collectionId=collectionId,chatModel=chatModel,chatModelLocalOnly=chatModelLocalOnly,stopped=stopped)}},onComplete=onComplete,onResult={if(valid()) onResult(it)})
   } catch(cancelled:CancellationException) {throw cancelled}
   catch(error:Exception) {
    if(valid() && error is ApiException && error.code=="ask_collection_changed") onCollectionChanged()

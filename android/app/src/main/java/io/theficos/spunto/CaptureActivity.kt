@@ -3,7 +3,9 @@ package io.theficos.spunto
 import android.content.Intent
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.view.accessibility.AccessibilityManager
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
@@ -15,6 +17,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextOverflow
 import io.theficos.spunto.core.design.SpuntoSpacing
@@ -22,6 +27,7 @@ import io.theficos.spunto.core.design.SpuntoColors
 import io.theficos.spunto.core.design.SpuntoTheme
 import io.theficos.spunto.core.design.SpuntoWordmark
 import io.theficos.spunto.core.design.SpuntoType
+import io.theficos.spunto.data.local.copyPickedImage
 import kotlinx.coroutines.*
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.initializer
@@ -94,8 +100,8 @@ open class CaptureActivity:LockedActivity() {
     if(!launchState.selectionStarted) {launchState.selectionStarted=true;model.task {try {model.requireWorkspaceWrite();launchState.selectionId=model.repository.create(body,sourceKind="selection",sourceRef=referrer?.host)} catch(error:Exception) {launchState.selectionError=getString(R.string.core_selection_save_failed);throw error}}}
     setCaptureContent { SpuntoTheme(namespace=model.container.replicaId.takeUnless {it=="legacy"}.orEmpty()) { Box(Modifier.fillMaxSize(),contentAlignment=Alignment.BottomCenter) { Surface(shape=MaterialTheme.shapes.large) {
      val id=launchState.selectionId
-     if(id==null) Column(Modifier.padding(SpuntoSpacing.s20)) {Text(launchState.selectionError.ifEmpty {getString(R.string.core_saving_selection)});if(launchState.selectionError.isNotEmpty()) TextButton(onClick={finish()}) {Text(getString(R.string.core_close))}}
-     else if(!launchState.opened) TextButton(onClick={launchState.opened=true}) {Text(getString(R.string.core_saved_add_thought))}
+     if(id==null) Column(Modifier.padding(SpuntoSpacing.s20)) {Text(launchState.selectionError.ifEmpty {getString(R.string.core_saving_selection)},Modifier.semantics {liveRegion=LiveRegionMode.Polite});if(launchState.selectionError.isNotEmpty()) TextButton(onClick={finish()}) {Text(getString(R.string.core_close))}}
+     else if(!launchState.opened) TextButton(onClick={launchState.opened=true}) {Text(getString(R.string.core_saved_add_thought),Modifier.semantics {liveRegion=LiveRegionMode.Polite})}
      else {
       val bar=remember {BottomBarSlot()}
       Column(Modifier.imePadding().padding(horizontal=SpuntoSpacing.s16)) {
@@ -111,7 +117,7 @@ open class CaptureActivity:LockedActivity() {
     } } } }
     while(launchState.selectionId==null && launchState.selectionError.isEmpty()) delay(50)
     if(launchState.selectionError.isNotEmpty()) return@launch
-    delay(2500);if(!launchState.opened) finish()
+    delay(selectionTimeout());if(!launchState.opened) finish()
    }
    return
   }
@@ -135,7 +141,7 @@ open class CaptureActivity:LockedActivity() {
       Column(Modifier.weight(1f,fill=false).verticalScroll(rememberScrollState()),
        verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
       if(!sharing) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) { if(localOnly) Text(getString(R.string.workspace_write_on_phone),style=MaterialTheme.typography.titleLarge) else SpuntoWordmark(style=MaterialTheme.typography.titleLarge);TextButton(onClick={finish()}) { Text(getString(R.string.core_close)) } }
-      if(error.isNotEmpty()) Text(error)
+      if(error.isNotEmpty()) Text(error,Modifier.semantics {liveRegion=LiveRegionMode.Polite})
       if(shared.isNotEmpty()) Surface(color=MaterialTheme.colorScheme.surfaceVariant,contentColor=MaterialTheme.colorScheme.onSurface,shape=MaterialTheme.shapes.medium) {
        Column(Modifier.fillMaxWidth().padding(SpuntoSpacing.s12),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s4)) {
         val title=intent.getStringExtra(Intent.EXTRA_SUBJECT)?.takeIf {source!=null && it.isNotBlank()}
@@ -164,6 +170,10 @@ open class CaptureActivity:LockedActivity() {
    }
   }
  }
+ /** Long enough to reach the confirmation: Android lets people ask for more time to act. */
+ private fun selectionTimeout():Long =
+  if(Build.VERSION.SDK_INT<Build.VERSION_CODES.Q) 2500
+  else getSystemService(AccessibilityManager::class.java).getRecommendedTimeoutMillis(2500,AccessibilityManager.FLAG_CONTENT_TEXT or AccessibilityManager.FLAG_CONTENT_CONTROLS).toLong()
  /** The thought first, then the shared text as a quote, then any chosen labels, so the title is never a label. */
  private suspend fun saveShare(comment:String,shared:String,source:String?,image:Uri?,draftId:String,labels:String="") {
    model.requireWorkspaceWrite()
@@ -171,7 +181,7 @@ open class CaptureActivity:LockedActivity() {
    val attachment=if(image!=null) withContext(Dispatchers.IO) {
     val folder=model.container.privateDirectory("pending-attachments")
     val target=File(folder,java.util.UUID.randomUUID().toString())
-    try { requireNotNull(contentResolver.openInputStream(image)) { getString(R.string.core_shared_image_missing) }.use { input -> target.outputStream().use { input.copyTo(it) } };target }
+    try { requireNotNull(contentResolver.openInputStream(image)) { getString(R.string.core_shared_image_missing) }.use { copyPickedImage(it,target) };target }
     catch(error:Exception) { target.delete();throw error }
    } else null
    try {

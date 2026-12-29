@@ -156,7 +156,7 @@ import kotlinx.coroutines.flow.flowOf
  if(captureExpanded && plainCapture && (decisionAvailable || decision!=null) && LocalTopBar.current!=null) {
   TopBarActions { decisionToggle();Spacer(Modifier.width(8.dp)) }
  }
- val decisionValid=decision?.let {decisionAvailable && validDecisionDate(it.reviewOn)} ?: true
+ val decisionValid=decision?.let {decisionAvailable && validDecisionRationale(it.rationale) && validDecisionDate(it.reviewOn)} ?: true
  val voiceFacts=remember(manifest,catalog) {recordingPluginFacts(manifest.toString(),catalog.toString())}
  SideEffect {voice.policy(voiceFacts)}
  LaunchedEffect(Unit) {model.container.recordingRecovery.await()}
@@ -553,7 +553,7 @@ import kotlinx.coroutines.flow.flowOf
        downloading=true
       }
      }
-     listening || dictationMessage(context,dictation).isNotEmpty() && (dictation.phase!=DictationPhase.Idle || dictation.notice==DictationNoticeKind.NoSpeech) -> DictationNotice(dictationMessage(context,dictation))
+     listening || dictationMessage(context,dictation).isNotEmpty() && (dictation.phase!=DictationPhase.Idle || dictation.notice==DictationNoticeKind.NoSpeech) -> DictationNotice(dictationMessage(context,dictation),announce=!listening) // Speech from TalkBack would reach the open microphone.
     }
  }
  val attachmentsAndVoice:@Composable ()->Unit={
@@ -779,9 +779,9 @@ internal fun languageName(context:Context,tag:String):String {
  return if(tag=="auto") context.getString(R.string.core_auto)
  else java.util.Locale.forLanguageTag(tag).getDisplayLanguage(locale).replaceFirstChar {it.titlecase(locale)}
 }
-@Composable private fun DictationNotice(message:String,action:String?=null,onAction:()->Unit={}) {
+@Composable private fun DictationNotice(message:String,action:String?=null,announce:Boolean=true,onAction:()->Unit={}) {
  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8),verticalAlignment=Alignment.CenterVertically) {
-  Text(message,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+  Text(message,Modifier.weight(1f).then(if(announce) Modifier.semantics {liveRegion=LiveRegionMode.Polite} else Modifier),style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
   if(action!=null) TextButton(onClick=onAction,modifier=Modifier.heightIn(min=48.dp)) {Text(action)}
  }
 }

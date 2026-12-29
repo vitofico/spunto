@@ -2,6 +2,8 @@ package io.theficos.spunto
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -12,7 +14,10 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.window.DialogProperties
 import io.theficos.spunto.core.design.SpuntoSpacing
 import io.theficos.spunto.core.design.Markdown
 import io.theficos.spunto.core.plugins.bool
@@ -91,6 +96,8 @@ internal fun DecisionManager(model: SpuntoViewModel, noteId: String?, onDetail: 
         runCommand(model, DecisionJournalId, command, args, { detailDialog = it }, { running = false },
             scope = scope, onError = { error = it }, requireOwner = true)
     }
+    fun runSearch() { query = search.trim(); pages = emptyList() }
+    val focus = LocalFocusManager.current
     val details = noteId != null && components.any { it.string("type") == "notes" }
     Column(
         Modifier.fillMaxSize().testTag(if (noteId == null) "decision-manager" else "decision-detail:$noteId")
@@ -103,13 +110,12 @@ internal fun DecisionManager(model: SpuntoViewModel, noteId: String?, onDetail: 
                 DecisionDraftFlow(model, null, onNote, onCreated = onDetail) { refresh++ }
                 HorizontalDivider()
                 Text(stringResource(R.string.thinking_filters),Modifier.semantics { heading() },style=MaterialTheme.typography.titleMedium)
-                OutlinedTextField(search, { search = it.take(200) }, label = { Text(stringResource(R.string.decision_search)) }, singleLine = true)
-                TextButton(onClick = { query = search.trim(); pages = emptyList() }) { Text(stringResource(R.string.core_search)) }
+                OutlinedTextField(search, { search = it.take(200) }, label = { Text(stringResource(R.string.decision_search)) }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { runSearch(); focus.clearFocus() }))
+                TextButton(onClick = ::runSearch) { Text(stringResource(R.string.core_search)) }
                 DecisionStatusFilter(status) { status = it; pages = emptyList() }
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Checkbox(due, { due = it; pages = emptyList() })
-                    Text(stringResource(R.string.decision_only_due))
-                }
+                CheckboxRow(R.string.decision_only_due, due) { due = it; pages = emptyList() }
                 if (search.isNotEmpty() || query.isNotEmpty() || due || status.isNotEmpty()) {
                     TextButton(onClick={ search="";query="";due=false;status="";pages=emptyList() }) {
                         Text(stringResource(R.string.thinking_reset))
@@ -122,7 +128,7 @@ internal fun DecisionManager(model: SpuntoViewModel, noteId: String?, onDetail: 
         }
         if (running) Text(stringResource(R.string.decision_opening))
         if (error.isNotEmpty()) {
-            Text(error, color = MaterialTheme.colorScheme.error)
+            Text(error, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
             TextButton(onClick = { refresh++ }) { Text(stringResource(R.string.decision_refresh)) }
         }
         val response = result
@@ -221,13 +227,19 @@ internal fun DecisionManager(model: SpuntoViewModel, noteId: String?, onDetail: 
             dismissButton = { TextButton(onClick = { trash = false }) { Text(stringResource(R.string.settings_cancel)) } })
     }
     if (draft && noteId != null) {
-        val close: () -> Unit = { draft = false; refresh++ }
+        val phrase = remember { mutableStateOf("") }
+        var discarding by remember { mutableStateOf(false) }
+        val leave: () -> Unit = { draft = false; refresh++ }
+        val close: () -> Unit = { if (phrase.value.isBlank()) leave() else discarding = true }
         AlertDialog(
             onDismissRequest = close,
+            // A stray tap must not close a dialog that holds typed words.
+            properties = DialogProperties(dismissOnClickOutside = false),
             title = { Text(stringResource(R.string.decision_what_happened)) },
-            text = { Column(Modifier.verticalScroll(rememberScrollState())) { DecisionDraftFlow(model, noteId, onNote) { refresh++ } } },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) { DecisionDraftFlow(model, noteId, onNote, typed = phrase) { phrase.value = ""; refresh++ } } },
             confirmButton = { TextButton(onClick = close) { Text(stringResource(R.string.settings_close)) } },
         )
+        if (discarding) DiscardChangesDialog(onKeep = { discarding = false }, onDiscard = leave)
     }
 }
 
@@ -269,13 +281,13 @@ private fun decisionOutput(result: JsonObject): List<JsonObject> {
 }
 
 @Composable
-private fun DecisionDraftFlow(model: SpuntoViewModel, noteId: String?, onNote: (String) -> Unit, onCreated: (String) -> Unit = onNote, onSaved: () -> Unit) {
+private fun DecisionDraftFlow(model: SpuntoViewModel, noteId: String?, onNote: (String) -> Unit, onCreated: (String) -> Unit = onNote, typed: MutableState<String> = remember { mutableStateOf("") }, onSaved: () -> Unit) {
     val resources = LocalContext.current.resources
     val manifest by model.manifest.collectAsState()
     val available = manifest.objects("plugins").any { it.string("id") == "note-assist" && it.bool("enabled", true) }
     val online by model.online.collectAsState()
     val scope = rememberCoroutineScope()
-    var phrase by remember { mutableStateOf("") }
+    var phrase by typed
     var answer by remember { mutableStateOf<JsonObject?>(null) }
     var candidate by remember { mutableStateOf<JsonObject?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -406,7 +418,7 @@ private fun DecisionDraftFlow(model: SpuntoViewModel, noteId: String?, onNote: (
             }
         }
         if (busy) LinearProgressIndicator()
-        if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+        if (error.isNotBlank()) Text(error, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
     }
 }
 

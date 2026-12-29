@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-query";
 import {
   api,
+  invalidateContent,
   useDraftEditor,
   useHosted,
   useOwner,
@@ -200,7 +201,10 @@ function SharedEditor({
             if (!draft.dirty) setEditing(false);
             else
               void draft.save().then((saved) => {
-                if (saved) setEditing(false);
+                if (!saved) return;
+                // At once: the reader shows the earlier text until the note is read again.
+                void invalidateContent();
+                setEditing(false);
               });
           }}
         >

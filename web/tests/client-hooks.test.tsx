@@ -14,6 +14,8 @@ import {
   useLiveChanges,
 } from "../src/lib/query";
 import { useDraftEditor } from "../src/lib/editor";
+import { NoteCard } from "../src/components/core/NoteCard";
+import { ToastProvider } from "../src/components/core/Toast";
 import { draftStorageKey } from "../src/lib/drafts";
 import type { Note, Session } from "../src/lib/types";
 let root: Root;
@@ -319,6 +321,67 @@ it("refetches once for the two reports of a save, and at once for who waits", as
   expect(settled).toBe(true);
   await act(() => vi.advanceTimersByTimeAsync(500));
   expect(load).toHaveBeenCalledTimes(5);
+});
+
+it("unticks a box tapped again before the list shows the first tick", async () => {
+  const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+  let stored = { body: "- [ ] a", version: 1 };
+  const update = vi
+    .spyOn(api, "updateNote")
+    .mockImplementation(async (id, body, version) => {
+      await wait(20);
+      if (version !== stored.version)
+        throw new ApiError(409, "version_conflict", "changed");
+      stored = { body, version: version + 1 };
+      return { ...stored, id } as Note;
+    });
+  const load = async () => {
+    const read = stored;
+    await wait(40);
+    return {
+      ...read,
+      id: "tapped",
+      title: "Tapped",
+      html: `<ul><li><input type="checkbox" data-checkbox-offset="3"${read.body.includes("[x]") ? " checked" : ""}> a</li></ul>`,
+      labels: [],
+      suggestions: [],
+      annotations: [],
+      created_at: "2026-10-01T10:00:00Z",
+    } as unknown as Note;
+  };
+  function List() {
+    const note = useApiQuery(["notes", "tapped"], load).data;
+    return note ? <NoteCard note={note} /> : null;
+  }
+  await act(async () => {
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <List />
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+  });
+  const box = () => container.querySelector<HTMLInputElement>("article input")!;
+  const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  await pass(50);
+  act(() => box().click());
+  await pass(90);
+  expect(stored.body).toBe("- [x] a");
+  act(() => box().click());
+  expect(box().checked).toBe(false);
+  await pass(300);
+  expect(stored).toEqual({ body: "- [ ] a", version: 3 });
+  expect(box().checked).toBe(false);
+  // A change made elsewhere is what the next tick starts from.
+  stored = { body: "- [ ] a\nmore", version: 4 };
+  void invalidateContent();
+  await pass(50);
+  act(() => box().click());
+  await pass(300);
+  expect(stored).toEqual({ body: "- [x] a\nmore", version: 5 });
+  expect(box().checked).toBe(true);
+  expect(update).toHaveBeenCalledTimes(3);
 });
 
 it("retries queued captures restored from storage after idle without an online event", async () => {

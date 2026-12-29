@@ -731,7 +731,10 @@ function NoteEditor({ note }: { note: NoteDetail }) {
           onSave={() => {
             if (!draft.dirty) return setEditing(false);
             void draft.save().then((saved) => {
-              if (saved) setEditing(false);
+              if (!saved) return;
+              // At once: the reader shows the earlier text until the note is read again.
+              void invalidateContent();
+              setEditing(false);
             });
           }}
           upload={draft.uploadAttachment}

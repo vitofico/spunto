@@ -124,3 +124,43 @@ it.each(["event", "return"] as const)(
     expect(localStorage.getItem("spunto:signed-out")).toBeNull();
   },
 );
+
+it("lets a sign-in finish when its tab is looked at again meanwhile", async () => {
+  let signedIn = false;
+  let finish!: () => void;
+  const login = new Promise<Response>((resolve) => {
+    finish = () => {
+      signedIn = true;
+      resolve(new Response(null, { status: 204 }));
+    };
+  });
+  vi.spyOn(api, "meta").mockResolvedValue({ setup_pending: false } as Awaited<
+    ReturnType<typeof api.meta>
+  >);
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    if (String(input).endsWith("/login")) return login;
+    return signedIn
+      ? Response.json({ owner_id: "returning-owner" })
+      : Response.json({ code: "unauthenticated" }, { status: 401 });
+  });
+  const { result } = renderHook(useAuth, {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    ),
+  });
+  await act(async () => {
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: "spunto:signed-out", newValue: "1" }),
+    );
+  });
+  await act(async () => {
+    const attempt = result.current.login("synthetic passphrase");
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    document.dispatchEvent(new Event("visibilitychange"));
+    // Time for a session check to be refused.
+    await new Promise((settle) => setTimeout(settle, 20));
+    finish();
+    await attempt;
+  });
+  await waitFor(() => expect(result.current.status).toBe("authenticated"));
+});

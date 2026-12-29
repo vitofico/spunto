@@ -300,6 +300,8 @@ onUnauthorized((reason) => {
  * sign-on, so this tab stays signed out, silently, until the server has a session.
  */
 async function resumeSession() {
+  // A sign-in under way here settles this itself; a refused check would cancel it.
+  if (refreshingAuthentication) return;
   const revision = authenticationRevision;
   const value = await api.session().catch(() => null);
   if (!value || !signedOut || revision !== authenticationRevision) return;

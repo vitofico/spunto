@@ -205,41 +205,45 @@ def install(app, manager):
                     "closure_required",
                     "A prepared operation for this exact account is required.",
                 )
-            if closure["state"] != "prepared":
-                return {"account_id": user_id, "state": closure["state"]}
-            shared, grants = await blockers(conn, user_id)
-            if (shared or grants) and not closure["shared_choice"]:
-                raise Problem(
-                    409,
-                    "shared_data_requires_choice",
-                    "Shared ownership changed; confirm the shared-data choice again.",
-                )
-            owned = await (
+            state, workspaces = closure["state"], closure["workspaces"]
+            if state == "prepared":
+                shared, grants = await blockers(conn, user_id)
+                if (shared or grants) and not closure["shared_choice"]:
+                    raise Problem(
+                        409,
+                        "shared_data_requires_choice",
+                        "Shared ownership changed; confirm the shared-data choice again.",
+                    )
+                owned = await (
+                    await conn.execute(
+                        "SELECT id FROM public.spunto_workspace WHERE created_by=%s ORDER BY id",
+                        (user_id,),
+                    )
+                ).fetchall()
+                state, workspaces = "closed", [workspace["id"] for workspace in owned]
                 await conn.execute(
-                    "SELECT id FROM public.spunto_workspace WHERE created_by=%s ORDER BY id",
-                    (user_id,),
+                    "UPDATE public.spunto_account SET closed_at=%s WHERE id=%s", (now_ms(), user_id)
                 )
-            ).fetchall()
-            await conn.execute(
-                "UPDATE public.spunto_account SET closed_at=%s WHERE id=%s", (now_ms(), user_id)
-            )
-            await conn.execute(
-                "UPDATE public.spunto_login_session SET revoked_at=%s WHERE user_id=%s",
-                (now_ms(), user_id),
-            )
-            await conn.execute("DELETE FROM public.spunto_pairing WHERE user_id=%s", (user_id,))
-            identity = (
-                digest(account["issuer"] + "\0" + account["subject"]) if account["issuer"] else None
-            )
-            await conn.execute(
-                "UPDATE public.spunto_account_closure SET "
-                "state='closed',identity_digest=%s,workspaces=%s::jsonb WHERE id=%s",
-                (identity, json.dumps([w["id"] for w in owned]), closure["id"]),
-            )
+                await conn.execute(
+                    "UPDATE public.spunto_login_session SET revoked_at=%s WHERE user_id=%s",
+                    (now_ms(), user_id),
+                )
+                await conn.execute("DELETE FROM public.spunto_pairing WHERE user_id=%s", (user_id,))
+                identity = (
+                    digest(account["issuer"] + "\0" + account["subject"])
+                    if account["issuer"]
+                    else None
+                )
+                await conn.execute(
+                    "UPDATE public.spunto_account_closure SET "
+                    "state='closed',identity_digest=%s,workspaces=%s::jsonb WHERE id=%s",
+                    (identity, json.dumps(workspaces), closure["id"]),
+                )
         # Nothing more may leave in this person's name while the purge is awaited.
-        for workspace in owned:
-            await manager.stop_runtime(workspace["id"])
-        return {"account_id": user_id, "state": "closed"}
+        # Repeating the request also ends the work an interrupted one left running.
+        for workspace_id in workspaces:
+            await manager.stop_runtime(workspace_id)
+        return {"account_id": user_id, "state": state}
 
     @app.post("/internal/v1/accounts/{user_id}/purge")
     async def purge(user_id: str, body: dict, request: Request):

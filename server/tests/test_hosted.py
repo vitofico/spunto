@@ -477,7 +477,7 @@ async def test_generic_account_limits_are_atomic_shared_and_keep_reads_export(ho
 
 
 async def test_account_closure_requires_choice_revokes_credentials_and_purges_only_owned(
-    hosted, hosted_rows
+    hosted, hosted_rows, monkeypatch
 ):
     client, manager, users, settings = hosted
     alice, bob, carol = users
@@ -544,6 +544,12 @@ async def test_account_closure_requires_choice_revokes_credentials_and_purges_on
     assert (await client.post(url + "/purge", json=receipt, headers=service)).status_code == 409
     owned = [alice["workspace"]["id"], shared["id"]]
     running = [manager._runtimes[id].host for id in owned]
+    # A close interrupted after its commit leaves work running; repeating it ends that work.
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(manager, "stop_runtime", AsyncMock(side_effect=OSError("lost")))
+        with pytest.raises(OSError, match="lost"):
+            await client.post(url + "/close", json=receipt, headers=service)
+    assert not any(host._closed for host in running)
     assert (await client.post(url + "/close", json=receipt, headers=service)).status_code == 200
     assert all(host._closed for host in running) and not set(owned) & set(manager._runtimes)
     assert not manager._runtimes[joined["id"]].host._closed

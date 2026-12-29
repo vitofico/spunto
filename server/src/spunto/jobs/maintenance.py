@@ -1,7 +1,5 @@
 """Core retention: trash, old revisions, idempotency results and AI statistics."""
 
-import asyncio
-import logging
 from datetime import UTC, datetime, timedelta
 
 from spunto.auth.tokens import Principal
@@ -9,7 +7,6 @@ from spunto.config import Settings
 from spunto.core.notes import Notes, sequence
 from spunto.store.db import Store, now_ms
 
-log = logging.getLogger(__name__)
 DAY_MS = 86_400_000
 AI_STAT_DAYS = 400
 
@@ -63,20 +60,3 @@ async def prune(store: Store, settings: Settings, now: int | None = None) -> dic
             "revisions": revisions.rowcount,
             "operations": operations.rowcount,
         }
-
-
-async def run_daily(store: Store, settings: Settings) -> None:
-    while True:
-        try:
-            counts = await prune(store, settings)
-            if any(counts.values()):
-                log.info(
-                    "Retention removed notes=%d revisions=%d operations=%d",
-                    counts["notes"],
-                    counts["revisions"],
-                    counts["operations"],
-                )
-        except Exception:
-            # Exception messages may hold SQL parameters; log a stable code only.
-            log.error("retention_failed")
-        await asyncio.sleep(86_400)

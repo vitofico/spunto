@@ -594,8 +594,19 @@ export function useApiQuery<T>(
 ) {
   return useQuery({ queryKey: key, queryFn: loader });
 }
+let refresh: ReturnType<typeof setTimeout> | undefined;
+/** Refetch now. Whoever awaits this sees data read after the call. */
 export function invalidateContent() {
+  clearTimeout(refresh);
+  refresh = undefined;
   return invalidateContentFor(queryClient);
+}
+/**
+ * Each save is reported twice within moments, by its own answer and by the change feed.
+ * Reports up to 100 ms apart share one refetch, which starts after all of them.
+ */
+export function invalidateContentSoon() {
+  refresh ??= setTimeout(() => void invalidateContent(), 100);
 }
 /** Use the same content prefixes with the QueryClient that owns the current UI. */
 export async function invalidateContentFor(client: QueryClient) {
@@ -725,7 +736,7 @@ export function useLiveChanges(enabled: boolean) {
         const pluginsChanged = result.plugins_rev !== last.current.rev;
         last.current = { cursor: result.cursor, rev: result.plugins_rev };
         if (result.changed) {
-          void invalidateContent();
+          invalidateContentSoon();
           if (pluginsChanged)
             for (const key of [
               "manifest",

@@ -6,7 +6,10 @@ import { api } from "../src/lib/api";
 import { ApiError } from "../src/lib/errors";
 import {
   currentSession,
+  invalidateContent,
+  invalidateContentSoon,
   queryClient,
+  useApiQuery,
   useAuth,
   useLiveChanges,
 } from "../src/lib/query";
@@ -47,6 +50,8 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  // A refetch still waiting would never run once the clock is gone.
+  await vi.runOnlyPendingTimersAsync();
   container.remove();
   queryClient.clear();
   vi.restoreAllMocks();
@@ -252,6 +257,7 @@ it("invalidates note content and plugin slots on visible long-poll changes", asy
       </QueryClientProvider>,
     );
   });
+  await act(() => vi.advanceTimersByTimeAsync(100));
   const keys = invalidate.mock.calls.map(([options]) => options?.queryKey?.[0]);
   for (const key of [
     "notes",
@@ -264,6 +270,55 @@ it("invalidates note content and plugin slots on visible long-poll changes", asy
     "plugin-settings",
   ])
     expect(keys).toContain(key);
+});
+
+it("refetches once for the two reports of a save, and at once for who waits", async () => {
+  let stored = 1;
+  const load = vi.fn(async () => {
+    const read = stored;
+    await new Promise((done) => setTimeout(done, 50));
+    return read;
+  });
+  function List() {
+    return useApiQuery(["notes", "refetch"], load).data;
+  }
+  await act(async () => {
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <List />
+      </QueryClientProvider>,
+    );
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  expect(load).toHaveBeenCalledTimes(1);
+  stored = 2;
+  invalidateContentSoon();
+  await act(() => vi.advanceTimersByTimeAsync(60));
+  stored = 3;
+  invalidateContentSoon();
+  await act(() => vi.advanceTimersByTimeAsync(40 + 60));
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(container.textContent).toBe("3");
+  // A report that comes while a refetch is under way still gets its own.
+  invalidateContentSoon();
+  await act(() => vi.advanceTimersByTimeAsync(110));
+  stored = 4;
+  invalidateContentSoon();
+  await act(() => vi.advanceTimersByTimeAsync(160));
+  expect(load).toHaveBeenCalledTimes(4);
+  expect(container.textContent).toBe("4");
+  // An awaited refetch does not wait for the window and takes a waiting report along.
+  stored = 5;
+  invalidateContentSoon();
+  let settled = false;
+  void invalidateContent().then(() => {
+    settled = true;
+    expect(queryClient.getQueryData(["notes", "refetch"])).toBe(5);
+  });
+  await act(() => vi.advanceTimersByTimeAsync(50));
+  expect(settled).toBe(true);
+  await act(() => vi.advanceTimersByTimeAsync(500));
+  expect(load).toHaveBeenCalledTimes(5);
 });
 
 it("retries queued captures restored from storage after idle without an online event", async () => {

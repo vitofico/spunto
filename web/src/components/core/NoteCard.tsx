@@ -21,6 +21,7 @@ import { noteLinkIds } from "../../lib/text";
 import {
   api,
   invalidateContent,
+  invalidateContentSoon,
   safeError,
   useManifest,
   useWorkspaceRole,
@@ -376,7 +377,7 @@ export function queueTick(
   return run.finally(() => {
     if (q.tail !== tail) return;
     tickQueues.delete(note.id);
-    void invalidateContent();
+    invalidateContentSoon();
   });
 }
 export const NoteCard = memo(function NoteCard({

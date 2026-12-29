@@ -965,3 +965,52 @@ it("warns when the providers answered but plugins could not be refreshed", async
   fireEvent.click(button);
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 });
+
+it("follows the index only where it is shown and while it can move on", async () => {
+  vi.useFakeTimers();
+  try {
+    const load = vi.mocked(api.ai);
+    const status = (change: object, indexed = 2) => ({
+      ...ai,
+      indexing: {
+        ...ai.indexing!,
+        routes: [{ ...ai.indexing!.routes[0]!, indexed }],
+        ...change,
+      },
+    });
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    for (const change of [{ enabled: false }, { available: false }]) {
+      load.mockReset().mockResolvedValue(status(change));
+      wrap(<AISettings />);
+      await pass(30_000);
+      expect(load).toHaveBeenCalledTimes(1);
+      cleanup();
+      client.clear();
+    }
+    load.mockReset().mockResolvedValue(ai);
+    wrap(<AIRouting plugin={ask} />);
+    await pass(30_000);
+    expect(load).toHaveBeenCalledTimes(1);
+    cleanup();
+    client.clear();
+    // 0, 3 and 6 s while notes are added; then 6, 12, 24 and 30 s apart.
+    let indexed = 0;
+    load.mockReset().mockImplementation(async () => {
+      indexed = Math.min(indexed + 1, 3);
+      return status({}, indexed);
+    });
+    wrap(<AISettings />);
+    await pass(9_100);
+    expect(load).toHaveBeenCalledTimes(4);
+    await pass(42_000);
+    expect(load).toHaveBeenCalledTimes(7);
+    indexed = 5;
+    load.mockResolvedValue(status({}, 5));
+    await pass(30_000);
+    const finished = load.mock.calls.length;
+    await pass(120_000);
+    expect(load).toHaveBeenCalledTimes(finished);
+  } finally {
+    vi.useRealTimers();
+  }
+});

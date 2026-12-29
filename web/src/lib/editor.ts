@@ -19,7 +19,7 @@ import {
   currentOwner,
   currentSession,
   useWorkspaceRole,
-  invalidateContent,
+  invalidateContentSoon,
   queryClient,
   subscribeOwner,
   useOwner,
@@ -113,7 +113,7 @@ function captureController(owner: string, storedKey: string) {
       undefined,
       undefined,
       () => {
-        if (currentOwner() === owner) void invalidateContent();
+        if (currentOwner() === owner) invalidateContentSoon();
       },
       showCapture,
       (oldKey, nextKey, current) => {
@@ -246,7 +246,7 @@ export function useDraftEditor({
             note,
             undefined,
             (saved) => {
-              void invalidateContent();
+              invalidateContentSoon();
               callback.current?.(saved);
             },
             showCapture,

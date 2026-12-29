@@ -531,17 +531,35 @@ function AIModelSettings({
     </form>
   );
 }
-function useAI(enabled = true) {
+const useAI = (enabled: boolean) =>
+  useQuery({ queryKey: ["ai"], queryFn: api.ai, enabled });
+/** Follows the index while it can move on, less often when nothing was added. */
+function useIndexingAI() {
+  const last = useRef({ at: 0, indexed: -1, wait: 3000 });
   return useQuery({
     queryKey: ["ai"],
     queryFn: api.ai,
-    enabled,
-    refetchInterval: (query) =>
-      query.state.data?.indexing?.routes.some(
-        (route) => route.indexed < route.total,
+    refetchInterval: ({ state }) => {
+      const indexing = state.data?.indexing;
+      if (
+        !indexing?.enabled ||
+        !indexing.available ||
+        !indexing.routes.some((route) => route.indexed < route.total)
       )
-        ? 3000
-        : false,
+        return false;
+      if (last.current.at !== state.dataUpdatedAt) {
+        const indexed = indexing.routes.reduce((n, r) => n + r.indexed, 0);
+        last.current = {
+          at: state.dataUpdatedAt,
+          indexed,
+          wait:
+            indexed === last.current.indexed
+              ? Math.min(last.current.wait * 2, 30_000)
+              : 3000,
+        };
+      }
+      return last.current.wait;
+    },
   });
 }
 export function AIHealthResults({ rows }: { rows: AIHealth[] }) {
@@ -707,7 +725,7 @@ const ImageSettings = lazy(() =>
 export function AISettings() {
   const role = useWorkspaceRole();
   useLanguage();
-  const query = useAI();
+  const query = useIndexingAI();
   const client = useQueryClient();
   const check = useMutation({
     mutationFn: api.checkAI,

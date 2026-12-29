@@ -22,13 +22,14 @@ import { formatLines } from "./formatLines";
 import type { EditorSnapshot } from "./draftWritingRanges";
 
 type SlashMenu = typeof import("../../features/Slots").SlashCommands;
+const loadSlots = () => import("../../features/Slots");
 function SlashCommands(props: ComponentProps<SlashMenu>) {
   useLanguage();
   const [Menu, setMenu] = useState<SlashMenu | null>();
   useEffect(() => {
     if (Menu !== undefined) return;
     let active = true;
-    void import("../../features/Slots").then(
+    void loadSlots().then(
       (module) => {
         if (active) setMenu(() => module.SlashCommands);
       },
@@ -619,6 +620,8 @@ export function Editor({
         </pre>
         <textarea
           ref={input}
+          // Fetch the slash menu before "/" can be typed, so its keys work at once.
+          onFocus={() => void loadSlots().catch(() => {})}
           rows={compact ? 1 : undefined}
           id={id}
           aria-label={note ? t("editor.edit_note") : t("app.new_note")}

@@ -284,6 +284,8 @@ it("keeps the editor usable when slash commands fail to load and retries with th
   });
   try {
     render(<Controlled initial="" />, { wrapper: Wrapper });
+    // Focusing the editor preloads the menu; let that fail before the slash asks again.
+    await vi.dynamicImportSettled();
     const input = field();
     fireEvent.change(input, { target: { value: "draft\n/" } });
     const retry = await screen.findByRole("button", { name: "Try again" });

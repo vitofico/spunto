@@ -47,6 +47,17 @@ class SyncScheduler(private val context:Context) {
  private val manager=WorkManager.getInstance(context.applicationContext)
  private val constraints=Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
  suspend fun schedule() {val data=ticket() ?: return;manager.enqueueUniqueWork("sync-debounce",ExistingWorkPolicy.REPLACE,OneTimeWorkRequestBuilder<SyncKickWorker>().setInputData(data).setConstraints(constraints).setInitialDelay(2,TimeUnit.SECONDS).build()) }
- suspend fun expedite(expected:AuthConfig?=null) {val data=ticket(expected) ?: return;manager.enqueueUniqueWork("sync-now",ExistingWorkPolicy.REPLACE,OneTimeWorkRequestBuilder<SyncWorker>().setInputData(data).setConstraints(constraints).setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST).setBackoffCriteria(BackoffPolicy.EXPONENTIAL,30,TimeUnit.SECONDS).build()) }
+ suspend fun expedite(expected:AuthConfig?=null) {val data=ticket(expected) ?: return;syncNow(data) }
+ /**
+  * A running pass of the same sign-in finishes, so an upload does not start again from its first byte, and one
+  * more pass follows it. Anything else, such as a retry that is still waiting, gives way to a pass that starts now.
+  */
+ internal suspend fun syncNow(data:Data) {
+  val credential=data.getString("credential").orEmpty()
+  val states=manager.getWorkInfosForUniqueWorkFlow("sync-now").first().filter {credential in it.tags}.map {it.state}
+  val running=WorkInfo.State.RUNNING in states
+  if(running && WorkInfo.State.BLOCKED in states) return
+  manager.enqueueUniqueWork("sync-now",if(running) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE,OneTimeWorkRequestBuilder<SyncWorker>().addTag(credential).setInputData(data).setConstraints(constraints).setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST).setBackoffCriteria(BackoffPolicy.EXPONENTIAL,30,TimeUnit.SECONDS).build())
+ }
  suspend fun periodic() {val data=ticket() ?: return;manager.enqueueUniquePeriodicWork("sync-periodic",ExistingPeriodicWorkPolicy.UPDATE,PeriodicWorkRequestBuilder<SyncWorker>(15,TimeUnit.MINUTES).setInputData(data).setConstraints(constraints).setBackoffCriteria(BackoffPolicy.EXPONENTIAL,30,TimeUnit.SECONDS).build()) }
 }

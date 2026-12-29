@@ -107,7 +107,8 @@ async def spa(path: str, request: Request, services: ServicesDep):
     if path and await asyncio.to_thread(target.is_file):
         if target.suffix not in SUFFIXES:
             raise Problem(404, "not_found", "That file is unavailable.")
-        hashed = bool(re.search(r"[-.][A-Za-z0-9_-]{8,}\.", target.name))
+        # Vite puts its hashed output in assets/; the fonts carry a digest in their name.
+        hashed = path.startswith("assets/") or re.search(r"\.[0-9a-f]{12}\.\w+$", path)
         return FileResponse(
             target,
             headers={

@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import PUBLIC_URL
@@ -394,6 +395,48 @@ async def test_long_poll_wakes_on_plugin_switch(plugin_server):
     assert (
         await server.client.get("/api/v1/changes/wait", params={"cursor": "bad"})
     ).status_code == 422
+
+
+async def test_long_poll_keeps_a_change_made_while_another_client_starts(
+    plugin_server, monkeypatch
+):
+    server = plugin_server
+    await setup(server)
+    initial = (await server.client.get("/api/v1/changes/wait", params={"timeout": 0})).json()
+    store, slow = server.services.store, None
+    read, was_read, resume = store.read, asyncio.Event(), asyncio.Event()
+
+    def wait(cursor, seconds):
+        # Called without the route's sign-in, so its first read is the one that looks for changes.
+        return asyncio.create_task(
+            plugins.changes(
+                server.services,
+                SimpleNamespace(kind="session"),
+                cursor,
+                initial["plugins_rev"],
+                seconds,
+            )
+        )
+
+    @asynccontextmanager
+    async def slow_read():
+        async with read() as conn:
+            yield conn
+        if asyncio.current_task() is slow:
+            was_read.set()
+            await resume.wait()
+
+    monkeypatch.setattr(store, "read", slow_read)
+    slow = wait(initial["cursor"], 20)
+    await asyncio.wait_for(was_read.wait(), 5)
+    saved = await server.client.post("/api/v1/notes", json={"body": "Change"}, headers=ORIGIN)
+    assert saved.status_code == 201
+    await asyncio.sleep(0.2)  # Let the work this save started finish its own writes.
+    ahead = wait(initial["cursor"].rsplit(".", 1)[0] + ".999", 0.5)
+    await asyncio.sleep(0.1)
+    resume.set()
+    assert (await asyncio.wait_for(slow, 5))["changed"] is True
+    await ahead
 
 
 async def test_enabled_dispatch_placeholder_and_token_access(plugin_server):

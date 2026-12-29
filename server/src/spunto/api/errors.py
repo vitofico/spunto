@@ -44,3 +44,10 @@ def install(app: FastAPI) -> None:
         phrase = HTTPStatus(exc.status_code).phrase
         code = _CODES.get(exc.status_code, phrase.lower().replace(" ", "_"))
         return problem_response(exc.status_code, code, str(exc.detail), exc.headers)
+
+    # Starlette raises the exception again after this answer, so the traceback is still logged.
+    @app.exception_handler(Exception)
+    async def _unexpected(request: Request, exc: Exception) -> JSONResponse:
+        return problem_response(
+            500, "internal_error", "The server could not complete this request. Try again."
+        )

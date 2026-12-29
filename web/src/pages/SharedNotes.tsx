@@ -1,8 +1,9 @@
 import { getLanguage, t, useLanguage } from "../lib/i18n";
 import { useCallback, useEffect, useState } from "react";
-import { Link, useSearch as useLocationSearch } from "wouter";
+import { Link, useLocation, useSearch as useLocationSearch } from "wouter";
 import {
   useInfiniteQuery,
+  useMutation,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -237,6 +238,16 @@ function SharedDetail({
   const owner = useOwner();
   const client = useQueryClient();
   const queryKey = ["shared-note", workspaceId, id];
+  const [, navigate] = useLocation();
+  const [confirm, dialog] = useConfirm();
+  const leave = useMutation({
+    mutationFn: (source: string) => api.leaveSharedNote(id, source),
+    onSuccess: () => {
+      // Dropped rather than refreshed, so the list never shows the note again.
+      client.removeQueries({ queryKey: ["shared-notes"] });
+      navigate("/shared");
+    },
+  });
   const query = useQuery({
     queryKey,
     queryFn: () => api.sharedNote(id, workspaceId),
@@ -277,6 +288,32 @@ function SharedDetail({
               show={(latest) => client.setQueryData(queryKey, latest)}
             />
           )}
+          <button
+            className="button"
+            disabled={leave.isPending}
+            onClick={async (event) => {
+              if (
+                await confirm({
+                  opener: event.currentTarget,
+                  title: t("sharednotes.remove_from_my_notes"),
+                  body: t("sharednotes.remove_from_my_notes_body", {
+                    person: shown.shared_by,
+                  }),
+                  confirmLabel: t("sharednotes.remove_from_my_notes"),
+                  danger: true,
+                })
+              )
+                leave.mutate(shown.workspace_id);
+            }}
+          >
+            {t("sharednotes.remove_from_my_notes")}
+          </button>
+          {leave.error && (
+            <p className="error" role="alert">
+              {leave.error.message}
+            </p>
+          )}
+          {dialog}
         </>
       )}
     </>

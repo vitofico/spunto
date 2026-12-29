@@ -6,12 +6,14 @@ import os
 import time
 import uuid
 from pathlib import Path
+from unittest.mock import AsyncMock
 from urllib.parse import quote
 
 import httpx
 import psycopg
 import pytest
 from conftest import SYNTHETIC_ISSUER, HostedRows
+from psycopg_pool import PoolTimeout
 
 from spunto.auth import sessions
 from spunto.auth.oidc import OIDCIdentity
@@ -492,6 +494,14 @@ async def test_account_closure_requires_choice_revokes_credentials_and_purges_on
         headers=headers(alice),
         json={"user_id": bob["account"]["id"], "role": "editor"},
     )
+    joined = (
+        await client.post("/api/v1/workspaces", headers=headers(bob), json={"name": "Bob's space"})
+    ).json()
+    await client.post(
+        f"/api/v1/workspaces/{joined['id']}/members",
+        headers=headers(bob),
+        json={"email": alice["account"]["email"], "role": "editor"},
+    )
     body = {"confirm": "DELETE MY ACCOUNT"}
     assert (
         await client.post("/api/v1/auth/account/closure", headers=headers(alice), json=body)
@@ -532,8 +542,18 @@ async def test_account_closure_requires_choice_revokes_credentials_and_purges_on
     assert (await client.post(url + "/close", json=receipt)).status_code == 401
     service = {"Authorization": "Bearer " + settings.account_service_token}
     assert (await client.post(url + "/purge", json=receipt, headers=service)).status_code == 409
+    owned = [alice["workspace"]["id"], shared["id"]]
+    running = [manager._runtimes[id].host for id in owned]
     assert (await client.post(url + "/close", json=receipt, headers=service)).status_code == 200
+    assert all(host._closed for host in running) and not set(owned) & set(manager._runtimes)
+    assert not manager._runtimes[joined["id"]].host._closed
     assert (await client.get("/api/v1/notes", headers=headers(alice))).status_code == 401
+    note = (await client.get("/api/v1/notes", headers=headers(bob))).json()["notes"][0]
+    for selector in ({"email": alice["account"]["email"]}, {"user_id": alice["account"]["id"]}):
+        refused = await client.post(
+            f"/api/v1/notes/{note['id']}/shares", headers=headers(bob), json=selector
+        )
+        assert refused.status_code == 404 and refused.json()["code"] == "account_unavailable"
     assert (await client.post(url + "/close", json=receipt, headers=service)).status_code == 200
     purged = await client.post(url + "/purge", json=receipt, headers=service)
     assert purged.status_code == 200, purged.text
@@ -943,6 +963,58 @@ async def test_shared_space_roles_and_immediate_membership_revocation(hosted):
         await client.patch(membership, headers=headers(alice), json={"role": "viewer"})
     ).status_code == 404
     assert (await client.get("/api/v1/notes", headers=headers(bob, space))).status_code == 404
+
+
+async def test_members_and_recipients_can_leave_on_their_own(hosted):
+    client, _, users, _ = hosted
+    alice, bob, carol = users
+    space = (
+        await client.post("/api/v1/workspaces", headers=headers(alice), json={"name": "Together"})
+    ).json()["id"]
+    members = f"/api/v1/workspaces/{space}/members"
+    for user in (bob, carol):
+        await client.post(members, headers=headers(alice), json={"email": user["account"]["email"]})
+    mine, other, owner = (f"{members}/{user['account']['id']}" for user in (bob, carol, alice))
+    for source in (headers(bob), headers(bob, space)):
+        assert (await client.delete(other, headers=source)).status_code == 403
+    assert (await client.delete(owner, headers=headers(alice, space))).status_code == 409
+    # A viewer cannot write in the space it is leaving from.
+    assert (await client.delete(mine, headers=headers(bob, space))).status_code == 204
+    assert (await client.get("/api/v1/notes", headers=headers(bob, space))).status_code == 404
+    assert (await client.delete(mine, headers=headers(bob))).status_code == 404
+    assert (await client.get("/api/v1/notes", headers=headers(carol, space))).status_code == 200
+
+    note = (
+        await client.post("/api/v1/notes", headers=headers(alice), json={"body": "For two"})
+    ).json()["id"]
+    for user in (bob, carol):
+        granted = await client.post(
+            f"/api/v1/notes/{note}/shares",
+            headers=headers(alice),
+            json={"email": user["account"]["email"]},
+        )
+        assert granted.json()["email"] == user["account"]["email"]
+    shared = f"/api/v1/shared-notes/{note}?workspace_id={alice['workspace']['id']}"
+    assert (await client.delete(shared, headers=headers(alice))).status_code == 404
+    assert (await client.delete(shared, headers=headers(bob))).status_code == 204
+    assert (await client.get(shared, headers=headers(bob))).status_code == 404
+    assert (await client.delete(shared, headers=headers(bob))).status_code == 404
+    assert (await client.get(shared, headers=headers(carol))).status_code == 200
+
+
+async def test_database_outage_is_a_temporary_problem_before_and_inside_a_route(
+    hosted, monkeypatch
+):
+    client, manager, users, _ = hosted
+    unavailable = AsyncMock(side_effect=PoolTimeout("synthetic private detail"))
+    for target, name in ((manager.accounts, "resolve_session"), (manager.accounts, "workspaces")):
+        with monkeypatch.context() as patch:
+            patch.setattr(target, name, unavailable)
+            answer = await client.get("/api/v1/workspaces", headers=headers(users[0]))
+        assert answer.status_code == 503 and int(answer.headers["retry-after"]) > 0
+        assert answer.headers["content-type"] == "application/problem+json"
+        assert answer.json()["code"] == "storage_unavailable"
+        assert "synthetic private detail" not in answer.text
 
 
 async def test_individual_share_does_not_grant_library_or_settings_access(hosted):
@@ -1435,6 +1507,10 @@ async def test_export_is_scoped_and_does_not_use_legacy_sqlite(hosted):
     await client.post("/api/v1/notes", headers=headers(bob), json={"body": "Bob export sentinel"})
     exported = await client.get("/api/v1/export", headers=headers(bob))
     assert exported.status_code == 200, exported.text
+    account = await client.get("/api/v1/account/export", headers=headers(bob))
+    assert zipfile.ZipFile(io.BytesIO(account.content)).namelist()
+    for answer in (exported, account):
+        assert int(answer.headers["content-length"]) == len(answer.content)
     with zipfile.ZipFile(io.BytesIO(exported.content)) as archive:
         text = "\n".join(archive.read(name).decode() for name in archive.namelist())
     assert "Bob export sentinel" in text and "Alice export sentinel" not in text
@@ -1492,7 +1568,7 @@ async def test_shared_metadata_and_attachment_link_privacy(hosted):
     )
     assert download.status_code == 200
     assert download.headers["content-type"] == "application/octet-stream"
-    assert download.headers["content-disposition"].startswith("attachment")
+    assert download.headers["content-disposition"] == 'attachment; filename="private.html"'
     await client.delete(
         f"/api/v1/notes/{one['id']}/shares/{bob['account']['id']}", headers=headers(alice)
     )

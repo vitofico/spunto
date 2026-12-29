@@ -10,7 +10,7 @@ from pathlib import Path
 
 import aiosqlite
 
-from spunto.store.events import PostCommitEvents
+from spunto.store.events import ChangeSignal, PostCommitEvents
 
 DB_NAME = "spunto.db"
 READERS = 4
@@ -98,7 +98,7 @@ class Store(PostCommitEvents):
             self._readers.put_nowait(reader)
         self._connections = [writer, *readers]
         self.event_sink = None
-        self.change_event = asyncio.Event()
+        self.change_event = ChangeSignal()
         self._events = None
         self._dispatch_tasks: set[asyncio.Task] = set()
 

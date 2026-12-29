@@ -20,7 +20,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from spunto.errors import OperatorError
 from spunto.store.db import Store, now_ms
-from spunto.store.events import PostCommitEvents
+from spunto.store.events import ChangeSignal, PostCommitEvents
 
 _PRIMARY_KEYS = {
     "meta": ["key"],
@@ -360,7 +360,7 @@ class PostgresStore(PostCommitEvents):
     def __init__(self, pool: AsyncConnectionPool, *, root=None, context=None):
         self._pool, self._root, self._context = pool, root or self, context
         self._events = contextvars.ContextVar("spunto_pg_events", default=None)
-        self.event_sink, self.change_event = None, asyncio.Event()
+        self.event_sink, self.change_event = None, ChangeSignal()
         self._dispatch_tasks: set[asyncio.Task] = set() if root is None else root._dispatch_tasks
 
     @classmethod

@@ -685,9 +685,9 @@ async def changes(
                 422, "validation_failed", "cursor must be sync_epoch.change_seq."
             ) from None
     deadline = asyncio.get_running_loop().time() + wait_seconds
-    event = services.store.change_event
+    signal = services.store.change_event
     while True:
-        event.clear()
+        seen = signal.count
         async with services.store.read() as conn:
             rows = await conn.execute_fetchall(
                 "SELECT key,value FROM meta WHERE key IN ('sync_epoch','change_seq','plugins_rev')"
@@ -711,7 +711,7 @@ async def changes(
             return result
         try:
             async with asyncio.timeout(remaining):
-                await event.wait()
+                await signal.wait_beyond(seen)
         except TimeoutError:
             continue
 

@@ -2,12 +2,14 @@ import asyncio
 import logging
 from contextlib import closing
 
+import httpx
 import pytest
 from conftest import PUBLIC_URL, run_server
 
-from spunto.auth import owner, passwords
+from spunto.auth import owner, passwords, sessions
 from spunto.auth.backoff import Backoff
 from spunto.auth.passwords import hash_now
+from spunto.main import create_app
 from spunto.store.db import DB_NAME, Store, connect
 
 pytestmark = pytest.mark.anyio
@@ -30,6 +32,22 @@ async def test_readiness_fails_when_the_database_cannot_answer(server):
     await server.services.store.close()
     response = await server.client.get("/readyz")
     assert response.status_code == 503
+
+
+async def test_an_unexpected_error_is_a_problem_document_without_its_message(server, monkeypatch):
+    async def fail(*_):
+        raise RuntimeError("synthetic private detail")
+
+    monkeypatch.setattr(sessions, "resolve", fail)
+    # Uvicorn logs the exception that is raised again after the answer; the test client would too.
+    transport = httpx.ASGITransport(create_app(server.services), raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url=PUBLIC_URL) as client:
+        cookie = {"Cookie": sessions.cookie_name(server.services.settings) + "=anything"}
+        response = await client.get("/api/v1/credentials", headers=cookie)
+    assert response.status_code == 500
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["code"] == "internal_error"
+    assert "synthetic private detail" not in response.text
 
 
 async def test_probes_answer_on_any_host(server):

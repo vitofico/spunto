@@ -62,10 +62,10 @@ Workspace APIs require a browser session. `X-Spunto-Workspace` selects a workspa
 |---|---|
 | `GET /workspaces` | `{workspaces: [{id, name, role, personal}], active_workspace_id}` |
 | `POST /workspaces` | `{name}` creates a shared workspace owned by the current account |
-| `GET /workspaces/{id}/members` | `{members: [{user_id, username, email, display_name, role}]}` for an authorized member |
+| `GET /workspaces/{id}/members` | `{members: [{user_id, username, email, display_name, role}]}` for an authorized member. `email` is null for an account with a username, here and in every share response |
 | `POST /workspaces/{id}/members` | Owner grants/changes exactly one `{username, role: "editor"\|"viewer"}`, `{email, role}` or `{user_id, role}` |
 | `PATCH /workspaces/{id}/members/{user_id}` | Owner changes an existing non-owner member to `{role: "editor"\|"viewer"}` |
-| `DELETE /workspaces/{id}/members/{user_id}` | Owner revokes a non-owner member |
+| `DELETE /workspaces/{id}/members/{user_id}` | Owner revokes a non-owner member; a non-owner member can remove their own membership |
 | `GET /notes/{id}/shares` | Owner reads `{shares: [{user_id, username, email, display_name, role}]}` |
 | `POST /notes/{id}/shares` | Owner grants/changes exactly one `{username, role: "editor"\|"viewer"}`, `{email, role}` or `{user_id, role}` |
 | `PATCH /notes/{id}/shares/{user_id}` | Owner changes an existing note grant to `{role: "editor"\|"viewer"}` |
@@ -73,6 +73,7 @@ Workspace APIs require a browser session. `X-Spunto-Workspace` selects a workspa
 | `GET /shared-notes` | `{notes: [...]}` containing granted notes with `workspace_id`, `share_role` and `shared_by` |
 | `GET /shared-notes/{id}?workspace_id={source_workspace}` | Reads that granted note without opening its source library |
 | `PATCH /shared-notes/{id}?workspace_id={source_workspace}` | Editor sends `{body, version}`; returns the updated note or a preserved conflict |
+| `DELETE /shared-notes/{id}?workspace_id={source_workspace}` | Recipient gives up their own grant; the note is unchanged |
 | `GET /shared-notes/{id}/attachments/{attachment_id}?workspace_id={source_workspace}` | Reads a linked attachment only while that note grant remains valid |
 
 ### Hosted notifications

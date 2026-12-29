@@ -267,8 +267,9 @@ async def status(request: Request, services: ServicesDep):
             )
         )[0]
         credentials = await conn.execute_fetchall(
-            "SELECT id,kind,name,scope,last_used_at,last_sync_at FROM credential WHERE "
-            "revoked_at IS NULL ORDER BY created_at DESC"
+            "SELECT id,kind,name,scope,last_used_at,last_sync_at FROM credential "  # noqa: S608
+            f"WHERE {sessions.LIVE} ORDER BY created_at DESC",
+            sessions.live_args(now_ms()),
         )
         meta = dict(await conn.execute_fetchall("SELECT key,value FROM meta"))
         jobs = await conn.execute_fetchall(

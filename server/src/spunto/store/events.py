@@ -9,9 +9,29 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 
+class ChangeSignal:
+    """Wakes everyone waiting for a commit. Waiters share it and none of them resets it.
+
+    Read the count before the data it covers: a commit in between then ends the wait at once.
+    """
+
+    def __init__(self) -> None:
+        self.count = 0
+        self._next = asyncio.Event()
+
+    def set(self) -> None:
+        self.count += 1
+        self._next.set()
+        self._next = asyncio.Event()
+
+    async def wait_beyond(self, count: int) -> None:
+        if self.count == count:
+            await self._next.wait()
+
+
 class PostCommitEvents:
     event_sink: Callable[..., Coroutine[Any, Any, None]] | None
-    change_event: asyncio.Event
+    change_event: ChangeSignal
     _dispatch_tasks: set[asyncio.Task]
 
     def _dispatched(self, task: asyncio.Task) -> None:

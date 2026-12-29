@@ -3,12 +3,23 @@ package io.theficos.spunto.data.sync
 import android.app.Notification
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.*
 import androidx.work.ListenableWorker.Result
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+
+class EndlessUpload(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
+    override suspend fun doWork(): Result = awaitCancellation()
+}
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
@@ -18,6 +29,37 @@ class SyncWorkerTest {
         assertEquals(Result.success(), workResult(SyncStatus.Waiting("different_server")))
         assertEquals(Result.retry(), workResult(SyncStatus.Waiting("connection_failed")))
         assertEquals(Result.success(), workResult(SyncStatus.Complete(0)))
+    }
+
+    @Test fun aRunningSyncIsFollowedButAWaitingRetryIsReplaced() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        if (!WorkManager.isInitialized()) WorkManager.initialize(context, Configuration.Builder().build())
+        val manager = WorkManager.getInstance(context)
+        val scheduler = SyncScheduler(context)
+        fun ticket(credential: String) = workDataOf("replica" to "synthetic", "credential" to credential)
+        suspend fun infos() = manager.getWorkInfosForUniqueWorkFlow("sync-now").first()
+        suspend fun start(work: OneTimeWorkRequest, state: WorkInfo.State) {
+            manager.enqueueUniqueWork("sync-now", ExistingWorkPolicy.REPLACE, work)
+            withTimeout(30_000) { manager.getWorkInfoByIdFlow(work.id).first { it?.state == state } }
+        }
+        suspend fun ended(work: OneTimeWorkRequest) =
+            manager.getWorkInfoByIdFlow(work.id).first().let { it == null || it.state == WorkInfo.State.CANCELLED }
+
+        val upload = OneTimeWorkRequestBuilder<EndlessUpload>().addTag("mine").build()
+        start(upload, WorkInfo.State.RUNNING)
+        repeat(3) { scheduler.syncNow(ticket("mine")) }
+        assertEquals(setOf(WorkInfo.State.RUNNING, WorkInfo.State.BLOCKED), infos().map { it.state }.toSet())
+        assertEquals(2, infos().size)
+        // Another sign-in never waits for the previous one.
+        scheduler.syncNow(ticket("other"))
+        assertTrue(ended(upload))
+
+        val retry = OneTimeWorkRequestBuilder<EndlessUpload>().addTag("mine").setInitialDelay(1, TimeUnit.HOURS).build()
+        start(retry, WorkInfo.State.ENQUEUED)
+        scheduler.syncNow(ticket("mine"))
+        assertTrue(ended(retry))
+        manager.cancelUniqueWork("sync-now").result.get()
+        Unit
     }
 
     @Test @Config(qualifiers = "it") fun notificationSpeaksThePhonesLanguageWithTheAppsOwnIcon() {

@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import io
 import json
+import tempfile
 import uuid
 import zipfile
 from contextlib import closing
@@ -14,8 +15,9 @@ import pytest
 from conftest import PUBLIC_URL
 
 from spunto import cli
+from spunto.api.notes import zip_download
 from spunto.jobs.backup import backup_now
-from spunto.store.db import DB_NAME, connect
+from spunto.store.db import DB_NAME, connect, now_ms
 from spunto.store.migrations import migrate
 
 pytestmark = pytest.mark.anyio
@@ -566,3 +568,40 @@ async def test_cancelled_hosted_export_discards_snapshot_and_finished_zip(owner,
     with pytest.raises(asyncio.CancelledError):
         await task
     assert len(paths) == 2 and not any(path.exists() for path in paths)
+
+
+async def test_ways_in_leave_out_idle_browsers_and_expired_tokens(owner):
+    idle, expired = await token(owner), await token(owner)
+    phone, current = await token(owner), await token(owner)
+    long_ago = now_ms() - 31 * 86_400_000
+    async with owner.services.store.write() as connection:
+        for item, kind in ((idle, "session"), (phone, "device")):
+            await connection.execute(
+                "UPDATE credential SET kind=?,last_used_at=? WHERE id=?",
+                (kind, long_ago, item["id"]),
+            )
+        await connection.execute(
+            "UPDATE credential SET expires_at=? WHERE id=?",
+            (now_ms() - 86_400_000, expired["id"]),
+        )
+    listed = (await owner.client.get("/api/v1/credentials")).json()
+    status = (await owner.client.get("/api/v1/status")).json()["credentials"]
+    for answer in (listed, status):
+        ids = {item["id"] for item in answer}
+        assert {phone["id"], current["id"]} <= ids
+        assert not {idle["id"], expired["id"]} & ids
+
+
+async def test_export_leaves_no_archive_behind_and_states_its_length(owner, tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    await save(owner, "Exported sentinel")
+    exported = await owner.client.get("/api/v1/export")
+    assert int(exported.headers["content-length"]) == len(exported.content)
+    with zipfile.ZipFile(io.BytesIO(exported.content)) as archive:
+        assert archive.testzip() is None
+    # A client that is gone before the first chunk never starts the stream.
+    archive = tmp_path / "spunto-export-abandoned.zip"
+    archive.write_bytes(b"private notes")
+    response = zip_download(archive, "spunto-notes.zip")
+    assert not list(tmp_path.glob("spunto-export-*"))
+    await response.body_iterator.aclose()

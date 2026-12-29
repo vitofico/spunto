@@ -11,7 +11,9 @@ import android.speech.*
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import androidx.annotation.RequiresApi
@@ -110,14 +112,27 @@ class PlatformSpeechEngine(private val context: Context) : SpeechEngine {
             if(Build.VERSION.SDK_INT < 33 || !onDeviceAvailable(context)) return@withContext LanguageAvailability.Unavailable
             try {
                 val local=SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-                try { local.triggerModelDownload(recognitionIntent(language, SpeechOptions())); kotlinx.coroutines.delay(30_000) } finally { local.destroy() }
-                kotlinx.coroutines.withTimeoutOrNull(5000) { languageSupport(context,language) } ?: LanguageAvailability.Unknown
+                try {
+                    local.triggerModelDownload(recognitionIntent(language, SpeechOptions()))
+                    awaitLanguage { languageSupport(context,language) }
+                } finally { local.destroy() }
             } catch(cancelled:kotlinx.coroutines.CancellationException) { throw cancelled }
             catch(_:RuntimeException) { LanguageAvailability.Unknown }
         }
     }
 }
 enum class LanguageAvailability { Ready, Download, Unavailable, Unknown }
+/** The phone reports no progress before Android 14, so ask until the language is ready or three minutes have passed. */
+internal suspend fun awaitLanguage(support: suspend () -> LanguageAvailability): LanguageAvailability {
+    var last = LanguageAvailability.Unknown
+    withTimeoutOrNull(180_000) {
+        while(last != LanguageAvailability.Ready) {
+            delay(2_000)
+            last = withTimeoutOrNull(5_000) { support() } ?: LanguageAvailability.Unknown
+        }
+    }
+    return last
+}
 class PlatformAudioFocus(context: Context, private val lost: () -> Unit) : AudioFocus {
     private val manager=context.getSystemService(AudioManager::class.java)
     private val request=AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE).setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).setOnAudioFocusChangeListener { if(it < 0) lost() }.build()

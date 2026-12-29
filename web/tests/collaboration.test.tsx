@@ -846,6 +846,77 @@ it("gives viewers read-only note surfaces and no member-management controls", as
   expect(screen.queryByRole("button", { name: "Pin" })).toBeNull();
   expect(screen.queryByLabelText("Username or verified email")).toBeNull();
   expect(screen.queryByLabelText("Access for bob@example.test")).toBeNull();
+  // Leaving needs a space to return to.
+  expect(screen.queryByRole("button", { name: "Leave space" })).toBeNull();
+});
+it("lets a member leave a space after confirming, and returns to their own", async () => {
+  window.history.replaceState(null, "", "/settings/spaces");
+  seed({ ...ownerSession, workspace_id: "team", workspace_role: "viewer" });
+  vi.spyOn(api, "workspaces").mockResolvedValue({
+    workspaces: [
+      {
+        id: "personal-alice",
+        name: "Personal",
+        personal: true,
+        role: "owner",
+      },
+      { id: "team", name: "Team", personal: false, role: "viewer" },
+    ],
+    active_workspace_id: "team",
+  });
+  vi.spyOn(api, "workspaceMembers").mockResolvedValue({ members: [] });
+  const remove = vi
+    .spyOn(api, "removeWorkspaceMember")
+    .mockResolvedValue(undefined);
+  render(
+    <IdentityHarness>
+      <SpacesPanel />
+    </IdentityHarness>,
+    { wrapper: Wrapper },
+  );
+  const leave = () => screen.getByRole("button", { name: "Leave space" });
+  fireEvent.click(await screen.findByRole("button", { name: "Leave space" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("You will lose access to Team");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(remove).not.toHaveBeenCalled();
+  fireEvent.click(leave());
+  fireEvent.click(
+    within(await screen.findByRole("dialog")).getByRole("button", {
+      name: "Leave space",
+    }),
+  );
+  await waitFor(() => expect(window.location.pathname).toBe("/"));
+  expect(remove).toHaveBeenCalledExactlyOnceWith("team", "alice");
+  expect(currentSession()?.workspace_id).toBe("personal-alice");
+});
+it("lets a recipient remove a shared note from their own list", async () => {
+  window.history.replaceState(null, "", "/shared/n/" + note.id);
+  seed();
+  vi.spyOn(api, "sharedNote").mockResolvedValue({
+    ...note,
+    share_role: "viewer",
+    workspace_id: "team",
+    shared_by: "Bob",
+  } as SharedNote);
+  const leave = vi.spyOn(api, "leaveSharedNote").mockResolvedValue(undefined);
+  render(
+    <IdentityHarness>
+      <SharedNotesPage id={note.id} />
+    </IdentityHarness>,
+    { wrapper: Wrapper },
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Remove from my notes" }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("Bob keeps it");
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Remove from my notes" }),
+  );
+  await waitFor(() => expect(window.location.pathname).toBe("/shared"));
+  expect(leave).toHaveBeenCalledExactlyOnceWith(note.id, "team");
 });
 it.each(["note", "workspace"])(
   "grants %s access to an existing local username without requiring an email",

@@ -397,6 +397,11 @@ export const api = {
     request<SharedNote>(
       `/api/v1/shared-notes/${segment(id)}${workspaceId ? `?${new URLSearchParams({ workspace_id: workspaceId })}` : ""}`,
     ),
+  leaveSharedNote: (id: string, workspaceId: string) =>
+    request<void>(
+      `/api/v1/shared-notes/${segment(id)}?${new URLSearchParams({ workspace_id: workspaceId })}`,
+      { method: "DELETE" },
+    ),
   updateSharedNote: (
     id: string,
     body: string,

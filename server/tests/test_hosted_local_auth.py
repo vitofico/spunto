@@ -623,6 +623,21 @@ async def test_exact_username_space_and_note_grants_revoke_without_third_user_ac
         )
         assert granted.status_code == 200 and granted.json()["user_id"] == bob["user_id"]
         assert granted.json()["username"] == bob["username"]
+        # Knowing a username must not reveal the address behind it.
+        await browser.accounts.one(
+            "UPDATE public.spunto_account SET email='bob@synthetic.invalid' WHERE id=%s "
+            "RETURNING id",
+            (bob["user_id"],),
+        )
+        again = await browser.request(
+            "POST",
+            member_path,
+            token=alice["token"],
+            json={"username": bob["username"], "role": "editor"},
+        )
+        members = await browser.request("GET", member_path, token=alice["token"])
+        assert bob["username"] in members.text and again.json()["email"] is None
+        assert "bob@synthetic.invalid" not in again.text + members.text
         scoped = {"X-Spunto-Workspace": space_id}
         assert (
             await browser.request(
@@ -660,6 +675,10 @@ async def test_exact_username_space_and_note_grants_revoke_without_third_user_ac
             json={"username": bob["username"], "role": "viewer"},
         )
         assert granted.status_code == 200 and granted.json()["user_id"] == bob["user_id"]
+        for path in (shares, "/api/v1/note-shares/outgoing"):
+            listed = await browser.request("GET", path, token=alice["token"])
+            assert bob["username"] in listed.text and "synthetic.invalid" not in listed.text
+        assert granted.json()["email"] is None
         shared = "/api/v1/shared-notes/" + note_id
         assert (await browser.request("GET", shared, token=bob["token"])).status_code == 200
         assert (await browser.request("GET", shared, token=carol["token"])).status_code == 404

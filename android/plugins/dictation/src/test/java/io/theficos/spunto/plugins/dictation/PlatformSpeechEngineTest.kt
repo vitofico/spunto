@@ -6,8 +6,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[33])
+@OptIn(ExperimentalCoroutinesApi::class)
 class PlatformSpeechEngineTest {
  @get:org.junit.Rule val perTestTimeout=org.junit.rules.Timeout(10,java.util.concurrent.TimeUnit.MINUTES)
  @Test fun segmentedMinimumIsIntAndNeverEnablesOnlineFallbackImplicitly() {
@@ -36,6 +40,15 @@ class PlatformSpeechEngineTest {
    assertEquals(tag,defaultSpokenLanguage(java.util.Locale.forLanguageTag(tag)))
    assertEquals(tag,PlatformSpeechEngine.recognitionIntent(tag,SpeechOptions()).getStringExtra(RecognizerIntent.EXTRA_LANGUAGE))
   }
+ }
+ @Test fun aDownloadedLanguageIsNoticedAsSoonAsItIsReady()=runTest {
+  val answers=ArrayDeque(listOf(LanguageAvailability.Download,LanguageAvailability.Unknown,LanguageAvailability.Ready))
+  assertEquals(LanguageAvailability.Ready,awaitLanguage {answers.removeFirst()})
+  assertEquals(6_000L,currentTime)
+ }
+ @Test fun aSlowDownloadIsReportedAsPendingAfterThreeMinutes()=runTest {
+  assertEquals(LanguageAvailability.Download,awaitLanguage {LanguageAvailability.Download})
+  assertEquals(180_000L,currentTime)
  }
  @Test fun everyPlatformErrorPreservesExpectedReasonCategory() {
   val cases=mapOf(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS to SpeechFailure.Permission,SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE to SpeechFailure.Language,SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED to SpeechFailure.Language,SpeechRecognizer.ERROR_NO_MATCH to SpeechFailure.Empty,SpeechRecognizer.ERROR_SPEECH_TIMEOUT to SpeechFailure.Empty,SpeechRecognizer.ERROR_RECOGNIZER_BUSY to SpeechFailure.Microphone,SpeechRecognizer.ERROR_AUDIO to SpeechFailure.Microphone,SpeechRecognizer.ERROR_NETWORK to SpeechFailure.Network,SpeechRecognizer.ERROR_SERVER_DISCONNECTED to SpeechFailure.Network,SpeechRecognizer.ERROR_TOO_MANY_REQUESTS to SpeechFailure.Network,SpeechRecognizer.ERROR_CLIENT to SpeechFailure.Stopped)

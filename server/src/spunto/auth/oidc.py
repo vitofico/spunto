@@ -305,7 +305,9 @@ class OIDCClient:
                 audience=self.settings.client_id,
                 issuer=self.settings.issuer,
                 options={"require": ["iss", "sub", "aud", "exp", "iat", "nonce"]},
-                leeway=0,
+                # A home server's clock may differ a little. The nonce and the single-use,
+                # five-minute transaction still stop a replay.
+                leeway=60,
             )
             subject = claims["sub"]
             if not isinstance(subject, str) or not subject or len(subject) > 255:
@@ -328,13 +330,14 @@ class OIDCClient:
         except (jwt.PyJWTError, ValueError, TypeError, KeyError, OverflowError) as exc:
             raise OIDCError("The identity provider ID token is invalid.") from exc
         email = claims.get("email")
-        name = claims.get("name")
+        names = (claims.get("name"), claims.get("preferred_username"))
+        name = next((n for n in names if isinstance(n, str) and n.strip()), None)
         return OIDCIdentity(
             self.settings.issuer,
             subject,
             email if isinstance(email, str) else None,
             claims.get("email_verified") is True,
-            name if isinstance(name, str) else None,
+            name,
             claims.get("auth_time"),
         )
 

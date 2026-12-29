@@ -411,6 +411,15 @@ function HostedSpaces() {
       api.removeWorkspaceMember(workspace!.id, userId),
     onSuccess: refreshMembers,
   });
+  const personal = spaces.data?.workspaces.find((space) => space.personal);
+  const leave = useMutation({
+    mutationFn: async () => {
+      await api.removeWorkspaceMember(workspace!.id, session!.user_id!);
+      await switchWorkspace(personal!);
+    },
+    onSuccess: () => navigate("/"),
+  });
+  const [confirm, dialog] = useConfirm();
   const accessPending = add.isPending || edit.isPending || remove.isPending;
   return (
     <>
@@ -462,6 +471,28 @@ function HostedSpaces() {
               pending={add.isPending}
             />
           )}
+          {workspace.role !== "owner" && personal && session?.user_id && (
+            <button
+              disabled={leave.isPending || change.isPending}
+              onClick={async (event) => {
+                if (
+                  await confirm({
+                    opener: event.currentTarget,
+                    title: t("collaboration.leave_space"),
+                    body: t("collaboration.leave_space_body", {
+                      space: workspace.name,
+                    }),
+                    confirmLabel: t("collaboration.leave_space"),
+                    danger: true,
+                  })
+                )
+                  leave.mutate();
+              }}
+            >
+              {t("collaboration.leave_space")}
+            </button>
+          )}
+          {dialog}
         </>
       )}
       <h2>{t("collaboration.create_a_shared_space")}</h2>
@@ -490,7 +521,7 @@ function HostedSpaces() {
       {role === "owner" && <OutgoingShares />}
       <ErrorLine error={spaces.error} onRetry={spaces.refetch} />
       <ErrorLine error={members.error} onRetry={members.refetch} />
-      <ErrorLine error={lastError(create, change, add, edit, remove)} />
+      <ErrorLine error={lastError(create, change, add, edit, remove, leave)} />
     </>
   );
 }

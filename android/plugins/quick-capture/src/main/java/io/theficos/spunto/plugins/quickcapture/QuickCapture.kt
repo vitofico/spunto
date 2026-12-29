@@ -43,6 +43,10 @@ object CaptureSurfaces {
   val palette=if(night) decode("palette-dark",defaultDark) else decode("palette-light",defaultLight)
   return palette.mapValues { android.graphics.Color.parseColor(it.value) }
  }
+ /** The tiles redraw only when asked, unlike the widget; Android refuses to ask one that is switched off. */
+ internal fun refreshTiles(context:Context) = listOf(NewNoteTile::class.java,DictateTile::class.java).map { ComponentName(context,it) }
+  .filter { context.packageManager.getComponentEnabledSetting(it)!=PackageManager.COMPONENT_ENABLED_STATE_DISABLED }
+  .forEach { TileService.requestListeningState(context,it) }
  fun apply(context:Context,quick:Boolean,dictation:Boolean) {
   context.getSharedPreferences("device-surfaces",Context.MODE_PRIVATE).edit().putBoolean("quick-capture",quick).putBoolean("dictation",dictation).apply()
   listOf(NewNoteTile::class.java to quick,DictateTile::class.java to (quick && dictation)).forEach { (type,on) -> context.packageManager.setComponentEnabledSetting(ComponentName(context,type),if(on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,PackageManager.DONT_KILL_APP) }
@@ -52,9 +56,10 @@ object CaptureSurfaces {
 /** "FROM YOUR NOTES · 19 MARCH 2025", as the timeline's slip writes it; a slip saved before its date was kept shows no date. */
 internal fun slipOverline(writtenAt:Long,label:String,zone:ZoneId=ZoneId.systemDefault(),locale:Locale=Locale.getDefault())=
  (label+if(writtenAt>0) " · "+DateTimeFormatter.ofPattern("d MMMM yyyy",locale).format(Instant.ofEpochMilli(writtenAt).atZone(zone)) else "").uppercase(locale)
+/** Tiles start something and have no state of their own, so one that works is inactive, never lit (03 A12). */
 open class NewNoteTile : TileService() {
  protected open val dictate=false
- override fun onStartListening() { qsTile?.apply { label=getString(if(dictate) R.string.capture_dictate else R.string.capture_new_note);state=if(CaptureSurfaces.enabled(this@NewNoteTile,"quick-capture") && (!dictate || CaptureSurfaces.enabled(this@NewNoteTile,"dictation"))) Tile.STATE_ACTIVE else Tile.STATE_UNAVAILABLE; updateTile() } }
+ override fun onStartListening() { qsTile?.apply { label=getString(if(dictate) R.string.capture_dictate else R.string.capture_new_note);state=if(CaptureSurfaces.enabled(this@NewNoteTile,"quick-capture") && (!dictate || CaptureSurfaces.enabled(this@NewNoteTile,"dictation"))) Tile.STATE_INACTIVE else Tile.STATE_UNAVAILABLE; updateTile() } }
  override fun onClick() {
   if(!CaptureSurfaces.enabled(this,"quick-capture") || dictate && !CaptureSurfaces.enabled(this,"dictation")) return
   val intent=CaptureSurfaces.intent(this,dictate)

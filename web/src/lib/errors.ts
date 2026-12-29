@@ -1,6 +1,6 @@
 import { t } from "./i18n";
 // Codes whose wording depends on what this client does next (drafts, sign-in), so
-// the client's sentence wins. Every other failure shows the server's own detail.
+// the client's sentence wins, and faults that need no detail. Every other failure shows the server's own detail.
 const messages: () => Record<string, string> = () => ({
   identity_changed: t("errors.your_account_or_space_changed_reopen_this_note"),
   draft_recovery_required: t(
@@ -11,6 +11,10 @@ const messages: () => Record<string, string> = () => ({
   wrong_setup_code: t("errors.that_setup_code_didn_t_work"),
   setup_required: t("errors.finish_setup_first"),
   setup_done: t("errors.setup_is_complete_sign_in"),
+  internal_error: t("errors.the_server_could_not_complete_this_action_try"),
+  storage_unavailable: t(
+    "errors.the_server_could_not_complete_this_action_try",
+  ),
   version_conflict: t("errors.your_edit_was_preserved_as_a_conflict_copy"),
   permissions_changed: t("errors.the_permission_list_changed_review_it_again"),
   pinned_by_environment: t(

@@ -8,7 +8,6 @@ import shutil
 from pathlib import Path
 
 from fastapi import Request
-from fastapi.responses import StreamingResponse
 
 from spunto.api.errors import Problem
 from spunto.auth.accounts import digest
@@ -136,7 +135,7 @@ def install(app, manager):
         import tempfile
         import zipfile
 
-        from spunto.api.notes import _chunks
+        from spunto.api.notes import zip_download
         from spunto.auth.tokens import Principal
         from spunto.core.postgres_export import build_postgres_zip
 
@@ -173,11 +172,7 @@ def install(app, manager):
                         archive.write(path, name)
 
             await asyncio.to_thread(combine)
-            return StreamingResponse(
-                _chunks(Path(filename)),
-                media_type="application/zip",
-                headers={"Content-Disposition": "attachment; filename=spunto-account.zip"},
-            )
+            return zip_download(Path(filename), "spunto-account.zip")
         except BaseException:
             await asyncio.to_thread(Path(filename).unlink, missing_ok=True)
             raise
@@ -238,6 +233,9 @@ def install(app, manager):
                 "state='closed',identity_digest=%s,workspaces=%s::jsonb WHERE id=%s",
                 (identity, json.dumps([w["id"] for w in owned]), closure["id"]),
             )
+        # Nothing more may leave in this person's name while the purge is awaited.
+        for workspace in owned:
+            await manager.stop_runtime(workspace["id"])
         return {"account_id": user_id, "state": "closed"}
 
     @app.post("/internal/v1/accounts/{user_id}/purge")
@@ -253,12 +251,7 @@ def install(app, manager):
             return {"account_id": user_id, "state": "purged"}
         # Close only this account's owned runtimes, never a space it merely joined.
         for workspace_id in row["workspaces"]:
-            async with manager._lock:
-                runtime = manager._runtimes.get(workspace_id)
-            if runtime:
-                await runtime.host.close()
-                await runtime.ai.close()
-                manager._runtimes.pop(workspace_id, None)
+            await manager.stop_runtime(workspace_id)
             for directory in (
                 manager.settings.data_dir / "workspaces" / workspace_id,
                 manager.settings.attachments_dir / workspace_id,

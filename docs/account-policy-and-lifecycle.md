@@ -79,7 +79,8 @@ ingress and send the exact prepared receipt:
 
 Close rechecks shared-data ownership, blocks sign-in and revokes browser,
 paired-device and access-token credentials, including those issued in another
-owner's space. Purge removes owned spaces and their runtime files, removes this
+owner's space. It also stops the background work of the account's own spaces, so
+their schedules, AI calls, mail polling and webhooks end at once. Purge removes owned spaces and their runtime files, removes this
 account's membership/grants elsewhere, and retains other owners' data. Repeating
 close/purge is idempotent. The operation record and a digest of a closed external
 identity remain to prevent automatic recreation. Separate identity-provider and

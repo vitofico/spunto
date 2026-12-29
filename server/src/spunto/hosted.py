@@ -10,6 +10,7 @@ import time
 from contextlib import asynccontextmanager
 from dataclasses import replace
 
+import psycopg
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
@@ -187,6 +188,14 @@ class Hosted:
         scoped._dispatch_tasks = base.store._dispatch_tasks
         return replace(base, store=scoped)
 
+    async def stop_runtime(self, workspace_id):
+        """End a space's background work; closed owners cannot start it again."""
+        async with self._lock:
+            runtime = self._runtimes.pop(workspace_id, None)
+        if runtime:
+            await runtime.host.close()
+            await runtime.ai.close()
+
     async def browser_credential(self, services, token, account):
         credential_id = digest(token + ":" + services.store._context[0])[:16]
         # This internal credential permits existing session-bound core operations.
@@ -291,6 +300,17 @@ _PUBLIC = frozenset(
 _UNSAFE = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
+def _storage_unavailable(exc):
+    """A pool timeout or a lost connection usually passes, unlike a fault in this code."""
+    logging.getLogger("spunto").error("code=storage_unavailable", exc_info=exc)
+    return problem_response(
+        503,
+        "storage_unavailable",
+        "The database is temporarily unavailable. Try again shortly.",
+        {"Retry-After": "5"},
+    )
+
+
 class HostedIdentityMiddleware:
     def __init__(self, app, manager):
         self.app, self.manager = app, manager
@@ -385,16 +405,24 @@ class HostedIdentityMiddleware:
                 )
             if request.method in _UNSAFE:
                 check_origin(request, manager.settings, required=principal.kind == "session")
-                account_action = request.url.path.startswith(
-                    ("/api/v1/shared-notes", "/api/v1/notifications/")
-                ) or request.url.path in {
-                    "/api/v1/auth/logout",
-                    "/api/v1/auth/pairing",
-                    "/api/v1/auth/account/password",
-                    "/api/v1/auth/account/oidc-link",
-                    "/api/v1/workspaces",
-                    "/mcp",
-                }
+                account_action = (
+                    request.url.path.startswith(("/api/v1/shared-notes", "/api/v1/notifications/"))
+                    or request.url.path
+                    in {
+                        "/api/v1/auth/logout",
+                        "/api/v1/auth/pairing",
+                        "/api/v1/auth/account/password",
+                        "/api/v1/auth/account/oidc-link",
+                        "/api/v1/workspaces",
+                        "/mcp",
+                    }
+                    or (
+                        # A read-only member may still leave; the route checks the space itself.
+                        request.method == "DELETE"
+                        and request.url.path.startswith("/api/v1/workspaces/")
+                        and request.url.path.endswith("/members/" + account["id"])
+                    )
+                )
                 if not principal.writable and not (
                     account_action or is_viewer_reconciliation(request, principal)
                 ):
@@ -417,6 +445,9 @@ class HostedIdentityMiddleware:
             )
         except Problem as exc:
             return await problem_response(exc.status, exc.code, exc.detail)(scope, receive, send)
+        except psycopg.OperationalError as exc:
+            # This runs outside FastAPI's own exception handling.
+            return await _storage_unavailable(exc)(scope, receive, send)
         await self.app(scope, receive, send)
 
 
@@ -537,6 +568,10 @@ def create_hosted_app(services):
             503, "account_policy_unavailable", "The account policy operation is unavailable."
         )
         return problem_response(problem.status, problem.code, problem.detail)
+
+    @app.exception_handler(psycopg.OperationalError)
+    async def storage_unavailable(request, exc):
+        return _storage_unavailable(exc)
 
     errors.install(app)
 

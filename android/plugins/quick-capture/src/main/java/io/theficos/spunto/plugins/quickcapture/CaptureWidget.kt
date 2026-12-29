@@ -18,7 +18,10 @@ import android.widget.RemoteViews
 class CaptureWidgetReceiver : AppWidgetProvider() {
  override fun onReceive(context:Context,intent:Intent) {
   when(intent.action) {
-   Intent.ACTION_MY_PACKAGE_REPLACED,Intent.ACTION_LOCALE_CHANGED -> CaptureWidget.updateAll(context)
+   Intent.ACTION_MY_PACKAGE_REPLACED,Intent.ACTION_LOCALE_CHANGED -> {
+    CaptureWidget.updateAll(context)
+    CaptureSurfaces.refreshTiles(context)
+   }
    else -> super.onReceive(context,intent)
   }
  }

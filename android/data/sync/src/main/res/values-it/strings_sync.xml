@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sync_channel">Sincronizzazione delle note</string>
+    <string name="sync_notification">Sincronizzazione delle note in corso</string>
+</resources>

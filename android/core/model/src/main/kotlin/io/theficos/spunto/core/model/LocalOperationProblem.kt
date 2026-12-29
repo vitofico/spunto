@@ -40,6 +40,10 @@ enum class LocalOperationProblem {
  LabelReviewOnWebRequired,
  ReplacementSuperseded,
  MergeSuperseded,
+ LibraryRecordingInProgress,
+ LibraryMediaMissing,
+ LibraryTooLarge,
+ LibraryNotEmpty,
 }
 class LocalOperationException(val problem:LocalOperationProblem,diagnostic:String=problem.name):IllegalArgumentException(diagnostic)
 

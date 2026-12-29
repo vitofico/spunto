@@ -10,8 +10,8 @@ import kotlinx.coroutines.flow.first
 class SyncWorker(context:Context,parameters:WorkerParameters):CoroutineWorker(context,parameters) {
  override suspend fun getForegroundInfo():ForegroundInfo {
   val manager=applicationContext.getSystemService(NotificationManager::class.java)
-  manager.createNotificationChannel(NotificationChannel("sync","Note sync",NotificationManager.IMPORTANCE_LOW))
-  return ForegroundInfo(1,Notification.Builder(applicationContext,"sync").setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("Syncing notes").setOngoing(true).build())
+  manager.createNotificationChannel(NotificationChannel("sync",applicationContext.getString(R.string.sync_channel),NotificationManager.IMPORTANCE_LOW))
+  return ForegroundInfo(1,syncNotification(applicationContext))
  }
  override suspend fun doWork():Result {
   val auth=AuthStore(applicationContext)
@@ -19,9 +19,14 @@ class SyncWorker(context:Context,parameters:WorkerParameters):CoroutineWorker(co
   if(!workerIdentityMatches(config,inputData.getString("replica"),inputData.getString("credential"))) return Result.success()
   if(selected.replicaId!=config.replicaId) return Result.success()
   val db=SpuntoDatabase.open(applicationContext,replicaDatabaseName(selected.replicaId))
-  return try { when(SyncEngine(NotesRepository(db,selected.replicaId),auth).sync()) { is SyncStatus.Waiting -> Result.retry(); else -> Result.success() } } finally { db.close() }
+  return try { workResult(SyncEngine(NotesRepository(db,selected.replicaId),auth).sync()) } finally { db.close() }
  }
 }
+/** Shown by expedited work on Android 11 and older. */
+internal fun syncNotification(context:Context):Notification=Notification.Builder(context,"sync").setSmallIcon(R.drawable.ic_sync_notification)
+ .setContentTitle(context.getString(R.string.sync_notification)).setOngoing(true).build()
+internal fun workResult(status:SyncStatus):ListenableWorker.Result =
+ if(status is SyncStatus.Waiting && !status.needsOwner) ListenableWorker.Result.retry() else ListenableWorker.Result.success()
 /** Persist the debounce before enqueueing expedited work, which Android cannot delay. */
 class SyncKickWorker(context:Context,parameters:WorkerParameters):CoroutineWorker(context,parameters) {
  override suspend fun doWork():Result {

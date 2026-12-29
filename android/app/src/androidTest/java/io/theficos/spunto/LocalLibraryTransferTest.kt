@@ -13,6 +13,7 @@ import androidx.core.app.ActivityOptionsCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import io.theficos.spunto.core.design.SpuntoTheme
 import io.theficos.spunto.core.model.Note
+import io.theficos.spunto.data.local.RecordingDraftEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -71,6 +72,18 @@ class LocalLibraryTransferTest {
     @Test fun anArchiveReachesItsDocumentAfterTheScreenWasRecreated() = export({ assertEquals(1, prepared().size) }) { document ->
         exists("Local library transfer complete.")
         ZipFile(document).use { assertTrue(it.size() > 0) }
+    }
+
+    @Test fun aRunningRecordingIsNamedAsTheReason() = FakeReplica("""{"plugins":[]}""") { _, _ -> null }.use { replica ->
+        runBlocking {
+            replica.model.repository.dao.putRecording(RecordingDraftEntity("clip", "capture", null, "/partial", "/final", "", "capturing", 1))
+            replica.model.container.auth.clear()
+        }
+        compose.waitUntil(15_000) { replica.model.auth.value == null }
+        compose.setContent { SpuntoTheme { LocalLibraryTransfer(replica.model) } }
+        compose.onNodeWithText("Export local archive").performClick()
+        compose.onNodeWithText("Continue").performClick()
+        exists("A recording is still running.")
     }
 
     @Test fun aLostArchiveIsReportedInsteadOfLeavingAnEmptyBackup() = export({ prepared().forEach(File::delete) }) { document ->

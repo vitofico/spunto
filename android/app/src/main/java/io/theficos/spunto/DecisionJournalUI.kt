@@ -287,7 +287,7 @@ internal fun DecisionForm(schema: JsonObject, command: String, initial: JsonObje
             else -> R.string.decision_save
         }),
         hiddenFields = commandFormHiddenFields(schema) + if (inheritedPrivacy) setOf("private") else emptySet(),
-        submitEnabled = online, retainEdits = true,
+        submitEnabled = online, showSubmitWhenReadOnly = true,
         dateAction = { value, setDate -> DecisionDatePicker(value,!running,setDate) },
         choiceLabel = { field, value -> if (field == "status") statusLabels[value.jsonPrimitive.content] else null },
         invalidInputMessage = stringResource(R.string.decision_check_fields),

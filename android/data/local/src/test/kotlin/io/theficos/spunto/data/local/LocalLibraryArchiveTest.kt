@@ -45,6 +45,7 @@ class LocalLibraryArchiveTest {
   val images=File(directory,"images").apply {mkdirs()};val recordings=File(directory,"recordings").apply {mkdirs()};val drafts=File(directory,"draft-images").apply {mkdirs()}
   return Library(notes,images,recordings,drafts,LocalLibraryArchive(notes,images,recordings,drafts))
  }
+ private suspend fun problem(block:suspend ()->Unit)=(runCatching {block()}.exceptionOrNull() as LocalOperationException).problem
  private suspend fun bytes(library:Library)=ByteArrayOutputStream().also {library.archive.export(it)}.toByteArray()
 
  @Test fun roundTripPreservesPrivateWritingDraftsHistoryMediaAndLinksWithFreshIdentities()=runBlocking {
@@ -109,7 +110,7 @@ class LocalLibraryArchiveTest {
   source.notes.create("Keep existing")
   val safe=bytes(source)
   destination.notes.create("Do not overwrite")
-  assertTrue(runCatching {destination.archive.stage(safe.inputStream(),root)}.isFailure)
+  assertEquals(LocalOperationProblem.LibraryNotEmpty,problem {destination.archive.stage(safe.inputStream(),root)})
   assertEquals("Do not overwrite",destination.notes.dao.all().single().body)
   source.notes.dao.putState(SyncStateEntity(serverUrl="https://synthetic.example"))
   assertTrue(runCatching {bytes(source)}.isFailure)
@@ -118,8 +119,18 @@ class LocalLibraryArchiveTest {
   source.notes.queueImage(source.notes.dao.all().single().id,image.absolutePath,"image/png")
   image.delete()
   val output=ByteArrayOutputStream()
-  assertTrue(runCatching {source.archive.export(output)}.isFailure)
+  assertEquals(LocalOperationProblem.LibraryMediaMissing,problem {source.archive.export(output)})
   assertEquals(0,output.size())
+ }
+ @Test fun exportSaysThatARecordingIsRunningOrAFileIsTooLarge()=runBlocking {
+  val source=library("source")
+  val clip=uuidV7()
+  source.notes.dao.putRecording(RecordingDraftEntity(clip,"capture",null,"/partial","/final","","capturing",1))
+  assertEquals(LocalOperationProblem.LibraryRecordingInProgress,problem {bytes(source)})
+  source.notes.dao.putRecording(RecordingDraftEntity(clip,"capture",null,"/partial","/final","","discarded",1))
+  val image=File(source.images,"large.png").apply {java.io.RandomAccessFile(this,"rw").use {it.setLength(100_000_001L)}}
+  source.notes.dao.putAttachment(AttachmentEntity(uuidV7(),source.notes.create("Large"),image.absolutePath,"image/png"))
+  assertEquals(LocalOperationProblem.LibraryTooLarge,problem {bytes(source)})
  }
  @Test fun emptyAutoSavedCaptureAndDiscardedJournalDoNotBlockAnEmptyRestore()=runBlocking {
   val source=library("source");source.notes.create("Synthetic note")

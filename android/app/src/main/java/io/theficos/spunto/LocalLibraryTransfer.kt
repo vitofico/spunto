@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.theficos.spunto.core.design.SpuntoSpacing
+import io.theficos.spunto.core.model.LocalOperationException
 import io.theficos.spunto.data.local.LocalLibraryArchive
 import io.theficos.spunto.data.local.StagedLocalLibrary
 import kotlinx.coroutines.*
@@ -46,7 +47,7 @@ private fun discardDocument(resolver:ContentResolver,uri:Uri,started:Boolean) {
  var staged by remember {mutableStateOf<StagedLocalLibrary?>(null)}
  var job by remember {mutableStateOf<Job?>(null)}
  fun allowed()=model.auth.value==null && model.container.appLock.state.value.unlocked
- fun failed() {status=context.getString(R.string.local_library_failed)}
+ fun failed(error:Exception) {status=(error as? LocalOperationException)?.let {localOperationMessage(context.resources,it)} ?: context.getString(R.string.local_library_failed)}
  DisposableEffect(model) {onDispose {staged?.close()}}
  val awaited=remember {prepared}
  LaunchedEffect(Unit) {withContext(Dispatchers.IO) {
@@ -71,7 +72,7 @@ private fun discardDocument(resolver:ContentResolver,uri:Uri,started:Boolean) {
     complete=true
     status=context.getString(R.string.local_library_done)
    } catch(cancelled:CancellationException) {throw cancelled}
-   catch(_:Exception) {failed()}
+   catch(error:Exception) {failed(error)}
    finally {
     if(!complete) withContext(NonCancellable+Dispatchers.IO) {discardDocument(context.contentResolver,uri,started)}
     file?.delete();prepared=null;busy=false
@@ -87,7 +88,7 @@ private fun discardDocument(resolver:ContentResolver,uri:Uri,started:Boolean) {
     val next=withContext(Dispatchers.IO) {context.contentResolver.openInputStream(uri)?.use {archive.stage(it,context.cacheDir)} ?: error("archive_unavailable")}
     if(allowed()) {staged?.close();staged=next} else next.close()
    } catch(cancelled:CancellationException) {throw cancelled}
-   catch(_:Exception) {failed()}
+   catch(error:Exception) {failed(error)}
    finally {busy=false}
   }
  }
@@ -112,7 +113,7 @@ private fun discardDocument(resolver:ContentResolver,uri:Uri,started:Boolean) {
     withContext(Dispatchers.IO) {check(allowed());check(model.container.auth.config.first()==null);file.outputStream().use {archive.export(it)}}
     if(allowed()) {prepared=file.path;export.launch("spunto-phone-library.zip")} else file.delete()
    } catch(cancelled:CancellationException) {file.delete();throw cancelled}
-   catch(_:Exception) {file.delete();failed()}
+   catch(error:Exception) {file.delete();failed(error)}
    finally {busy=false}
   }
  }) {Text(context.getString(R.string.core_continue))}},dismissButton={TextButton(onClick={consent=false}) {Text(context.getString(R.string.core_cancel))}})
@@ -122,7 +123,7 @@ private fun discardDocument(resolver:ContentResolver,uri:Uri,started:Boolean) {
    busy=true
    try {check(allowed());check(model.container.auth.config.first()==null);archive.restore(pending);status=context.getString(R.string.local_library_done)}
    catch(cancelled:CancellationException) {throw cancelled}
-   catch(_:Exception) {failed()}
+   catch(error:Exception) {failed(error)}
    finally {pending.close();busy=false}
   }
  }) {Text(context.getString(R.string.local_library_import))}},dismissButton={TextButton(onClick={pending.close();staged=null}) {Text(context.getString(R.string.core_cancel))}})}

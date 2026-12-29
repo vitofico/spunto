@@ -172,6 +172,23 @@ class SyncEngineTest {
   val id=repo.create("offline");val before=repo.dao.outbox();server.enqueue(response("""{"code":"unauthorized"}""",401))
   assertEquals(SyncStatus.NeedsSignIn,engine().sync());assertEquals("offline",repo.dao.get(id)!!.body);assertEquals(before,repo.dao.outbox())
  }
+ @Test fun stoppedSyncNamesItsLocalOrConnectionCause()=runBlocking {
+  suspend fun reason(engine:SyncEngine=engine())=(engine.sync() as SyncStatus.Waiting).reason.also {
+   assertEquals(it,repo.dao.logs().first().first().reason)
+  }
+  server.enqueue(response("{}"))
+  assertEquals("missing_epoch",reason())
+  server.enqueue(response("<html>Wi-Fi sign-in</html>"))
+  assertEquals("connection_failed",reason())
+  var config=AuthConfig(server.url("/").toString(),"synthetic","d","Phone",true)
+  server.dispatcher=object:Dispatcher() {override fun dispatch(request:RecordedRequest)=response("""{"sync_epoch":"e"}""").also {config=config.copy(token="replaced")}}
+  assertEquals("credentials_changed",reason(SyncEngine(repo,{config})))
+  db.openHelper.writableDatabase.execSQL("CREATE TRIGGER full_disk BEFORE INSERT ON sync_state BEGIN SELECT RAISE(ABORT,'synthetic full disk'); END")
+  assertEquals("local_error",reason())
+  db.openHelper.writableDatabase.execSQL("DROP TRIGGER full_disk")
+  server.shutdown()
+  assertEquals("connection_failed",reason())
+ }
  @Test fun ackCannotReplaceEditsMadeDuringPush()=runBlocking {
   val id=repo.create("first");val waiting=CountDownLatch(1);val release=CountDownLatch(1)
   server.dispatcher=object:Dispatcher(){override fun dispatch(request:RecordedRequest):MockResponse {

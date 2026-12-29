@@ -5,7 +5,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import io.theficos.spunto.core.design.SpuntoTheme
@@ -82,6 +85,54 @@ class PluginRenderingTest {
   compose.onNodeWithText("Italian").performClick();compose.onNodeWithText("Run").performClick()
   compose.runOnIdle { assertEquals("it",result!!["language"]!!.jsonPrimitive.content);assertEquals("synthetic-note-a",result!!["note_id"]!!.jsonPrimitive.content) }
  }
+ @Test fun choicesReadTheirValueAndOpenWithAnEmptySearch() {
+  val names=listOf("Garden","Kitchen","Library","Office","Studio","Workshop")
+  val form=buildJsonObject {put("type","form");put("schema",buildJsonObject {put("type","object");put("properties",buildJsonObject {
+   put("room",buildJsonObject {put("type","string");put("title","Room");put("enum",JsonArray(names.map(::JsonPrimitive)));put("default","Garden")})
+   put("size",buildJsonObject {put("type","string");put("title","Size");put("enum",JsonArray(listOf("Small","Large").map(::JsonPrimitive)));put("default","Small")})
+  })})}
+  compose.setContent {SpuntoTheme {Vocabulary(form,onForm={})}}
+  fun radio(name:String)=compose.onNode(hasText(name) and SemanticsMatcher.expectValue(SemanticsProperties.Role,Role.RadioButton))
+  radio("Small").assertIsSelected();radio("Large").assertIsNotSelected()
+  val card=compose.onNodeWithContentDescription("Choose Room").assertTextContains("Room").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,"Garden"))
+  card.performClick()
+  radio("Garden").assertIsSelected();radio("Studio").assertIsNotSelected()
+  compose.onAllNodes(isSelectable() and hasAnyAncestor(isDialog())).assertCountEquals(names.size)
+  compose.onNodeWithText("Find an option").performTextInput("stu")
+  radio("Garden").assertDoesNotExist()
+  radio("Studio").performClick()
+  card.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,"Studio")).performClick()
+  names.forEach {radio(it).assertExists()}
+ }
+ @Test fun formKeepsTypingAcrossRecreationAndMarksTheFieldThatFailed() {
+  fun form(title:String)=Json.parseToJsonElement("""{"type":"form","schema":{"type":"object","properties":{
+   "topic":{"type":"string","title":"$title","maxLength":80},
+   "count":{"type":"integer","title":"Notes to preview","minimum":1,"maximum":5,"default":2},
+   "brief":{"type":"string","title":"Brief","maxLength":1500}
+  }}}""").jsonObject
+  val shown=mutableStateOf(form("Topic"))
+  var result:JsonObject?=null
+  val restoration=StateRestorationTester(compose)
+  restoration.setContent {SpuntoTheme {Vocabulary(shown.value,onForm={result=it})}}
+  fun field(label:String)=compose.onNode(hasSetTextAction() and hasText(label))
+  field("Topic").performClick()
+  field("Topic").performTextInput("Trains")
+  field("Topic").performImeAction()
+  field("Notes to preview").assertIsFocused().performTextReplacement("9")
+  field("Brief").performTextInput("One\ntwo")
+  restoration.emulateSavedInstanceStateRestore()
+  field("Topic").assertTextContains("Trains")
+  field("Brief").assertTextContains("One\ntwo")
+  compose.onNodeWithText("Run").performClick()
+  val message="Notes to preview is outside its range."
+  field("Notes to preview").assertIsFocused().assert(SemanticsMatcher.expectValue(SemanticsProperties.Error,message))
+  compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Error)).assertCountEquals(1)
+  field("Notes to preview").performTextReplacement("3")
+  compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Error)).assertDoesNotExist()
+  compose.onNodeWithText("Run").performClick()
+  compose.runOnIdle {assertEquals(buildJsonObject {put("topic","Trains");put("count",3);put("brief","One\ntwo")},result);shown.value=form("Subject")}
+  compose.onNodeWithText("Trains").assertDoesNotExist()
+ }
  @Test fun translationFormChangesSourceAndTargetWithReadableChoices() {
   val resources=InstrumentationRegistry.getInstrumentation().targetContext.resources
   val form=Json.parseToJsonElement("""{
@@ -133,7 +184,7 @@ class PluginRenderingTest {
   compose.onNodeWithText("Based on version 3").assertIsDisplayed()
   compose.onNodeWithText("− Removed").assertIsDisplayed()
   compose.onNodeWithText("+ Added").assertIsDisplayed()
-  compose.onNodeWithText("OriginalProposed words").assertIsDisplayed()
+  compose.onNodeWithText("OriginalProposed words").assertIsDisplayed().assertContentDescriptionEquals("Removed: Original\nAdded: Proposed\nwords")
  }
  @Test fun longChoicesAreSearchableAndTechnicalContextStaysHidden() {
   val form=Json.parseToJsonElement("""{"type":"form","schema":{"type":"object","required":["note_id","target"],"description":"Search your notes, then choose a destination.","properties":{"note_id":{"type":"string","default":"hidden-note-id"},"source_choices":{"type":"array","items":{"type":"string"},"default":["hidden-choice-id"]},"target":{"type":"string","title":"Link to","enum":["1. Weekend shopping","2. Project planning","3. Garden ideas","4. Winter holiday","5. Travel checklist","6. Reading list"]}}}}""").jsonObject

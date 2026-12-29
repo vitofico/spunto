@@ -37,6 +37,9 @@
  <string name="local_library_busy">Lokale Dateien werden vorbereitet und geprüft…</string>
  <string name="local_library_done">Lokale Übertragung abgeschlossen.</string>
  <string name="local_library_failed">Übertragung fehlgeschlagen. Ungekoppelte Bibliothek, verfügbare Medien und gültiges Archiv prüfen. Vorhandene Notizen bleiben erhalten.</string>
+ <string name="local_library_recording">Eine Aufnahme läuft noch. Beende sie und exportiere dann erneut.</string>
+ <string name="local_library_media_missing">Ein Foto oder eine Aufnahme dieser Bibliothek fehlt auf dem Telefon, das Archiv wäre also unvollständig. Es wurde nichts exportiert.</string>
+ <string name="local_library_too_large">Diese Bibliothek überschreitet die Grenzen eines Archivs: höchstens 50.000 Notizen, 10.000 Dateien, 100 MB pro Datei und 1 GB insgesamt. Es wurde nichts exportiert.</string>
  <string name="local_library_empty_required">Die Wiederherstellung erfordert eine leere Bibliothek ohne Konto oder Serverbindung.</string>
  <string name="shared_note_browser">Geteilte Notizen im Browser</string>
  <string name="search_shown">Angezeigte Ergebnisse · %1$d</string>

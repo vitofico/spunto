@@ -1297,6 +1297,35 @@ async def test_webhook_final_failure_can_be_reviewed_and_replayed_once(capture):
     assert len(http.calls) == 2
 
 
+async def test_webhook_deletes_old_receipts_in_batches_and_still_skips_recent_events(capture):
+    host, _, http, notes = capture
+    await host.set_settings(IDS[3], {"urls": ["https://receiver.test/hook"]})
+    note = await notes.create("Synthetic receipts")
+    context = ctx(host, IDS[3], note)
+    records = context.storage.records
+    now, clock = host.clock(), host.clock
+    host.clock = lambda: now - 31 * 86_400_000
+    for index in range(60):
+        await records.put("deliveries", f"old-{index}", {"delivered": True})
+    host.clock = lambda: now - 29 * 86_400_000
+    await records.put("deliveries", "recent", {"delivered": True})
+    host.clock = clock
+    await webhooks.saved(context, note["id"], note["version"])
+    kept = [row["id"] for row in await records.list("deliveries")]
+    assert len(kept) == 12 and "recent" in kept
+    note = await notes.edit(note["id"], "Synthetic receipts edited", note["version"])
+    await webhooks.saved(ctx(host, IDS[3], note), note["id"], note["version"])
+    kept = [row["id"] for row in await records.list("deliveries")]
+    assert len(kept) == 3 and "recent" in kept
+    await webhooks.saved(ctx(host, IDS[3], note), note["id"], note["version"])
+    assert len(http.calls) == 2
+    # A delivered event is never sent again by hand, even without its receipt.
+    event = (await records.list("delivery-outcomes"))[0]["id"]
+    await records.delete("deliveries", event)
+    assert not await webhooks.replay(context, event)
+    assert len(http.calls) == 2
+
+
 async def test_webhook_replay_rechecks_current_destination_and_private_source(capture):
     host, _, http, notes = capture
     await host.set_settings(IDS[3], {"urls": ["https://receiver.test/hook"]})

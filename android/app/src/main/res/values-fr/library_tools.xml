@@ -37,6 +37,9 @@
  <string name="local_library_busy">Préparation et vérification des fichiers locaux…</string>
  <string name="local_library_done">Transfert local terminé.</string>
  <string name="local_library_failed">Le transfert a échoué. Vérifiez que la bibliothèque est non associée, les médias disponibles et l’archive valide. Les notes existantes sont conservées.</string>
+ <string name="local_library_recording">Un enregistrement est encore en cours. Terminez-le, puis exportez à nouveau.</string>
+ <string name="local_library_media_missing">Une photo ou un enregistrement de cette bibliothèque ne se trouve plus sur le téléphone : l’archive serait incomplète. Rien n’a été exporté.</string>
+ <string name="local_library_too_large">Cette bibliothèque dépasse les limites d’une archive : au plus 50 000 notes, 10 000 fichiers, 100 Mo par fichier et 1 Go au total. Rien n’a été exporté.</string>
  <string name="local_library_empty_required">La restauration nécessite une bibliothèque vide sans compte ni serveur associé.</string>
  <string name="shared_note_browser">Notes partagées dans le navigateur</string>
  <string name="search_shown">Résultats affichés · %1$d</string>

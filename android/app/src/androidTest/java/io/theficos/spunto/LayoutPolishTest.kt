@@ -11,6 +11,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import android.content.res.Configuration
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.Locale
@@ -50,13 +52,14 @@ class LayoutPolishTest {
     SchemaForm(schema,saveLabel="Save connection",onSave={submitted=it})
    }
   }}
-  val text=compose.onNodeWithText(label).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-  val toggle=compose.onNodeWithContentDescription(label).assertIsDisplayed().assertIsOff()
+  val text=compose.onNodeWithText(label,useUnmergedTree=true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+  val toggle=compose.onNode(hasText(label) and SemanticsMatcher.expectValue(SemanticsProperties.Role,Role.Switch)).assertIsDisplayed().assertIsOff()
    .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
   val bounds=toggle.fetchSemanticsNode().boundsInRoot
-  assertTrue("The wrapping label must not run underneath the switch",text.right<bounds.left)
+  assertTrue("The wrapping label must leave room for the switch",text.right<=bounds.right-with(compose.density) {52.dp.toPx()})
   assertTrue("The label and switch must share a vertical row",text.top<bounds.bottom && bounds.top<text.bottom)
-  toggle.performClick().assertIsOn()
+  compose.onNodeWithText(label,useUnmergedTree=true).performClick()
+  toggle.assertIsOn()
   compose.onNodeWithText("Save connection").performClick()
   compose.runOnIdle {assertEquals(true,submitted?.get("disconnect")?.jsonPrimitive?.boolean)}
  }

@@ -37,6 +37,9 @@
  <string name="local_library_busy">Preparazione e verifica dei file locali…</string>
  <string name="local_library_done">Trasferimento locale completato.</string>
  <string name="local_library_failed">Trasferimento non completato. Controlla che la raccolta non sia associata, i file siano disponibili e l’archivio sia valido. Le note esistenti sono conservate.</string>
+ <string name="local_library_recording">È ancora in corso una registrazione. Terminala, poi esporta di nuovo.</string>
+ <string name="local_library_media_missing">Una foto o una registrazione di questa raccolta non è più sul telefono, quindi l’archivio sarebbe incompleto. Non è stato esportato nulla.</string>
+ <string name="local_library_too_large">Questa raccolta supera i limiti di un archivio: al massimo 50.000 note, 10.000 file, 100 MB per file e 1 GB in totale. Non è stato esportato nulla.</string>
  <string name="local_library_empty_required">Il ripristino richiede una raccolta vuota senza account o server associato.</string>
  <string name="shared_note_browser">Note condivise nel browser</string>
  <string name="search_shown">Risultati mostrati · %1$d</string>

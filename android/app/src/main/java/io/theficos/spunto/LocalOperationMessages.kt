@@ -41,6 +41,10 @@ internal fun localOperationMessage(resources:Resources,error:LocalOperationExcep
  LocalOperationProblem.LabelReviewOnWebRequired -> R.string.local_problem_label_review_on_web_required
  LocalOperationProblem.ReplacementSuperseded -> R.string.local_problem_replacement_superseded
  LocalOperationProblem.MergeSuperseded -> R.string.local_problem_merge_superseded
+ LocalOperationProblem.LibraryRecordingInProgress -> R.string.local_library_recording
+ LocalOperationProblem.LibraryMediaMissing -> R.string.local_library_media_missing
+ LocalOperationProblem.LibraryTooLarge -> R.string.local_library_too_large
+ LocalOperationProblem.LibraryNotEmpty -> R.string.local_library_empty_required
 })
 
 /** The phone itself could not finish: storage, database or permission. A plain I/O error stays a connection problem unless the storage is full. */

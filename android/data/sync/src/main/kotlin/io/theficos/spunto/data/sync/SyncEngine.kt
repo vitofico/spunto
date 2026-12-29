@@ -1,5 +1,6 @@
 package io.theficos.spunto.data.sync
 
+import android.database.SQLException
 import androidx.room.withTransaction
 import io.theficos.spunto.core.model.*
 import io.theficos.spunto.data.local.*
@@ -7,16 +8,21 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
+import java.io.IOException
 
 sealed interface SyncStatus {
  data object Idle:SyncStatus
  data object Running:SyncStatus
  data object SignedOut:SyncStatus
  data object NeedsSignIn:SyncStatus
- data class Waiting(val reason:String):SyncStatus
+ data class Waiting(val reason:String):SyncStatus {
+  /** Repeating the sync cannot help: this library belongs to another server or account. */
+  val needsOwner get()=reason in setOf("different_server","different_identity")
+ }
  data class Complete(val pending:Int):SyncStatus
 }
 private fun JsonObject.hostedWorkspaceRole()=(this["workspace_role"] as? JsonPrimitive)?.takeIf {it.isString}?.content?.takeIf {it in setOf("owner","editor","viewer")}
@@ -32,8 +38,9 @@ class SyncEngine internal constructor(private val repository:NotesRepository, pr
  internal suspend fun suspendWorkspaceWrites(config:AuthConfig) {publishRole(config,"viewer")}
  private var syncingConfig:AuthConfig?=null
  private suspend fun owns(config:AuthConfig):Boolean=configProvider()==config && config.ownsReplica(repository.replicaId)
+ private suspend fun requireOwned(config:AuthConfig) {if(!owns(config)) throw SyncStoppedException("credentials_changed")}
  private suspend fun <T> ownedTransaction(block:suspend ()->T):T=repository.db.withTransaction {
-  val config=checkNotNull(syncingConfig);check(owns(config)) {"credentials_changed"};val result=block();check(owns(config)) {"credentials_changed"};result
+  val config=checkNotNull(syncingConfig);requireOwned(config);val result=block();requireOwned(config);result
  }
  suspend fun sync():SyncStatus = mutex.withLock {
   val config=configProvider() ?: return@withLock SyncStatus.SignedOut.also { mutableState.value=it }
@@ -59,7 +66,7 @@ class SyncEngine internal constructor(private val repository:NotesRepository, pr
    var role=if(config.hosted) meta.hostedWorkspaceRole()?.also {publishRole(config,it)} ?: workspaceRole(config) else null
    val maximum=(meta["max_upload_bytes"] as? JsonPrimitive)?.takeUnless {it.isString}?.longOrNull?.takeIf {it in 0L..1_000_000_000L}?:LEGACY_UPLOAD_LIMIT
    state=state.copy(maxUploadBytes=maximum);putStateKeepingPluginCache(state)
-   if(epoch.isEmpty()) throw IllegalStateException("missing_epoch")
+   if(epoch.isEmpty()) throw SyncStoppedException("missing_epoch")
    if(state.serverUrl.isEmpty()) { state=state.copy(serverUrl=serverUrl);putStateKeepingPluginCache(state) }
    if(previousEpoch.isNotEmpty() && previousEpoch!=epoch) {
     if(reconcile(api,epoch,viewer=role=="viewer")!=null) role="viewer"
@@ -103,8 +110,15 @@ class SyncEngine internal constructor(private val repository:NotesRepository, pr
    SyncStatus.Complete(pending).also { mutableState.value=it }
   } catch(cancelled:CancellationException) { throw cancelled }
   catch(error:Exception) {
-   val reason=if(error is ApiException) error.code else "connection_failed"
-   repository.record("failed",reason)
+   val reason=when(error) {
+    is ApiException -> error.code
+    is SyncStoppedException -> error.code
+    // An unreadable reply usually comes from something between the phone and the server, such as a Wi-Fi sign-in page.
+    is IOException,is SerializationException -> "connection_failed"
+    else -> "local_error"
+   }
+   // A full disk can refuse the log line as well; the status must still leave Running.
+   try {repository.record("failed",reason)} catch(_:SQLException) {}
    val result=if(error is ApiException && error.status==401) SyncStatus.NeedsSignIn else SyncStatus.Waiting(reason)
    mutableState.value=result; result
   }
@@ -395,7 +409,7 @@ class ChangeWaiter(private val configProvider:suspend ()->AuthConfig?,private va
       if(changed && state!=null && repository.dao.state()?.cursor==state.cursor) settled=responseCursor?.let {state.cursor to it}
      }
      is SyncStatus.Waiting -> {
-      if(result.reason in setOf("different_server","different_identity","credentials_changed")) return
+      if(result.needsOwner || result.reason=="credentials_changed") return
       backoff.pause()
      }
      SyncStatus.NeedsSignIn,SyncStatus.SignedOut -> return

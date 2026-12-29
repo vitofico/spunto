@@ -4,7 +4,8 @@ import { useEffect } from "react";
 import { Link, useLocation, useSearch } from "wouter";
 import { api } from "../lib/api";
 import { useConfirm } from "../components/core/ConfirmDialog";
-import { NoteBody } from "../components/core/NoteCard";
+import { failure, NoteBody } from "../components/core/NoteCard";
+import { useToast } from "../components/core/Toast";
 import { requestGeneration } from "../lib/identity";
 import { t, useLanguage } from "../lib/i18n";
 import {
@@ -23,6 +24,7 @@ import {
 import { NoteReference } from "./Vocabulary";
 import { decisionsPath, decisionStatus } from "./decisionJournalData";
 import { Dialog } from "./Dialog";
+import { recoverFocus } from "./focus";
 import { activePlugins, usePlugins } from "./Slots";
 import { record } from "./vocabularyData";
 import { ErrorLine } from "./SettingsParts";
@@ -30,6 +32,7 @@ import styles from "./Feature.module.css";
 import journalStyles from "./DecisionManager.module.css";
 
 const journal = "decision-journal";
+const statuses = ["open", "reviewed", "closed"];
 const assistPath = "/api/v1/note-assist/decisions";
 type Source = {
   id: string;
@@ -383,13 +386,20 @@ function DecisionLink({ id, reason }: { id: string; reason?: string }) {
     queryFn: () => api.note(id),
     retry: false,
   });
-  if (note.isError) return null;
   return (
     <Link
       className={styles.noteRef}
       href={`/decisions/${encodeURIComponent(id)}`}
     >
-      <span>{note.data?.title || t("vocabulary.untitled_note")}</span>{" "}
+      <span>
+        {note.data
+          ? note.data.title || t("vocabulary.untitled_note")
+          : t(
+              note.isError
+                ? "vocabulary.note_unavailable"
+                : "suggestionpreview.loading_note",
+            )}
+      </span>{" "}
       <small>{reason}</small>
     </Link>
   );
@@ -400,24 +410,25 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
   const online = useBrowserOnline();
   const role = useWorkspaceRole();
   const client = useQueryClient();
-  const [, navigate] = useLocation();
+  const toast = useToast();
+  const [location, navigate] = useLocation();
   const manifest = usePlugins();
   const plugin = activePlugins(manifest.data?.plugins).find(
     (item) => item.id === journal,
   );
   const [draft, setDraft] = useState(false);
-  const [search, setSearch] = useState("");
-  const [query, setQuery] = useState("");
-  const [status, setStatus] = useState("");
-  const dueSearch = useSearch();
-  const [due, setDue] = useState(
-    () => !noteId && new URLSearchParams(dueSearch).get("due") === "1",
-  );
+  // The filters live in the address, so Back from a decision finds the same list.
+  const filters = useSearch();
+  const applied = new URLSearchParams(noteId ? "" : filters);
+  const query = (applied.get("q") ?? "").trim().slice(0, 200);
+  const status = statuses.find((value) => value === applied.get("status"));
+  const due = applied.get("due") === "1";
+  const [search, setSearch] = useState(query);
+  useEffect(() => setSearch(query), [query]);
   useEffect(() => {
-    setDue(!noteId && new URLSearchParams(dueSearch).get("due") === "1");
     setPages([]);
     setOutcomePages([]);
-  }, [dueSearch, noteId]);
+  }, [filters, noteId]);
   const [pages, setPages] = useState<string[]>([]);
   const [outcomePages, setOutcomePages] = useState<string[]>([]);
   const cursor = pages.at(-1);
@@ -432,6 +443,7 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
     enabled: allowed && !!noteId && online,
     retry: false,
   });
+  const unread = original.isLoadingError ? original.error : null;
   const [major, minor] = (plugin?.version ?? "").split(".").map(Number);
   const upgraded = major > 1 || (major === 1 && minor >= 1);
   const args: Args = {
@@ -452,15 +464,53 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
     queryFn: () => api.command(journal, "journal", args),
     enabled: allowed && online,
     retry: false,
+    // Paging or filtering keeps the list on screen, but never another decision's data.
+    placeholderData: (previous, last) =>
+      online && (last?.queryKey[2] as Args | undefined)?.note_id === noteId
+        ? previous
+        : undefined,
+  });
+  const turning = result.isPlaceholderData;
+  const results = useRef<HTMLUListElement>(null);
+  const turned = useRef(false);
+  const turn = (change: () => void) => {
+    if (turning) return;
+    turned.current = true;
+    change();
+  };
+  useEffect(() => {
+    if (!turned.current || turning) return;
+    turned.current = false;
+    // The last page has no button for the next one, which may have held the focus.
+    recoverFocus(results.current);
   });
   const remove = useMutation({
     mutationFn: () => api.flags(noteId!, { trashed: true }),
     onSuccess: () => {
       void invalidateContentFor(client);
       navigate(decisionsPath);
+      toast.show({
+        message: t("notecard.moved_to_trash"),
+        actionLabel: t("settingsplugins.undo"),
+        onAction: () =>
+          void api
+            .flags(noteId!, { trashed: false })
+            .then(() => invalidateContentFor(client))
+            .catch((error) => toast.show({ message: failure(error) })),
+      });
     },
   });
-  const criteria = () => setPages([]);
+  const criteria = (change: Record<string, string>) => {
+    const next = new URLSearchParams(filters);
+    for (const [key, value] of Object.entries(change))
+      if (value) next.set(key, value);
+      else next.delete(key);
+    setPages([]);
+    navigate(location + (next.size ? "?" + next : ""), {
+      replace: true,
+      state: history.state,
+    });
+  };
   const items = askItems(result.data);
   const refs =
     !noteId && items[0]?.type === "notes" && Array.isArray(items[0].items)
@@ -519,8 +569,7 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
                     className={journalStyles.filters}
                     onSubmit={(event) => {
                       event.preventDefault();
-                      criteria();
-                      setQuery(search.trim());
+                      criteria({ q: search.trim() });
                     }}
                   >
                     <div className={journalStyles.line}>
@@ -542,14 +591,13 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
                         {t("decisions.status_filter")}
                         <select
                           className="field"
-                          value={status}
-                          onChange={(event) => {
-                            criteria();
-                            setStatus(event.target.value);
-                          }}
+                          value={status ?? ""}
+                          onChange={(event) =>
+                            criteria({ status: event.target.value })
+                          }
                         >
                           <option value="">{t("settingsplugins.all")}</option>
-                          {["open", "reviewed", "closed"].map((value) => (
+                          {statuses.map((value) => (
                             <option key={value} value={value}>
                               {t(`decisions.status.${value}`)}
                             </option>
@@ -560,10 +608,9 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
                         <input
                           type="checkbox"
                           checked={due}
-                          onChange={(event) => {
-                            criteria();
-                            setDue(event.target.checked);
-                          }}
+                          onChange={(event) =>
+                            criteria({ due: event.target.checked ? "1" : "" })
+                          }
                         />{" "}
                         {t("decisions.only_due")}
                       </label>
@@ -573,13 +620,8 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
                         className="button"
                         type="button"
                         onClick={() => {
-                          setStatus("");
                           setSearch("");
-                          setQuery("");
-                          setDue(false);
-                          criteria();
-                          if (new URLSearchParams(dueSearch).get("due") === "1")
-                            navigate(decisionsPath, { replace: true });
+                          criteria({ q: "", status: "", due: "" });
                         }}
                       >
                         {t("thinking.reset")}
@@ -593,8 +635,18 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
               )}
             </>
           )}
-          {result.isPending && <p role="status">{t("plugins.running")}</p>}
-          <ErrorLine error={result.error} onRetry={result.refetch} />
+          {(result.isLoading || original.isLoading) && (
+            <p role="status">
+              {t(noteId ? "suggestionpreview.loading_note" : "plugins.running")}
+            </p>
+          )}
+          <ErrorLine
+            error={result.error ?? unread}
+            onRetry={() => {
+              if (result.isError) void result.refetch();
+              if (unread) void original.refetch();
+            }}
+          />
           {noteId ? (
             reviewable && original.data ? (
               <article>
@@ -633,7 +685,7 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
                 </div>
                 <h2>{t("decisions.review_history")}</h2>
                 {outcomes.length ? (
-                  <ul>
+                  <ul ref={results} tabIndex={-1} aria-busy={turning}>
                     {outcomes.map(
                       (item) =>
                         typeof item.id === "string" && (
@@ -658,13 +710,19 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
                     <span>
                       {t("thinking.page", { n: outcomePages.length + 1 })}
                     </span>
-                    <button onClick={() => setOutcomePages([])}>
+                    <button
+                      aria-disabled={turning}
+                      onClick={() => turn(() => setOutcomePages([]))}
+                    >
                       {t("decisions.first_page")}
                     </button>
                     {outcomePages.length > 1 && (
                       <button
+                        aria-disabled={turning}
                         onClick={() =>
-                          setOutcomePages((history) => history.slice(0, -1))
+                          turn(() =>
+                            setOutcomePages((history) => history.slice(0, -1)),
+                          )
                         }
                       >
                         {t("thinking.previous")}
@@ -676,11 +734,14 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
                   record(moreOutcomes.args) &&
                   typeof moreOutcomes.args.outcome_cursor === "string" && (
                     <button
+                      aria-disabled={turning}
                       onClick={() =>
-                        setOutcomePages([
-                          ...outcomePages,
-                          String((moreOutcomes.args as Args).outcome_cursor),
-                        ])
+                        turn(() =>
+                          setOutcomePages([
+                            ...outcomePages,
+                            String((moreOutcomes.args as Args).outcome_cursor),
+                          ]),
+                        )
                       }
                     >
                       {t("decisions.more_outcomes")}
@@ -731,7 +792,7 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
                 </div>
               </article>
             ) : (
-              result.isSuccess && <p>{summary}</p>
+              result.isSuccess && original.isSuccess && <p>{summary}</p>
             )
           ) : (
             <>
@@ -743,7 +804,7 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
                     " · " + t("thinking.page", { n: pages.length + 1 })}
                 </p>
               )}
-              <ul>
+              <ul ref={results} tabIndex={-1} aria-busy={turning}>
                 {refs.map((item) =>
                   typeof item.id === "string" ? (
                     <li key={item.id}>
@@ -760,11 +821,19 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
                 )}
               </ul>
               {cursor && (
-                <button onClick={criteria}>{t("decisions.first_page")}</button>
+                <button
+                  aria-disabled={turning}
+                  onClick={() => turn(() => setPages([]))}
+                >
+                  {t("decisions.first_page")}
+                </button>
               )}
               {pages.length > 1 && (
                 <button
-                  onClick={() => setPages((history) => history.slice(0, -1))}
+                  aria-disabled={turning}
+                  onClick={() =>
+                    turn(() => setPages((history) => history.slice(0, -1)))
+                  }
                 >
                   {t("thinking.previous")}
                 </button>
@@ -773,8 +842,14 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
                 record(next.args) &&
                 typeof next.args.cursor === "string" && (
                   <button
+                    aria-disabled={turning}
                     onClick={() =>
-                      setPages([...pages, String((next.args as Args).cursor)])
+                      turn(() =>
+                        setPages([
+                          ...pages,
+                          String((next.args as Args).cursor),
+                        ]),
+                      )
                     }
                   >
                     {t("decisions.more_decisions")}

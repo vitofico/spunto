@@ -177,6 +177,8 @@ def image_problem(exc):
         return Problem(429, exc.code, "The monthly allowance for AI actions has been used.")
     if exc.code == "ai_image_invalid":
         return Problem(502, exc.code, "The provider did not return a supported image.")
+    if exc.code == "ai_provider_timeout":
+        return Problem(503, "ai_image_timeout", "Image generation timed out.")
     return Problem(503, "ai_image_unavailable", "Image generation is unavailable.")
 
 
@@ -257,7 +259,7 @@ async def generate_image(
         async with asyncio.timeout(305):
             data, mime = await while_connected(request, generate())
     except TimeoutError:
-        raise Problem(503, "ai_image_unavailable", "Image generation timed out.") from None
+        raise image_problem(AIError("provider", "ai_provider_timeout")) from None
     except AIError as exc:
         raise image_problem(exc) from None
     return Response(data, media_type=mime, headers={"Cache-Control": "no-store"})

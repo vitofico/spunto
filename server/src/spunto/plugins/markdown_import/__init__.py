@@ -837,7 +837,8 @@ async def run_import(ctx: Ctx, source: Bundle, *, dry_run: bool = True) -> Impor
             note_id=saved["id"],
             key=note["import_key"],
         )
-    await ctx.storage.kv.set("last_report", report)
+    if not dry_run:
+        await ctx.storage.kv.set("last_report", report)
     return report
 
 
@@ -886,9 +887,10 @@ def report_output(report: dict) -> list[dict]:
 @plugin.route("report")
 async def report(ctx: Ctx):
     stored = await ctx.storage.kv.get("last_report")
+    # Earlier versions stored previews here too; only a preview says what it planned.
     return (
         report_output(stored)
-        if stored
+        if stored and "planned" not in stored
         else [{"type": "text", "text": tr("Upload an export file to preview the import first.")}]
     )
 

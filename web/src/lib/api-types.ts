@@ -671,6 +671,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/plugins/markdown-import/job": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Import State
+         * @description How the last confirmed import is going; null before the first one.
+         */
+        get: operations["import_state_api_v1_plugins_markdown_import_job_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/plugins/markdown-import/preview/{archive_id}/report": {
         parameters: {
             query?: never;
@@ -1523,6 +1543,11 @@ export interface components {
             note_ids?: string[] | null;
             /** Old */
             old?: string | null;
+        };
+        /** ImportState */
+        ImportState: {
+            /** State */
+            state: ("queued" | "running" | "failed" | "done") | null;
         };
         /** Item */
         Item: {
@@ -3493,6 +3518,26 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    import_state_api_v1_plugins_markdown_import_job_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportState"];
+                };
             };
         };
     };

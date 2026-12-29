@@ -1,10 +1,11 @@
 import { t, useLanguage } from "../lib/i18n";
-import { useId, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useId, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { components } from "../lib/api-types";
 import { api, request } from "../lib/api";
 import { VocabularyOutput } from "./Vocabulary";
 import { formatBytes, plural } from "./format";
-import { lastError } from "./SettingsParts";
+import { ErrorLine, lastError } from "./SettingsParts";
 import styles from "./Feature.module.css";
 
 const namedSources = {
@@ -12,6 +13,7 @@ const namedSources = {
   notion: "Notion",
   evernote: "Evernote",
 } as const;
+type ImportState = components["schemas"]["ImportState"];
 type SourceFormat = "markdown" | keyof typeof namedSources;
 
 type Preview = {
@@ -39,13 +41,16 @@ type Preview = {
   };
 };
 
+const jobKey = ["markdown-import", "job"];
+const underway = (job?: ImportState) =>
+  job?.state === "queued" || job?.state === "running";
+
 export function MarkdownImport() {
   useLanguage();
   const client = useQueryClient();
   const formatId = useId();
   const [format, setFormat] = useState<SourceFormat>("markdown");
   const [preview, setPreview] = useState<Preview>();
-  const [report, setReport] = useState<unknown>();
   const [queued, setQueued] = useState(false);
   const upload = useMutation({
     mutationFn: async ({
@@ -70,31 +75,52 @@ export function MarkdownImport() {
     },
     onMutate: () => {
       setPreview(undefined);
-      setReport(undefined);
       setQueued(false);
     },
     onSuccess: setPreview,
   });
-  const refresh = useMutation({
-    mutationFn: () => api.pluginRoute("markdown-import", "report"),
-    onSuccess: (result) => {
-      setReport(result);
+  const job = useQuery({
+    queryKey: jobKey,
+    queryFn: async () => {
+      const job = await request<ImportState>(
+        "/api/v1/plugins/markdown-import/job",
+      );
+      return {
+        ...job,
+        report:
+          job.state === "done"
+            ? await api.pluginRoute("markdown-import", "report")
+            : undefined,
+      };
+    },
+    retry: false,
+    refetchInterval: (query) => (underway(query.state.data) ? 3000 : false),
+  });
+  const running = underway(job.data);
+  const ran = useRef(running);
+  useEffect(() => {
+    // A failed import keeps the notes it had already created.
+    if (ran.current && !running) {
       void client.invalidateQueries({ queryKey: ["notes"] });
       void client.invalidateQueries({ queryKey: ["labels"] });
-    },
-  });
+    }
+    ran.current = running;
+  }, [client, running]);
   const importing = useMutation({
     mutationFn: () =>
       api.pluginRoute("markdown-import", "import", "POST", {
         archive_id: preview!.archive_id,
       }),
-    onSuccess: (result) => {
+    onSuccess: () => {
       setQueued(true);
-      setReport(result);
+      client.setQueryData(jobKey, { state: "queued" });
+      return client.invalidateQueries({ queryKey: jobKey });
     },
   });
-  const busy = upload.isPending || importing.isPending || refresh.isPending;
-  const error = lastError(upload, importing, refresh);
+  const busy = upload.isPending || importing.isPending;
+  const error = lastError(upload, importing);
+  // A new preview describes another file, so the last result steps aside for it.
+  const shown = queued || (!preview && !upload.isPending);
   return (
     <section aria-label={t("markdownimport.import_markdown")}>
       <div className={styles.formField}>
@@ -108,10 +134,8 @@ export function MarkdownImport() {
             setFormat(event.target.value as SourceFormat);
             setPreview(undefined);
             setQueued(false);
-            setReport(undefined);
             upload.reset();
             importing.reset();
-            refresh.reset();
           }}
         >
           <option value="markdown">
@@ -141,7 +165,6 @@ export function MarkdownImport() {
             const file = event.target.files?.[0];
             if (file) {
               importing.reset();
-              refresh.reset();
               upload.mutate({ file, source: format });
             }
             event.target.value = "";
@@ -227,12 +250,26 @@ export function MarkdownImport() {
           </button>
         </div>
       )}
-      {/* The server's report says what happens next, such as "Import queued." */}
-      {report ? <VocabularyOutput value={report} /> : null}
-      {(queued || report !== undefined) && (
-        <button disabled={refresh.isPending} onClick={() => refresh.mutate()}>
-          {t("markdownimport.refresh_import_report")}
-        </button>
+      {shown && (
+        <>
+          <div role="status">
+            {running && <p>{t("markdownimport.importing")}</p>}
+            {job.data?.state === "done" && (
+              <>
+                {!queued && (
+                  <p className="muted">{t("markdownimport.last_import")}</p>
+                )}
+                <VocabularyOutput value={job.data.report} />
+              </>
+            )}
+          </div>
+          {job.data?.state === "failed" && (
+            <p className="error" role="alert">
+              {t("markdownimport.failed")}
+            </p>
+          )}
+          <ErrorLine error={job.error} onRetry={job.refetch} />
+        </>
       )}
       {error && (
         <p className="error" role="alert">

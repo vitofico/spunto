@@ -956,6 +956,32 @@
         "title": "Impact",
         "type": "object"
       },
+      "ImportState": {
+        "properties": {
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "queued",
+                  "running",
+                  "failed",
+                  "done"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "ImportState",
+        "type": "object"
+      },
       "Item": {
         "properties": {
           "change_seq": {
@@ -4701,6 +4727,28 @@
         "summary": "Manifest",
         "tags": [
           "Plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/markdown-import/job": {
+      "get": {
+        "description": "How the last confirmed import is going; null before the first one.",
+        "operationId": "import_state_api_v1_plugins_markdown_import_job_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Import State",
+        "tags": [
+          "Imports"
         ]
       }
     },

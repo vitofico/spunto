@@ -230,8 +230,11 @@ async def test_timeout_and_disconnect_are_not_retried():
         calls.append(request)
         raise httpx.ReadError("synthetic private provider message")
 
-    for handler in (timeout, disconnect):
-        with Usage() as usage, pytest.raises(AIError, match="^ai_image_unavailable$"):
+    for handler, code in (
+        (timeout, "ai_provider_timeout"),
+        (disconnect, "ai_image_unavailable"),
+    ):
+        with Usage() as usage, pytest.raises(AIError, match=f"^{code}$"):
             await generate(handler, profile_seconds=0.1)
         assert usage.sent
     assert len(calls) == 2

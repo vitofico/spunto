@@ -230,3 +230,56 @@ async def test_per_file_preview_download_matches_reviewed_report(owner):
     assert response.status_code == 200
     assert response.json() == preview["report"]
     assert "attachment;" in response.headers["content-disposition"]
+
+
+async def test_import_state_follows_the_job_and_previews_leave_the_last_report(owner):
+    base = "/api/v1/plugins/markdown-import/"
+
+    async def state():
+        response = await owner.client.get(base + "job")
+        assert response.status_code == 200, response.text
+        return response.json()["state"]
+
+    async def report():
+        return (await owner.client.get(base + "report")).json()[0]["text"]
+
+    async def confirm():
+        preview = (await upload(owner)).json()
+        response = await owner.client.post(
+            base + "import", json={"archive_id": preview["archive_id"]}, headers=ORIGIN
+        )
+        assert response.status_code == 200, response.text
+        return preview["archive_id"]
+
+    async def settled():
+        for _ in range(200):
+            if (current := await state()) not in {"queued", "running"}:
+                return current
+            await asyncio.sleep(0.02)
+
+    assert (await upload(owner)).status_code == 200
+    assert await state() is None
+    assert "Created" not in await report()
+    await confirm()
+    assert await settled() == "done"
+    imported = await report()
+    assert "Created 2" in imported
+    assert (await upload(owner)).status_code == 200
+    assert await report() == imported and await state() == "done"
+
+    host = owner.services.host
+    original = host.plugins["markdown-import"].handlers["job"]["import"]
+
+    async def broken(ctx, archive_id):
+        raise ValueError("synthetic failure")
+
+    host.plugins["markdown-import"].handlers["job"]["import"] = broken
+    try:
+        await confirm()
+        assert await settled() == "failed"
+    finally:
+        host.plugins["markdown-import"].handlers["job"]["import"] = original
+    assert await report() == imported
+    # Another import can start after a failed one, and the state follows it.
+    await confirm()
+    assert await settled() == "done"

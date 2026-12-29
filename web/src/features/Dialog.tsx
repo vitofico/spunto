@@ -34,6 +34,8 @@ export function Dialog({
       className={styles.modal}
       aria-labelledby={titleId}
       onCancel={(e) => {
+        // A dialog or file picker inside this one reports its own cancel through here.
+        if (e.target !== ref.current) return;
         e.preventDefault();
         onClose();
       }}

@@ -461,3 +461,46 @@ test("Review waits for impact, applies and dismisses, and hides disabled plugin 
   await page.goto("/review");
   await expect(page.getByText("All caught up.")).toBeVisible();
 });
+
+test("suggestion controls are large enough to touch, and smaller for a pointer", async ({
+  page,
+}) => {
+  await fixture(page, true);
+  for (const [width, target] of [
+    [375, 44],
+    [1024, 32],
+  ]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("/");
+    for (const control of [
+      page.getByRole("button", { name: "Add #journal", exact: true }),
+      page.getByRole("button", { name: "Dismiss #journal", exact: true }),
+    ]) {
+      await expect(control).toBeVisible();
+      const box = (await control.boundingBox())!;
+      expect(box.height).toBeGreaterThanOrEqual(target);
+      expect(box.width).toBeGreaterThanOrEqual(target);
+    }
+  }
+});
+
+test("a switch shows its state in high contrast", async ({
+  page,
+  browserName,
+}, info) => {
+  test.skip(browserName !== "chromium", "forced colours need Chromium");
+  await page.emulateMedia({ forcedColors: "active" });
+  await fixture(page);
+  await page.goto("/settings/plugins");
+  const toggle = page.getByRole("switch", { name: "Enable Resurface" });
+  const track = () =>
+    toggle.evaluate(
+      (element) => getComputedStyle(element, "::before").backgroundColor,
+    );
+  const off = await track();
+  await toggle.evaluate((element: HTMLInputElement) => {
+    element.checked = true;
+  });
+  await expect.poll(track).not.toBe(off);
+  await toggle.screenshot({ path: info.outputPath("switch-on.png") });
+});

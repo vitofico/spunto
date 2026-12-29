@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -260,7 +261,10 @@ it("keeps the preview when insertion fails and allows a deliberate retry", async
 it.each([
   [429, "ai_quota_exhausted", /allowance/],
   [502, "ai_image_invalid", /unreadable/],
-  [503, "ai_image_unavailable", /unavailable/],
+  [503, "ai_image_unavailable", /image model is configured/],
+  [503, "ai_image_timeout", /took too long/],
+  [429, "rate_limited", /Wait a little/],
+  [500, "request_failed", /could not complete/],
 ] as const)(
   "never automatically retries a %s response",
   async (status, code, text) => {
@@ -463,4 +467,51 @@ it("offers an example only when blank and reports exact Unicode overage", async 
     "Characters over limit: 1",
   );
   expect(request).toHaveBeenCalledTimes(1);
+});
+
+it("blames the connection, not the settings, when the server can't be reached", async () => {
+  render(wrap(<Composer />));
+  await open();
+  request.mockRejectedValueOnce(new TypeError("network"));
+  await generate();
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Check your connection",
+  );
+});
+it("asks before Escape drops an image that was made or is being made", async () => {
+  const escape = () =>
+    fireEvent(
+      screen.getByRole("dialog", { name: "Generate image" }),
+      new Event("cancel", { cancelable: true }),
+    );
+  const question = () =>
+    screen.findByRole("dialog", { name: "Discard this image?" });
+  render(wrap(<Composer />));
+  await open();
+  escape();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await preview();
+  escape();
+  fireEvent.click(
+    within(await question()).getByRole("button", { name: "Cancel" }),
+  );
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("dialog", { name: "Discard this image?" }),
+    ).toBeNull(),
+  );
+  expect(screen.getByRole("img")).toBeTruthy();
+  expect(release).not.toHaveBeenCalled();
+  escape();
+  fireEvent.click(
+    within(await question()).getByRole("button", { name: "Discard image" }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(release).toHaveBeenCalledTimes(1);
+  await open();
+  request.mockReturnValueOnce(deferred<Response>().promise);
+  await generate();
+  escape();
+  await question();
+  expect(request.mock.calls.at(-1)?.[1]?.signal?.aborted).toBe(false);
 });

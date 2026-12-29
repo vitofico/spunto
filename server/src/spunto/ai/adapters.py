@@ -75,7 +75,9 @@ class OpenAI:
                 if not response.is_success:
                     raise AIError("provider", "ai_image_unavailable", status=response.status_code)
                 return await read_image(response, min(limit, MAX_IMAGE_BYTES))
-        except httpx.HTTPError, httpx.InvalidURL, TimeoutError, OSError, UnicodeError:
+        except httpx.TimeoutException, TimeoutError:
+            raise AIError("provider", "ai_provider_timeout") from None
+        except httpx.HTTPError, httpx.InvalidURL, OSError, UnicodeError:
             raise AIError("provider", "ai_image_unavailable") from None
 
     async def request(self, path, *, require_local=False, **kwargs):

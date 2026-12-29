@@ -10,6 +10,7 @@ from conftest import PUBLIC_URL
 from test_api_plugins import setup
 
 from spunto.ai import images, models
+from spunto.ai.errors import AIError
 from spunto.ai.gateway import Gateway
 from spunto.ai.profiles import Profile, load_profiles
 from spunto.ai.quota import QuotaExceeded
@@ -177,6 +178,21 @@ async def test_quota_and_invalid_preview(studio):
     invalid = await server.client.post(PATH, headers=ORIGIN, json=body)
     assert invalid.status_code == 502 and invalid.json()["code"] == "ai_image_invalid"
     assert len(provider.calls) == 1
+
+
+@pytest.mark.parametrize("ceiling", ["provider", "request"])
+async def test_a_slow_image_is_reported_as_a_timeout(studio, monkeypatch, ceiling):
+    server, _, gateway = studio
+    body = {**await choice(server.client), "prompt": "Bridge"}
+
+    async def slow(*args):
+        if ceiling == "provider":
+            raise AIError("provider", "ai_provider_timeout")
+        raise TimeoutError
+
+    monkeypatch.setattr(gateway, "generate_image", slow)
+    response = await server.client.post(PATH, headers=ORIGIN, json=body)
+    assert response.status_code == 503 and response.json()["code"] == "ai_image_timeout"
 
 
 async def test_prompt_limits_and_no_implicit_note_fields(studio):

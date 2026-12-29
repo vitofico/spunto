@@ -80,7 +80,6 @@ export function decisionStatus(text: string) {
     : date.toLocaleString(getLanguage(), {
         dateStyle: "medium",
         timeStyle: "short",
-        timeZone: "UTC",
       });
   return `${t(`decisions.status.${outcome[1].toLowerCase()}`)} · ${when}`;
 }

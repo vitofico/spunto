@@ -119,6 +119,9 @@ describe("plugin lifecycle controls", () => {
     const exporting = vi
       .spyOn(api, "exportNotes")
       .mockRejectedValue(new Error("Synthetic export failure"));
+    vi.spyOn(window, "fetch").mockImplementation(async () =>
+      Response.json({ state: null }),
+    );
     wrap(<SettingsPage section="data" />);
     expect(await screen.findByLabelText("Choose a Markdown ZIP")).toBeTruthy();
     expect(screen.queryByText(/Blinko/)).toBeNull();

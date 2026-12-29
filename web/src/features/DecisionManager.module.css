@@ -67,3 +67,8 @@
   accent-color: var(--accent);
   flex: none;
 }
+
+.journal ul[aria-busy="true"],
+.journal button[aria-disabled="true"] {
+  opacity: 0.6;
+}

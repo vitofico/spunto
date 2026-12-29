@@ -36,12 +36,12 @@ async def vocabulary(conn, *, postgres, visibility, args, include_archived, pref
     return result
 
 
-async def candidates(conn, old):
+async def candidates(conn, old, visibility="n.id IS NOT NULL"):
     """Match complete path segments, including archived and trashed notes."""
     key = label_key(old)
     return await conn.execute_fetchall(
-        "SELECT n.*, n.rowid AS fts_id FROM note n WHERE n.id IN ("
+        "SELECT n.*, n.rowid AS fts_id FROM note n WHERE n.id IN ("  # noqa: S608
         "SELECT nl.note_id FROM label l JOIN note_label nl ON nl.label_id=l.id "
-        "WHERE l.key=? OR substr(l.key,1,?)=?) ORDER BY n.id",
+        f"WHERE l.key=? OR substr(l.key,1,?)=?) AND ({visibility}) ORDER BY n.id",
         (key, len(key) + 1, key + "/"),
     )

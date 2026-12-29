@@ -114,3 +114,33 @@ async def assert_event_behavior(store):
         assert not store._dispatch_tasks
     finally:
         store.event_sink = original_sink
+
+
+async def assert_flags_keep_the_index(store, principal, monkeypatch):
+    """Pin, archive and trash leave the text alone, so nothing derived from it is rewritten."""
+    domain = Notes(store, principal)
+    note = await domain.create("Indexed synthetic words #contract/kept\n- [ ] Task\n")
+    async with store.read() as conn:
+        connection = type(conn)
+    original, writes = connection.execute, []
+
+    async def recorded(self, statement, *args, **kwargs):
+        if statement.lstrip().startswith(("INSERT", "DELETE", "UPDATE")):
+            writes.append(statement)
+        return await original(self, statement, *args, **kwargs)
+
+    def indexed():
+        return [w for w in writes if any(t in w for t in ("note_fts", "note_label", "_attachment"))]
+
+    monkeypatch.setattr(connection, "execute", recorded)
+    for flags in ({"pinned": True}, {"archived": True}, {"archived": False}):
+        before, note = note, await domain.flags(note["id"], flags)
+        assert note["version"] == before["version"] + 1
+        assert note["change_seq"] > before["change_seq"]
+        for key in ("title", "body_hash", "open_tasks", "labels"):
+            assert note.get(key) == before.get(key)
+    assert writes and not indexed()
+    assert [hit["id"] for hit in (await domain.search("indexed #contract"))["hits"]] == [note["id"]]
+    note = await domain.edit(note["id"], "Different synthetic text #other", note["version"])
+    assert indexed() and note["labels"] == ["other"] and note["open_tasks"] == 0
+    assert not (await domain.search("indexed"))["hits"]

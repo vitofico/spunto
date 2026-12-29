@@ -17,7 +17,7 @@ from spunto.auth.tokens import Principal
 from spunto.core.attachments import Attachments, write_attachment
 from spunto.core.notes import Notes
 from spunto.core.plugin_notes import PluginNotes
-from spunto.core.suggestions import decide
+from spunto.core.suggestions import decide, suggest
 from spunto.host import Ctx, Host, validate_output
 from spunto.host.plugin import ContextError
 from spunto.net.fetch import FetchError, FetchResponse
@@ -748,12 +748,15 @@ async def test_link_publication_resume_uses_receipt_not_network(capture, monkeyp
         )
 
 
-async def test_webhook_retry_reuses_key_and_stops_on_config_change(capture):
+@pytest.mark.parametrize("failure", ["fetch_timeout", "fetch_dns_failed"])
+async def test_webhook_retry_reuses_key_and_stops_on_config_change(capture, failure):
     host, ai, http, notes = capture
     await host.set_settings(IDS[3], {"urls": ["https://receiver.test/hook"]})
     note = await notes.create("Synthetic lost response")
-    http.responses = [FetchError("fetch_timeout")]
+    http.responses = [FetchError(failure)]
     await webhooks.saved(ctx(host, IDS[3], note), note["id"])
+    queued = await jobs(host, IDS[3])
+    assert [args["attempt"] for _, args, _ in queued] == [1]
     first_key = http.calls[0][1]["headers"]["Idempotency-Key"]
     await webhooks.dispatch(
         ctx(host, IDS[3], note, operation="job:deliver"),
@@ -1614,3 +1617,34 @@ async def test_removed_webhook_target_does_not_stop_the_others(capture):
     assert delivered == [urls[0], urls[2]]
     [(kind, args, _)] = await jobs(host, IDS[3])
     assert kind == "job:deliver" and args["targets"] == [urls[0]]
+
+
+@pytest.mark.parametrize("private", [False, True])
+async def test_webhook_hears_about_a_note_trashed_by_a_merge(capture, private):
+    host, _, http, notes = capture
+    await host.set_settings(IDS[3], {"urls": ["https://receiver.test/hook"]})
+    source, target = await notes.create("Merged away"), await notes.create("Kept")
+    proposal = await suggest(
+        ctx(host, IDS[2], target),
+        target["id"],
+        "merge_notes",
+        {"source_id": source["id"], "target_id": target["id"]},
+    )
+    if private:
+        async with host.store.write() as conn:
+            await conn.execute("UPDATE note SET private=1 WHERE id=?", (source["id"],))
+    events = []
+
+    async def sink(event, note_id=None, note_version=None, **metadata):
+        if event == "note.trashed":
+            events.append((note_id, note_version, metadata))
+
+    host.store.event_sink = sink
+    await decide(host.store, OWNER, proposal["id"], "accept")
+    await host.store.drain_events()
+    [(note_id, version, metadata)] = events
+    trashed = await notes.get(source["id"], include_trashed=True)
+    assert (note_id, version) == (source["id"], trashed["version"])
+    await webhooks.trashed(ctx(host, IDS[3], source), note_id, version, **metadata)
+    sent = [json.loads(options["body"]) for _, options in http.calls]
+    assert [item["change_seq"] for item in sent] == ([] if private else [trashed["change_seq"]])

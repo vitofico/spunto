@@ -33,7 +33,9 @@ password changes always require the current password; wrong current passwords
 return 401 `wrong_password` without signing out this browser. First password setup
 on an SSO account requires fresh bound provider reauthentication through
 `/auth/oidc/start?reauth=local-password`, returning to
-`/settings/account?security=reauthenticated`. Successful password changes rotate
+`/settings/account?security=reauthenticated`. A failed sign-in returns to `/`, and a
+failed verification to the account page, with a fixed code in `sign_in`, such as
+`?sign_in=sso_failed`. Successful password changes rotate
 this cookie and revoke other browser sessions, while device/PAT credentials need
 separate revocation. Explicit SSO linking verifies the current local password,
 then fresh provider proof; it never matches or merges accounts by email.
@@ -121,7 +123,7 @@ The command prints the token once. Store it in the agent's secret configuration 
 | Method and path | Behavior |
 |---|---|
 | `GET /notes` | Timeline, archive, trash or conflicts; label/date filters; cursor pagination |
-| `POST /notes` | Create plain Markdown; optional UUID `Idempotency-Key` |
+| `POST /notes` | Create plain Markdown; optional UUID `Idempotency-Key`. Reusing a key for different content returns 409 `idempotency_mismatch`. |
 | `POST /notes/daily-entry` | Append one timestamped thought to a running note for the selected local day. Requires an owner session or paired device with write access. |
 | `GET /notes/{id}` | Read a note; optional `render=html` |
 | `PATCH /notes/{id}` | Replace body with `If-Match: "<version>"`; nonoverlapping stale edits merge |

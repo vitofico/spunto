@@ -53,6 +53,14 @@ def _body(value: str, *, allow_empty: bool = False) -> None:
         raise Problem(422, "validation_failed", "body must contain 1 to 100000 characters.")
 
 
+def _extended(body: str, addition: str) -> str:
+    if len(body) + len(addition) > MAX_BODY:
+        raise Problem(
+            422, "note_full", "This note has reached 100,000 characters. Start a new note."
+        )
+    return body + addition
+
+
 def _id(value: str | None, now: int) -> str:
     if value is None:
         return str(uuid.uuid7())
@@ -624,6 +632,10 @@ class Notes:
         async with self.store.write() as conn:
             operation_owner = self.principal.id
             if op_id:
+                journal = None if decision_journal is None else dict(decision_journal)
+                fingerprint = hashlib.sha256(
+                    json.dumps([body, id, created_at, source or {}, private, journal]).encode()
+                ).hexdigest()
                 # Browser drafts outlive a rotated cookie session. PAT and device
                 # operations retain their individual credential namespaces.
                 if self.principal.kind == "session":
@@ -636,6 +648,11 @@ class Notes:
                 )
                 if prior:
                     result = json.loads(prior[0][0])
+                    # Receipts written before fingerprints were stored still replay.
+                    if result.pop("request_fingerprint", fingerprint) != fingerprint:
+                        raise Problem(
+                            409, "idempotency_mismatch", "The request ID was already used."
+                        )
                     await self._row(conn, result["id"])
                     return result
             if dedupe and decision_journal is None:
@@ -693,7 +710,12 @@ class Notes:
                 await conn.execute(
                     "INSERT INTO applied_op(credential_id,op_id,result,applied_at) "
                     "VALUES (?,?,?,?)",
-                    (operation_owner, op_id, json.dumps(result), now),
+                    (
+                        operation_owner,
+                        op_id,
+                        json.dumps({**result, "request_fingerprint": fingerprint}),
+                        now,
+                    ),
                 )
             return result
 
@@ -904,7 +926,10 @@ class Notes:
                     f"That note is now version {row['version']}; read it and retry.",
                 )
             result = await self._update(
-                conn, row, row["body"] + ("\n" if separator == "line" else "\n\n") + text, "append"
+                conn,
+                row,
+                _extended(row["body"], ("\n" if separator == "line" else "\n\n") + text),
+                "append",
             )
             if request_id:
                 await conn.execute(
@@ -955,7 +980,7 @@ class Notes:
                 if row["trashed_at"] is not None:
                     raise Problem(409, "daily_note_unavailable", "Restore the daily note first.")
                 result = await self._update(
-                    conn, row, row["body"] + "\n\n" + entry, "append", coalesce=False
+                    conn, row, _extended(row["body"], "\n\n" + entry), "append", coalesce=False
                 )
             else:
                 result = await self._insert(
@@ -1000,7 +1025,7 @@ class Notes:
             return await self.flags_in_transaction(conn, id, flags, clocks)
 
     async def flags_in_transaction(self, conn, id, flags, clocks=None):
-        now, changes = now_ms(), {}
+        now, changes, moved = now_ms(), {}, {}
         row = await self._row(conn, id, include_trashed=True)
         for name, value in flags.items():
             if name not in {"pinned", "archived", "trashed", "private"} or not isinstance(
@@ -1020,23 +1045,36 @@ class Notes:
             clock = min((clocks or {}).get(name, now), now)
             if clock < row[f"{name}_clock"]:
                 continue
+            moved[f"{name}_clock"] = clock
             column = name if name in {"pinned", "private"} else f"{name}_at"
-            changes[column] = int(value) if column == name else now if value else None
-            changes[f"{name}_clock"] = clock
+            current = bool(row[column]) if column == name else row[column] is not None
+            if value != current:
+                changes[column] = int(value) if column == name else now if value else None
         if not changes:
-            return await self._serialize(conn, row)
-        result = await self._update(conn, row, row["body"], "edit", changes=changes)
+            # Repeating a flag settles later arrivals but is not an edit: the promised
+            # deletion date, the version and the history stay as they are.
+            moved = {column: clock for column, clock in moved.items() if clock > row[column]}
+            if moved:
+                await conn.execute(
+                    "UPDATE note SET " + ",".join(f"{k}=?" for k in moved) + " WHERE id=?",  # noqa: S608
+                    [*moved.values(), id],
+                )
+            return await self._serialize(conn, {**row, **moved})
+        result = await self._update(conn, row, row["body"], "edit", changes={**changes, **moved})
         if changes.get("trashed_at") is not None:
-            self.store.emit(
-                "note.trashed",
-                id,
-                result["version"],
-                private=result["private"],
-                machine=result["machine"],
-                origin=result["origin"],
-                change_seq=result["change_seq"],
-            )
+            self.emit_trashed(result)
         return result
+
+    def emit_trashed(self, note) -> None:
+        self.store.emit(
+            "note.trashed",
+            note["id"],
+            note["version"],
+            private=note["private"],
+            machine=note["machine"],
+            origin=note["origin"],
+            change_seq=note["change_seq"],
+        )
 
     async def revisions(self, id: str) -> builtins.list[dict]:
         async with self.store.read() as conn:

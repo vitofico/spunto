@@ -3,6 +3,7 @@
 import html
 from ipaddress import ip_address
 
+from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import HTMLResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -82,6 +83,57 @@ def _trusted(address: str, settings: Settings) -> bool:
     except ValueError:
         return False
     return any(parsed in network for network in settings.trusted_proxies)
+
+
+# Two routes take files and enforce their own, configurable limits while receiving.
+_UPLOADS = {"/api/v1/attachments", "/api/v1/plugins/markdown-import/upload"}
+_CREDENTIAL_BODY = 64 * 1024  # setup, sign-in and pairing, which anyone can call
+_BODY = 64 * 1024 * 1024  # 100 sync operations of maximum size
+
+
+class BodyLimitMiddleware:
+    """Refuse an oversized body while it arrives, before a route reads it into memory."""
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["path"] in _UPLOADS:
+            return await self.app(scope, receive, send)
+        limit = (
+            _CREDENTIAL_BODY
+            if scope["path"].startswith(("/api/v1/auth/", "/api/v1/setup"))
+            else _BODY
+        )
+        refusal = problem_response(413, "payload_too_large", "This request is too large.")
+        length = Request(scope).headers.get("content-length", "")
+        if length.isdecimal() and (len(length) > 12 or int(length) > limit):
+            return await refusal(scope, receive, send)
+        received = 0
+        started = False
+
+        async def bounded():
+            nonlocal received
+            message = await receive()
+            received += len(message.get("body", b""))
+            if received > limit:
+                raise HTTPException(413)
+            return message
+
+        async def answer(message):
+            nonlocal started
+            # The refusal below replaces whatever the route made of the cut body.
+            if started or received <= limit:
+                started = True
+                await send(message)
+
+        try:
+            await self.app(scope, bounded, answer)
+        except Exception:
+            if started or received <= limit:
+                raise
+        if received > limit and not started:
+            await refusal(scope, receive, send)
 
 
 class SecurityHeadersMiddleware:

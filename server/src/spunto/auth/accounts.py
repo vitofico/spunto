@@ -131,6 +131,13 @@ class Accounts:
         ).fetchone()
         if account is None or account["closed_at"] is not None:
             raise Problem(403, "account_closed", "This account is closed.")
+        old = now_ms() - 30 * 86_400_000
+        await conn.execute(
+            "DELETE FROM public.spunto_login_session WHERE token_hash IN ("
+            "SELECT token_hash FROM public.spunto_login_session "
+            "WHERE expires_at<%s OR revoked_at<%s FOR UPDATE SKIP LOCKED)",
+            (old, old),
+        )
         token = "spunto_account_" + secrets.token_urlsafe(32)
         await conn.execute(
             "INSERT INTO public.spunto_login_session(token_hash,user_id,expires_at,auth_method) "

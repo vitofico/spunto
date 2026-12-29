@@ -1315,3 +1315,10 @@ async def test_revoked_device_receipts_no_longer_retain_note_bodies(server):
         assert not await conn.execute_fetchall(
             "SELECT result FROM applied_op WHERE op_id=?", (action["op_id"],)
         )
+
+
+async def test_largest_batch_passes_the_request_size_limit(server):
+    headers = await signed(server)
+    ops = [op("unknown", str(uuid.uuid7()), body="\U0001f600" * 100_000) for _ in range(100)]
+    results = await push(server, headers, ops)
+    assert len(results) == 100

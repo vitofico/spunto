@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import logging
 import os
 import re
 import uuid
@@ -11,6 +12,8 @@ from pathlib import Path
 from spunto.api.errors import Problem
 from spunto.host.plugin import ContextError
 from spunto.store.db import now_ms
+
+log = logging.getLogger(__name__)
 
 
 def sniff(data: bytes, supplied: str | None) -> str:
@@ -40,9 +43,10 @@ def _stage(target, pending, digest, data):
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():
         with target.open("rb") as stream:
-            if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
-                raise OSError("attachment_digest_mismatch")
-        return False
+            if hashlib.file_digest(stream, "sha256").hexdigest() == digest:
+                return False
+        # Attaching the original again is how an owner repairs a damaged file.
+        log.warning("code=attachment_repaired")
     descriptor = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, "wb") as stream:
         stream.write(data)

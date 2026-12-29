@@ -873,7 +873,7 @@ async def decide(
                 body = note["body"] + "\n\n" + source["body"]
                 _body(body, allow_empty=True)
                 result = await domain._update(conn, note, body, "merge", coalesce=False)
-                await domain._update(
+                trashed = await domain._update(
                     conn,
                     source,
                     source["body"],
@@ -881,7 +881,7 @@ async def decide(
                     changes={"trashed_at": now, "trashed_clock": now},
                     coalesce=False,
                 )
-                store.emit("note.trashed", source["id"], source["version"])
+                domain.emit_trashed(trashed)
                 body = None
             elif action == "label_change":
                 if principal.kind != "session" and (

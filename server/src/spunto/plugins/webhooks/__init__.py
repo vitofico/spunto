@@ -164,7 +164,11 @@ async def dispatch(
                 raise
             return
         except FetchError as exc:
-            transient = str(exc) in {"fetch_timeout", "fetch_connection_failed"}
+            transient = str(exc) in {
+                "fetch_timeout",
+                "fetch_connection_failed",
+                "fetch_dns_failed",
+            }
         retry = transient and attempt < 2
         await outcome(
             ctx,

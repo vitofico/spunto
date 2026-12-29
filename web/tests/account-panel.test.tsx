@@ -293,3 +293,19 @@ it("asks for a password first when single sign-on exists but nothing can be conn
     screen.queryByText(/SSO is optional and is not configured/),
   ).toBeNull();
 });
+
+it("explains on the account page why an SSO verification did not count", async () => {
+  window.history.replaceState(
+    {},
+    "",
+    "/settings/account?sign_in=identity_mismatch",
+  );
+  fixture();
+  expect((await screen.findByRole("alert")).textContent).toMatch(
+    /different SSO account/,
+  );
+  expect(window.location.search).toBe("");
+  expect(
+    await screen.findByRole("link", { name: "Verify with SSO" }),
+  ).toBeTruthy();
+});

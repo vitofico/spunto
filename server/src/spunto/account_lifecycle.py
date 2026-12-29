@@ -137,12 +137,15 @@ def install(app, manager):
 
         from spunto.api.notes import zip_download
         from spunto.auth.tokens import Principal
+        from spunto.core.export import export_directory
         from spunto.core.postgres_export import build_postgres_zip
 
         user_id = request.state.account["id"]
         if request.state.hosted_principal.kind != "session":
             raise Problem(403, "session_required", "Export your account from a browser session.")
-        handle, filename = tempfile.mkstemp(suffix=".zip", prefix="spunto-account-")
+        handle, filename = tempfile.mkstemp(
+            suffix=".zip", prefix="spunto-account-", dir=export_directory(manager.settings)
+        )
         import os
 
         os.close(handle)

@@ -616,3 +616,32 @@ async def test_unfinished_legacy_backup_does_not_hide_last_complete_backup(setti
     assert status["last_at"] == NOW.isoformat().replace("+00:00", "Z")
     prune(settings.backup_dir, 1, 0, NOW + timedelta(days=1))
     assert previous.exists() and incomplete.exists()
+
+
+def test_later_backup_clears_what_failed_attempts_left(settings, db, monkeypatch):
+    from pathlib import Path
+
+    from spunto.api.access import _backup_status
+
+    def incomplete():
+        services = SimpleNamespace(hosted=False, settings=settings)
+        return asyncio.run(_backup_status(services))["incomplete"]
+
+    def interrupted(*args, **kwargs):
+        raise OSError("synthetic write failure")
+
+    def fail(at):
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "write_text", interrupted)
+            with pytest.raises(OSError, match="synthetic"):
+                backup_now(settings, at)
+
+    fail(NOW)
+    assert incomplete() == 1
+    killed = settings.backup_dir / ".snapshot-killed"
+    killed.mkdir()
+    (killed / "snapshot.db").write_bytes(b"partial copy")
+    good = backup_now(settings, NOW + timedelta(hours=1))
+    assert incomplete() == 0 and good.exists() and not killed.exists()
+    fail(NOW + timedelta(hours=2))
+    assert incomplete() == 1

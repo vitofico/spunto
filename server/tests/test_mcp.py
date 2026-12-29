@@ -248,27 +248,18 @@ async def test_each_call_rechecks_scope_and_revocation(server, endpoint):
 
 async def test_retries_dedupe_and_additive_tools_preserve_notes(server, endpoint):
     _, token = await pat(server)
-    _, first = await call(
-        endpoint,
-        token,
-        "create_note",
-        {
-            "body": "Keep these words",
-            "labels": ["work/project"],
-            "request_id": "request-1234",
-            "source_url": "https://example.test/source",
-        },
-    )
-    _, retry = await call(
-        endpoint,
-        token,
-        "create_note",
-        {
-            "body": "A retried request keeps the first answer",
-            "request_id": "request-1234",
-        },
-    )
+    request = {
+        "body": "Keep these words",
+        "labels": ["work/project"],
+        "request_id": "request-1234",
+        "source_url": "https://example.test/source",
+    }
+    _, first = await call(endpoint, token, "create_note", request)
+    _, retry = await call(endpoint, token, "create_note", request)
     assert retry == first
+    # Answering with the first note would hide that these words were never saved.
+    refused, _ = await call(endpoint, token, "create_note", {**request, "body": "Other words"})
+    assert refused["isError"] is True
     assert first["url"].endswith("/n/" + first["id"])
     _, duplicate = await call(
         endpoint, token, "create_note", {"body": "Keep these words\n#work/project"}

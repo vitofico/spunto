@@ -281,7 +281,7 @@ async def test_rejected_attachment_insert_removes_only_its_stage(owner, existing
 
 
 @pytest.mark.anyio
-async def test_attachment_deduplication_and_missing_blob_repair_preserve_metadata(owner):
+async def test_attachment_deduplication_and_blob_repair_preserve_metadata(owner, caplog):
     import asyncio
 
     settings, store = owner.services.settings, owner.services.store
@@ -299,10 +299,13 @@ async def test_attachment_deduplication_and_missing_blob_repair_preserve_metadat
     assert not list(settings.attachments_dir.rglob(".upload-*"))
     async with store.read() as conn:
         assert (await conn.execute_fetchall("SELECT count(*) FROM attachment"))[0][0] == 1
-    target.write_bytes(b"synthetic corruption")
-    with pytest.raises(OSError, match="attachment_digest_mismatch"):
-        await write_attachment(store, settings, data)
-    assert target.read_bytes() == b"synthetic corruption"
+    target.write_bytes(data[:5])
+    again = await owner.client.post(
+        "/api/v1/attachments", files={"file": ("again.bin", data)}, headers=ORIGIN
+    )
+    assert again.status_code == 200 and again.json()["id"] == first["id"]
+    assert (await owner.client.get(first["url"])).content == data
+    assert "code=attachment_repaired" in caplog.text
 
 
 @pytest.mark.anyio
@@ -332,3 +335,21 @@ async def test_cancelled_staging_is_joined_before_own_temp_file_is_removed(owner
     assert not list(settings.attachments_dir.glob("*/*/*"))
     async with store.read() as conn:
         assert not await conn.execute_fetchall("SELECT 1 FROM attachment")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("chunked", [False, True])
+async def test_oversized_sign_in_body_is_refused(owner, chunked):
+    body = b'{"password":"' + b"x" * 100_000 + b'"}'
+
+    async def pieces():
+        for start in range(0, len(body), 10_000):
+            yield body[start : start + 10_000]
+
+    response = await owner.client.post(
+        "/api/v1/auth/login",
+        content=pieces() if chunked else body,
+        headers={**ORIGIN, "Content-Type": "application/json"},
+    )
+    assert response.status_code == 413 and response.json()["code"] == "payload_too_large"
+    assert response.headers["x-content-type-options"] == "nosniff"

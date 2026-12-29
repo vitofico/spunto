@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { currentOwner, startSSO, useAuth } from "../lib/query";
+import { useSSOProblem } from "../lib/ssoProblem";
 import { AccountIdentityDetails } from "./AccountIdentity";
 import { ErrorLine } from "./SettingsParts";
 import styles from "./Feature.module.css";
@@ -11,6 +12,7 @@ import styles from "./Feature.module.css";
 export function AccountPanel() {
   useLanguage();
   const auth = useAuth();
+  const ssoProblem = useSSOProblem();
   const client = useQueryClient();
   const security = useQuery({
     queryKey: ["account-security"],
@@ -77,6 +79,11 @@ export function AccountPanel() {
       <p className="muted">
         {t("accountpanel.manage_how_you_sign_in_password_and_sso")}
       </p>
+      {ssoProblem && (
+        <p className="error" role="alert">
+          {ssoProblem}
+        </p>
+      )}
       {auth.session && (
         <details className="muted">
           <summary>{t("accountpanel.account_details")}</summary>

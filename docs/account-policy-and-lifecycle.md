@@ -57,7 +57,8 @@ boolean `delete_owned_shared`. A local account also supplies `current_password`.
 An SSO-only account first completes fresh verification through
 `/api/v1/auth/oidc/start?reauth=account-delete`; the signed provider authentication
 must bind the same issuer/subject, account and session. The one-use proof expires.
-That verification returns to `/cloud/account?security=reauthenticated`, an
+That verification returns to `/cloud/account?security=reauthenticated`, or to
+`/cloud/account?sign_in=<code>` when it fails, an
 integration route for a same-origin account UI; the bundled settings screen does
 not supply the account-closure journey. An integrating UI must serve that route.
 

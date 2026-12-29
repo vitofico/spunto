@@ -95,7 +95,8 @@ TOOLS = {
     ),
     "create_note": Tool(
         models.Create,
-        "Save a new idea as plain Markdown, with no title needed.",
+        "Save a new idea as plain Markdown, with no title needed. "
+        "Reuse request_id with identical arguments when retrying.",
         write=True,
         idempotent=False,
     ),

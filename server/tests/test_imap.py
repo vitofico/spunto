@@ -257,3 +257,31 @@ def test_only_a_refused_login_is_reported_as_one(monkeypatch, stage, error, code
     with pytest.raises(imap.MailboxError) as failure:
         imap._poll("mail.invalid", ["192.168.99.20"], 993, "owner", "x", "INBOX", 0, None, 5)
     assert failure.value.code == code
+
+
+@pytest.mark.anyio
+async def test_unknown_names_fail_only_for_the_mail_server(monkeypatch):
+    known = {"mail.invalid"}
+
+    async def resolve(host, port):
+        if host not in known:
+            raise imap.socket.gaierror(imap.socket.EAI_NONAME, "synthetic")
+        return ["192.168.99.20"]
+
+    async def read():
+        return await imap.guarded_read(
+            "imaps://mail.invalid",
+            username="owner",
+            password="synthetic",
+            check=lambda: None,
+            run_blocking=asyncio.to_thread,
+            resolver=resolve,
+            own_hosts=["owner.invalid"],
+        )
+
+    monkeypatch.setattr(imap, "_poll", lambda *args: {"addresses": args[1]})
+    assert await read() == {"addresses": ("192.168.99.20",)}
+    known.clear()
+    with pytest.raises(imap.MailboxError) as failure:
+        await read()
+    assert failure.value.code == "imap_dns_failed"

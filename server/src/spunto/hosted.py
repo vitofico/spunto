@@ -35,10 +35,16 @@ from spunto.api import (
 )
 from spunto.api.deps import Services, check_origin, is_viewer_reconciliation
 from spunto.api.errors import Problem, problem_response
-from spunto.api.network import SecurityHeadersMiddleware, WrongHostMiddleware, client_ip
+from spunto.api.network import (
+    BodyLimitMiddleware,
+    SecurityHeadersMiddleware,
+    WrongHostMiddleware,
+    client_ip,
+)
 from spunto.auth import devices, passwords, sessions, tokens
 from spunto.auth.accounts import Accounts, OIDCTransactions, digest
 from spunto.auth.oidc import OIDCClient, OIDCError, OIDCSettings
+from spunto.core.export import clear_exports
 from spunto.host.deadlines import HostedDeadlines
 from spunto.store.db import now_ms
 from spunto.store.postgres import PostgresStore
@@ -252,6 +258,8 @@ class Hosted:
 
 @asynccontextmanager
 async def hosted_startup(settings):
+    # Another server may be exporting to the same volume during a rolling update.
+    clear_exports(settings.data_dir, older_than_s=86_400)
     store = await PostgresStore.open(settings.database_url)
     accounts = None
     manager = None
@@ -481,6 +489,35 @@ class OIDCLink(BaseModel):
     current_password: str = Field(max_length=passwords.MAX_BYTES)
 
 
+def _oidc_cookie(settings):
+    return "__Host-oidc" if settings.secure else "oidc"
+
+
+def _leave_oidc(settings, location):
+    response = RedirectResponse(location, status_code=303)
+    response.headers["Cache-Control"] = "no-store"
+    response.delete_cookie(
+        _oidc_cookie(settings), path="/", secure=settings.secure, httponly=True, samesite="lax"
+    )
+    return response
+
+
+def _account_page(purpose):
+    return "/cloud/account" if purpose == "account-delete" else "/settings/account"
+
+
+def _sign_in_stopped(settings, purpose, code):
+    """The browser itself opened this address, so answer with a page and one of our codes."""
+    page = _account_page(purpose) if purpose else "/"
+    return _leave_oidc(settings, page + "?sign_in=" + code)
+
+
+def _log_oidc(code, exc):
+    # OIDCError messages are fixed sentences; its cause can quote a provider or a token.
+    cause = type(exc.__cause__).__name__ if exc.__cause__ else "none"
+    logging.getLogger("spunto").warning("code=%s reason=%s cause=%s", code, exc, cause)
+
+
 def _session_token(request, settings):
     if request.state.hosted_principal.kind != "session":
         raise Problem(
@@ -491,6 +528,11 @@ def _session_token(request, settings):
 
 def _session_response(settings, token):
     response = Response(status_code=204, headers={"Cache-Control": "no-store"})
+    _set_session(response, settings, token)
+    return response
+
+
+def _set_session(response, settings, token):
     response.set_cookie(
         sessions.cookie_name(settings),
         token,
@@ -500,7 +542,6 @@ def _session_response(settings, token):
         samesite="lax",
         max_age=30 * 86400,
     )
-    return response
 
 
 @asynccontextmanager
@@ -711,10 +752,16 @@ def create_hosted_app(services):
     async def start(request: Request, reauth: str | None = None):
         if not manager.oidc:
             raise Problem(404, "sso_unavailable", "Single sign-on is not configured.")
+        if reauth not in {None, "local-password", "oidc-link", "account-delete"}:
+            raise Problem(422, "validation_failed", "Unknown sign-in verification request.")
+        try:
+            return await begin(request, reauth)
+        except Problem as exc:
+            return _sign_in_stopped(services.settings, reauth, exc.code)
+
+    async def begin(request, reauth):
         kwargs = {}
         if reauth is not None:
-            if reauth not in {"local-password", "oidc-link", "account-delete"}:
-                raise Problem(422, "validation_failed", "Unknown sign-in verification request.")
             token = request.cookies.get(sessions.cookie_name(services.settings), "")
             account = await manager.accounts.resolve_session(token)
             if not account:
@@ -741,12 +788,13 @@ def create_hosted_app(services):
         browser = secrets.token_urlsafe(32)
         try:
             authorization = await manager.oidc.begin(browser, **kwargs)
-        except OIDCError:
+        except OIDCError as exc:
+            _log_oidc("sso_unavailable", exc)
             raise Problem(503, "sso_unavailable", "Sign-in is temporarily unavailable.") from None
         response = RedirectResponse(authorization.url, status_code=303)
         response.headers["Cache-Control"] = "no-store"
         response.set_cookie(
-            "__Host-oidc" if services.settings.secure else "oidc",
+            _oidc_cookie(services.settings),
             browser,
             secure=services.settings.secure,
             httponly=True,
@@ -760,13 +808,25 @@ def create_hosted_app(services):
     async def callback(request: Request, code: str = "", state: str = ""):
         if not manager.oidc:
             raise Problem(404, "sso_unavailable", "Single sign-on is not configured.")
-        browser = request.cookies.get("__Host-oidc" if services.settings.secure else "oidc", "")
+        browser = request.cookies.get(_oidc_cookie(services.settings), "")
         try:
             identity = await manager.oidc.complete(code, state, browser)
-        except OIDCError:
-            raise Problem(
-                400, "sso_failed", "Sign-in failed or expired. Please try again."
-            ) from None
+        except OIDCError as exc:
+            _log_oidc("sso_failed", exc)
+            purpose = exc.purpose
+            if purpose is None:
+                # An expired attempt no longer says why it started; a signed-in person
+                # can only have come from the account page.
+                token = request.cookies.get(sessions.cookie_name(services.settings), "")
+                if await manager.accounts.resolve_session(token):
+                    purpose = "local-password"
+            return _sign_in_stopped(services.settings, purpose, "sso_failed")
+        try:
+            return await finish(request, identity)
+        except Problem as exc:
+            return _sign_in_stopped(services.settings, identity.purpose, exc.code)
+
+    async def finish(request, identity):
         if identity.purpose:
             token = request.cookies.get(sessions.cookie_name(services.settings), "")
             account = await manager.accounts.resolve_session(token)
@@ -790,27 +850,14 @@ def create_hosted_app(services):
                 )
             else:
                 await manager.accounts.link_oidc(identity, account["id"], token)
-            response = RedirectResponse(
-                "/cloud/account?security=reauthenticated"
-                if identity.purpose == "account-delete"
-                else "/settings/account?security=reauthenticated",
-                status_code=303,
+            return _leave_oidc(
+                services.settings, _account_page(identity.purpose) + "?security=reauthenticated"
             )
-        else:
-            account, workspace = await manager.accounts.sign_in(identity)
-            await manager.services({**workspace, "role": "owner"}, account["id"])
-            token = await manager.accounts.issue_session(account["id"])
-            response = _session_response(services.settings, token)
-            response.status_code = 303
-            response.headers["Location"] = "/"
-        response.delete_cookie(
-            "__Host-oidc" if services.settings.secure else "oidc",
-            path="/",
-            secure=services.settings.secure,
-            httponly=True,
-            samesite="lax",
-        )
-        response.headers["Cache-Control"] = "no-store"
+        account, workspace = await manager.accounts.sign_in(identity)
+        await manager.services({**workspace, "role": "owner"}, account["id"])
+        token = await manager.accounts.issue_session(account["id"])
+        response = _leave_oidc(services.settings, "/")
+        _set_session(response, services.settings, token)
         return response
 
     @app.get("/api/v1/auth/session")
@@ -895,6 +942,7 @@ def create_hosted_app(services):
                     now + devices.PAIRING_MS,
                 ),
             )
+            await conn.execute("DELETE FROM public.spunto_pairing WHERE expires_at<=%s", (now,))
         return {
             "code": code,
             "public_url": services.settings.public_url,
@@ -961,6 +1009,7 @@ def create_hosted_app(services):
     app.include_router(notifications_router)
     app.include_router(web.router)
     app.add_middleware(HostedIdentityMiddleware, manager=manager)
+    app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(WrongHostMiddleware, settings=services.settings)
     return app

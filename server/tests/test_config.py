@@ -4,7 +4,7 @@ from ipaddress import ip_network
 import pytest
 
 from spunto.auth.passwords import hash_now
-from spunto.config import load_settings
+from spunto.config import load_settings, unknown_variables
 from spunto.errors import OperatorError
 
 
@@ -210,3 +210,27 @@ def test_password_and_hash_together_are_refused(env, valid_owner_hash):
 def test_password_from_the_environment_meets_the_minimum(env):
     message = error_for(env, SPUNTO_OWNER_PASSWORD="short")
     assert "SPUNTO_OWNER_PASSWORD is not accepted. The password needs at least 8" in message
+
+
+def test_unknown_settings_are_named_with_the_closest_match_and_no_value(env):
+    env(
+        SPUNTO_TRASH_DAY="5-private-value",
+        SPUNTO_AI_PROFILES="local",
+        SPUNTO_AI_LOCAL_PROVIDER="openai",
+        SPUNTO_AI_LOCAL_BASE_URL="http://models.test:11434",
+        SPUNTO_AI_LOCAL_CHAT_MODEL="fixture",
+        SPUNTO_AI_LOCAL_TIMEOUT_S="20",
+        SPUNTO_AI_LOCALE_TIMEOUT_S="20",
+        SPUNTO_PLUGIN_TELEGRAM_BOT_TOKEN_FILE="/run/secrets/bot",
+        SPUNTO_VERSION="fixture",
+        SPUNTO_PORT="8080",
+        # Kubernetes describes a Service named "spunto" with these.
+        SPUNTO_SERVICE_HOST="192.0.2.1",
+        SPUNTO_SERVICE_PORT_HTTP="8080",
+        SPUNTO_PORT_8080_TCP_ADDR="192.0.2.1",
+        SPUNTO_POSTGRES_PORT="tcp://192.0.2.2:5432",
+    )
+    assert unknown_variables(load_settings()) == [
+        "SPUNTO_AI_LOCALE_TIMEOUT_S (did you mean SPUNTO_AI_LOCAL_TIMEOUT_S?)",
+        "SPUNTO_TRASH_DAY (did you mean SPUNTO_TRASH_DAYS?)",
+    ]

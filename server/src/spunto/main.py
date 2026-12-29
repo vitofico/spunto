@@ -28,9 +28,10 @@ from spunto.api import (
     web,
 )
 from spunto.api.deps import Services
-from spunto.api.network import SecurityHeadersMiddleware, WrongHostMiddleware
+from spunto.api.network import BodyLimitMiddleware, SecurityHeadersMiddleware, WrongHostMiddleware
 from spunto.auth import owner
-from spunto.config import OperatorError, Settings
+from spunto.config import OperatorError, Settings, unknown_variables
+from spunto.core.export import clear_exports
 from spunto.host.bootstrap import plugin_host
 from spunto.jobs import backup, maintenance
 from spunto.mcp import MCP
@@ -51,6 +52,8 @@ async def startup(settings: Settings) -> AsyncIterator[Services]:
     """
     if (settings.data_dir / "RESTORE-QUARANTINE.json").exists():
         raise OperatorError("Restored data is quarantined pending account deletion reconciliation.")
+    if unknown := unknown_variables(settings):
+        log.warning("Ignoring settings Spunto does not know: %s.", ", ".join(unknown))
     if settings.database_url:
         from spunto.hosted import hosted_startup
 
@@ -59,6 +62,7 @@ async def startup(settings: Settings) -> AsyncIterator[Services]:
         return
     log.info("Spunto %s starting", __version__)
     with DataLock(settings.data_dir):
+        clear_exports(settings.data_dir)
         db_path = settings.data_dir / DB_NAME
         previous = migrate(db_path, settings.backup_dir / backup.PRE_MIGRATION)
         if previous != LATEST:
@@ -165,6 +169,7 @@ def create_app(services: Services) -> FastAPI:
     if services.mcp is not None:
         app.add_route("/mcp", services.mcp.app, methods=["POST", "GET", "DELETE", "OPTIONS"])
     app.include_router(web.router)
+    app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(WrongHostMiddleware, settings=services.settings)
     return app

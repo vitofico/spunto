@@ -11,9 +11,9 @@ from urllib.parse import urlsplit
 
 from spunto.net.fetch import (
     FetchError,
-    _address,
     _host,
     _local_addresses,
+    _own_host_addresses,
     _resolve,
     _validate_address,
 )
@@ -247,12 +247,15 @@ async def guarded_read(
         ):
             raise MailboxError("imap_destination_or_options_invalid")
         async with asyncio.timeout(35):
-            addresses = tuple(dict.fromkeys(await resolver(hostname, port)))
+            try:
+                addresses = tuple(dict.fromkeys(await resolver(hostname, port)))
+            except socket.gaierror:
+                raise MailboxError("imap_dns_failed") from None
             check()
             own = await _local_addresses()
             check()
             for own_host in {_host(host) for host in own_hosts if host}:
-                own.update(str(_address(value)) for value in await resolver(own_host, 443))
+                own.update(await _own_host_addresses(own_host, resolver))
                 check()
             if not addresses:
                 raise MailboxError("imap_dns_failed")

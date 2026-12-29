@@ -15,6 +15,7 @@ import ssl
 from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import cache
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -30,6 +31,7 @@ Resolver = Callable[[str, int], Awaitable[Sequence[str]]]
 Check = Callable[[], None]
 PreSend = Callable[[], Awaitable[None]]
 _guarded_request = ContextVar("spunto_guarded_request", default=False)
+log = logging.getLogger(__name__)
 
 
 class _GuardedLogFilter(logging.Filter):
@@ -145,6 +147,24 @@ async def _local_addresses() -> set[str]:
         return set()
 
 
+@cache
+def _own_host_unresolved() -> None:
+    log.warning("code=own_host_unresolved")  # once: every outgoing request repeats the lookup
+
+
+async def _own_host_addresses(host: str, resolve: Resolver) -> set[str]:
+    """The server's public addresses; none when only the owner's network knows its name.
+
+    The name itself stays blocked, and so do private addresses.
+    """
+    try:
+        answers = await resolve(host, 443)
+    except socket.gaierror:
+        _own_host_unresolved()
+        return set()
+    return {str(_address(value)) for value in answers}
+
+
 class _CheckedStream(httpcore.AsyncNetworkStream):
     def __init__(self, stream: httpcore.AsyncNetworkStream, check: Check, pre_send=None) -> None:
         self.stream, self.check, self.pre_send = stream, check, pre_send
@@ -204,15 +224,18 @@ class _PinnedBackend(httpcore.AsyncNetworkBackend):
         self.check()
         if _host(host) != self.host:
             raise FetchError("fetch_host_blocked")
-        for address in self.addresses:
+        for index, address in enumerate(self.addresses):
             self.check()
+            # One silent address must not use up the deadline of the ones after it.
+            left = len(self.addresses) - index
+            budget = timeout if timeout is None or left == 1 else min(3.0, timeout / left)
             try:
                 # The original hostname stays on the HTTP origin: httpcore uses
                 # it for Host, TLS SNI and certificate hostname verification.
                 stream = await self.backend.connect_tcp(
                     address,
                     port,
-                    timeout=timeout,
+                    timeout=budget,
                     local_address=local_address,
                     socket_options=socket_options,
                 )
@@ -376,7 +399,7 @@ async def guarded_fetch(
         async with asyncio.timeout(timeout):
             own.update(await _local_addresses())
             for own_host in owned_hosts:
-                own.update(str(_address(value)) for value in await resolve(own_host, 443))
+                own.update(await _own_host_addresses(own_host, resolve))
             for hop in range(MAX_REDIRECTS + 1):
                 check()
                 if origins is not None and exact_origin(current) not in origins:
@@ -394,7 +417,10 @@ async def guarded_fetch(
                 try:
                     addresses = (str(ipaddress.ip_address(host)),)
                 except ValueError:
-                    addresses = tuple(await resolve(host, port))
+                    try:
+                        addresses = tuple(await resolve(host, port))
+                    except socket.gaierror:
+                        raise FetchError("fetch_dns_failed") from None
                 check()
                 if not addresses:
                     raise FetchError("fetch_dns_failed")

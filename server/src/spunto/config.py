@@ -4,7 +4,9 @@ Secrets also accept a _FILE variant that names a file holding the value. A bad
 value stops startup with a sentence naming the variable (HOST-2).
 """
 
+import difflib
 import json
+import os
 import re
 from datetime import time
 from ipaddress import IPv4Network, IPv6Network, ip_network
@@ -25,6 +27,21 @@ from spunto.auth.passwords import problem as password_problem
 from spunto.errors import OperatorError
 
 PREFIX = "SPUNTO_"
+# Names the image, the database tools and the AI profiles read without Settings.
+_READ_ELSEWHERE = {
+    "SPUNTO_VERSION",
+    "SPUNTO_DATABASE_ADMIN_URL",
+    "SPUNTO_DATABASE_ADMIN_URL_FILE",
+    "SPUNTO_DATABASE_ROLE",
+    "SPUNTO_IDENTITY_DATABASE_ROLE",
+}
+_PROFILE_VARIABLES = {
+    name.upper()
+    for name in Profile.model_fields
+    if name != "name" and not name.endswith("_explicit")
+} | {"API_KEY_FILE"}
+# Kubernetes injects these for every service whose name starts with "spunto".
+_SERVICE_LINK = re.compile(r"SPUNTO_(?:.+_)?(?:SERVICE_HOST|(?:SERVICE_)?PORT(?:_.+)?)")
 
 _PUBLIC_URL_REQUIRED = (
     "is required: the address people and agents open, "
@@ -359,6 +376,29 @@ def load_settings() -> Settings:
         return Settings()
     except ValidationError as exc:
         raise OperatorError(" ".join(_explain(error) for error in exc.errors())) from None
+
+
+def unknown_variables(settings: Settings) -> list[str]:
+    """SPUNTO_ names nothing reads, each with the closest known name; never a value."""
+    known = _READ_ELSEWHERE | {
+        PREFIX + name.upper()
+        for name, field in Settings.model_fields.items()
+        if field.validation_alias is None
+    }
+    for profile in settings.ai_profiles:
+        known |= {f"{PREFIX}AI_{profile.upper()}_{name}" for name in _PROFILE_VARIABLES}
+    unknown = []
+    for name in sorted(os.environ):
+        if (
+            not name.startswith(PREFIX)
+            or name in known
+            or name.startswith(PREFIX + "PLUGIN_")  # each plugin declares its own secrets
+            or _SERVICE_LINK.fullmatch(name)
+        ):
+            continue
+        close = difflib.get_close_matches(name, sorted(known), n=1, cutoff=0.8)
+        unknown.append(f"{name} (did you mean {close[0]}?)" if close else name)
+    return unknown
 
 
 def _argon2id_hash(value: str) -> str:

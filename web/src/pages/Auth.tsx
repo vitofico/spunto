@@ -7,6 +7,7 @@ import { ApiError, LocalizedError } from "../lib/errors";
 import { api } from "../lib/api";
 import type { AuthOptions } from "../lib/types";
 import { startSSO } from "../lib/query";
+import { useSSOProblem } from "../lib/ssoProblem";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
 
 const seconds = (count: number) => t("count.second", { count });
@@ -20,6 +21,7 @@ export default function AuthPage({
 }) {
   useLanguage();
   const auth = useAuth();
+  const ssoProblem = useSSOProblem();
   const search = useSearch();
   const [options, setOptions] = useState<AuthOptions | null>(null);
   const [optionsError, setOptionsError] = useState<Error | null>(null);
@@ -398,6 +400,11 @@ export default function AuthPage({
                     : t("auth.sign_in")}
             </button>
           </>
+        )}
+        {ssoProblem && !message && (
+          <p className="error" role="alert">
+            {ssoProblem}
+          </p>
         )}
         {oidc && (
           <a

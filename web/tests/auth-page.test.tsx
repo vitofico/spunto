@@ -309,3 +309,29 @@ it("focuses mismatched confirmation and clears the stale warning while correctin
   expect(confirmation.hasAttribute("aria-invalid")).toBe(false);
   expect(screen.getByRole("alert").textContent).toBe("");
 });
+
+it.each([
+  ["sso_failed", /did not finish or took too long/],
+  ["sso_unavailable", /unavailable right now/],
+  ["provider<text>", /did not finish or took too long/],
+])(
+  "says once why single sign-on sent the browser back: %s",
+  async (code, text) => {
+    window.history.replaceState(
+      {},
+      "",
+      "/?register=1&sign_in=" + encodeURIComponent(code),
+    );
+    vi.mocked(api.authOptions).mockResolvedValue({
+      mode: "oidc",
+      login_url: "/api/v1/auth/oidc/start",
+    });
+    render(<AuthPage />);
+    expect((await screen.findByRole("alert")).textContent).toMatch(text);
+    expect(document.body.textContent).not.toContain("provider<text>");
+    expect(
+      await screen.findByRole("link", { name: "Continue with SSO" }),
+    ).toBeTruthy();
+    expect(window.location.search).toBe("?register=1");
+  },
+);

@@ -1703,3 +1703,35 @@ it("names each copy button on the Agents page after what it copies", async () =>
     new Set(buttons.map((button) => button.getAttribute("aria-label"))).size,
   ).toBe(4);
 });
+it("says a full Review answer is a minimum, and never calls a skipped one finished", async () => {
+  const list = reviewQueue();
+  const [sample] = (await api.suggestions("review")).suggestions;
+  list.mockResolvedValue({
+    suggestions: Array.from({ length: 500 }, (_, index) => ({
+      ...sample,
+      id: `s${index}`,
+    })),
+  });
+  wrap(
+    <>
+      <ReviewLine />
+      <ReviewPage />
+    </>,
+  );
+  expect(await screen.findByText("500+ waiting")).toBeTruthy();
+  expect(screen.getByText(/^500\+ suggestions/)).toBeTruthy();
+  cleanup();
+  // The rest of this answer belongs to a plugin that is off here.
+  list.mockResolvedValue({
+    suggestions: Array.from({ length: 500 }, (_, index) => ({
+      ...sample,
+      id: `s${index}`,
+      plugin: index ? "elsewhere" : sample.plugin,
+    })),
+  });
+  wrap(<ReviewPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "One by one" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Skip/ }));
+  expect(screen.getByRole("heading", { name: "1+ waiting" })).toBeTruthy();
+  expect(screen.queryByText("All caught up")).toBeNull();
+});

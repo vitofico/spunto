@@ -30,7 +30,7 @@ type Insert = (
   file: File,
   signal: AbortSignal,
   format: (snippet: string) => string,
-) => Promise<void>;
+) => Promise<unknown>;
 type Props = { opener: HTMLElement | null; onClose: () => void } & (
   | { insert: Insert; onSaved?: never }
   | { insert?: never; onSaved: (choice: Choice) => void }

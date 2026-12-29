@@ -684,6 +684,30 @@ test("an image upload preserves later typing, selection, and focus", async ({
   ).toEqual([7, 11, "backward"]);
 });
 
+test("the browser's Undo goes back past list items, labels and tools", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.goto("/");
+  const editor = page.getByLabel("New note");
+  await editor.click();
+  await page.keyboard.type("- a");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("b #ide");
+  await page.getByRole("option", { name: "#ideas" }).click();
+  await expect(editor).toHaveValue("- a\n- b #ideas ");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await page.getByRole("button", { name: "Add checklist" }).click();
+  await expect(editor).toHaveValue("- a\n- b #ideas \n- [ ] ");
+  await expect(editor).toBeFocused();
+  await page.keyboard.type("c");
+  await expect(editor).toHaveValue("- a\n- b #ideas \n- [ ] c");
+  // Engines group typing differently, so count only where it ends.
+  for (let undo = 0; undo < 40 && (await editor.inputValue()); undo++)
+    await page.keyboard.press("ControlOrMeta+z");
+  await expect(editor).toHaveValue("");
+});
+
 test("a capture waits for its selected image before Save and leaves the next draft clean", async ({
   page,
 }) => {

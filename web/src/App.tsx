@@ -44,13 +44,12 @@ import { supportsCollections } from "./features/collectionsAccess";
 import { isBundledPlugin } from "./lib/localizePlugins";
 import { commandSuccessMessage } from "./features/vocabularyData";
 const loadNote = () => import("./pages/Note");
+const loadPalette = () => import("./components/core/Palette");
 // React.lazy keeps a failed import for good, so "Try again" builds fresh ones.
 function lazyPages() {
   return {
     Palette: lazy(() =>
-      import("./components/core/Palette").then((module) => ({
-        default: module.Palette,
-      })),
+      loadPalette().then((module) => ({ default: module.Palette })),
     ),
     SpaceSwitcher: lazy(() =>
       import("./features/Collaboration").then((module) => ({
@@ -73,11 +72,7 @@ function lazyPages() {
     ThinkingDeskPage: lazy(() => import("./pages/ThinkingDesk")),
     CollectionsPage: lazy(() => import("./pages/Collections")),
     DecisionManager: lazy(() => import("./features/DecisionManager")),
-    PluginRailViews: lazy(() =>
-      import("./features/PluginRailViews").catch(() => ({
-        default: () => null,
-      })),
-    ),
+    PluginRailViews: lazy(() => import("./features/PluginRailViews")),
     SearchPage: lazy(() => import("./pages/Search")),
     DraftsPage: lazy(() => import("./pages/Drafts")),
     AuthPage: lazy(() => import("./pages/Auth")),
@@ -93,6 +88,7 @@ function lazyPages() {
   };
 }
 let pages = lazyPages();
+type PageName = keyof typeof pages;
 const chunkFailure = (error: unknown) =>
   error instanceof Error &&
   /dynamically imported module|module script failed|unable to preload/i.test(
@@ -146,7 +142,13 @@ async function reloadIfBuildChanged(boundarySignal: AbortSignal) {
 }
 
 export class LoadBoundary extends Component<
-  { children: ReactNode; location: string; onRetry: () => void },
+  {
+    children: ReactNode;
+    location: string;
+    onRetry: () => void;
+    /** Replaces the page-sized message where a part of the shell failed. */
+    fallback?: (tryAgain: () => void) => ReactNode;
+  },
   { failed: boolean; failedChunk: boolean }
 > {
   state = { failed: false, failedChunk: false };
@@ -186,26 +188,69 @@ export class LoadBoundary extends Component<
     this.props.onRetry();
     this.setState({ failed: false });
   };
+  tryAgain = () => {
+    if (this.state.failedChunk && navigator.onLine) {
+      this.cancelChunkProbe();
+      location.reload();
+    } else this.retry();
+  };
   render() {
     if (!this.state.failed) return this.props.children;
+    if (this.props.fallback) return this.props.fallback(this.tryAgain);
     return (
       <div className="empty" role="alert">
         <h1>{t("app.something_didn_t_load")}</h1>
         <p>{t("app.anything_you_typed_is_kept_on_this_device")}</p>
-        <button
-          className="button primary"
-          onClick={() => {
-            if (this.state.failedChunk && navigator.onLine) {
-              this.cancelChunkProbe();
-              location.reload();
-            } else this.retry();
-          }}
-        >
+        <button className="button primary" onClick={this.tryAgain}>
           {t("app.try_again")}
         </button>
       </div>
     );
   }
+}
+function railFailure(tryAgain: () => void) {
+  return (
+    <p className="muted" role="alert">
+      <span className="rail-label">{t("app.something_didn_t_load")} </span>
+      <button className="button" onClick={tryAgain}>
+        {t("app.try_again")}
+      </button>
+    </p>
+  );
+}
+/** The page is inert under an overlay, so one that failed to load still needs its way out. */
+function OverlayFailure({
+  tryAgain,
+  onClose,
+  returnFocus,
+}: {
+  tryAgain: () => void;
+  onClose: () => void;
+  returnFocus: RefObject<HTMLElement | null>;
+}) {
+  const dialog = useRef<HTMLElement>(null);
+  useModalFocus(dialog, true, onClose, returnFocus);
+  return (
+    <div className="overlay">
+      <section
+        ref={dialog}
+        className="palette card"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("app.something_didn_t_load")}
+      >
+        <p>{t("app.something_didn_t_load")}</p>
+        <div className="row">
+          <button className="button" data-modal-initial onClick={onClose}>
+            {t("app.close")}
+          </button>
+          <button className="button primary" onClick={tryAgain}>
+            {t("app.try_again")}
+          </button>
+        </div>
+      </section>
+    </div>
+  );
 }
 function Rail({
   collapsed,
@@ -213,6 +258,7 @@ function Rail({
   close,
   onPalette,
   onLibraryStats,
+  onRetry,
   blocked,
   returnFocus,
 }: {
@@ -221,6 +267,7 @@ function Rail({
   close: () => void;
   onPalette: (trigger: HTMLElement) => void;
   onLibraryStats?: (trigger: HTMLElement) => void;
+  onRetry: (name: PageName) => void;
   blocked: boolean;
   returnFocus: RefObject<HTMLElement | null>;
 }) {
@@ -293,9 +340,15 @@ function Rail({
           <kbd>{formatShortcut("mod+k")}</kbd>
         </button>
         {hosted && (
-          <Suspense fallback={null}>
-            <pages.SpaceSwitcher close={close} />
-          </Suspense>
+          <LoadBoundary
+            location={location}
+            onRetry={() => onRetry("SpaceSwitcher")}
+            fallback={railFailure}
+          >
+            <Suspense fallback={null}>
+              <pages.SpaceSwitcher close={close} />
+            </Suspense>
+          </LoadBoundary>
         )}
         <nav>
           <Link
@@ -408,9 +461,15 @@ function Rail({
           </nav>
         )}
         {(!collapsed || open) && (
-          <Suspense fallback={null}>
-            <pages.PluginRailViews close={close} />
-          </Suspense>
+          <LoadBoundary
+            location={location}
+            onRetry={() => onRetry("PluginRailViews")}
+            fallback={railFailure}
+          >
+            <Suspense fallback={null}>
+              <pages.PluginRailViews close={close} />
+            </Suspense>
+          </LoadBoundary>
         )}
         <LabelBrowser
           close={close}
@@ -603,7 +662,8 @@ const notes = (count: number) => t("count.note", { count });
 function useSync() {
   const meta = useApiQuery(["meta"], api.meta);
   const { online, waiting } = useSyncState();
-  const offline = !online || meta.isError;
+  // Once the server has answered, the change feed knows when it is back; a failed refresh does not.
+  const offline = !online || meta.isLoadingError;
   return {
     offline,
     line: meta.isPending
@@ -629,8 +689,10 @@ export default function App() {
   const sync = useSync();
   const [location, navigate] = useLocation();
   const [, setAttempt] = useState(0);
-  function retryPages() {
-    pages = lazyPages();
+  /** A part of the shell is rebuilt alone, so the open note stays as it is. */
+  function retryPages(name?: PageName) {
+    const fresh = lazyPages();
+    pages = name ? { ...pages, [name]: fresh[name] } : fresh;
     setAttempt((attempt) => attempt + 1);
   }
   const {
@@ -663,8 +725,11 @@ export default function App() {
   const signedIn = auth.status === "authenticated";
   useEffect(() => {
     if (!signedIn) return;
-    // Fetch the note screen while idle, so opening a note works offline later.
-    const timer = setTimeout(() => void loadNote().catch(() => {}), 2000);
+    // Fetch the note screen and the palette while idle, so both open offline later.
+    const timer = setTimeout(() => {
+      void loadNote().catch(() => {});
+      void loadPalette().catch(() => {});
+    }, 2000);
     return () => clearTimeout(timer);
   }, [signedIn]);
   const entrySuffix = useLocationProperty(
@@ -739,6 +804,10 @@ export default function App() {
     setRailOpen(false);
     setHelp(false);
     setPalette(true);
+  }
+  function closePalette() {
+    setPalette(false);
+    setCommandResult(null);
   }
   function openHelp() {
     rememberFocus();
@@ -982,7 +1051,7 @@ export default function App() {
     );
   if (auth.status !== "authenticated")
     return (
-      <LoadBoundary location={location} onRetry={retryPages}>
+      <LoadBoundary location={location} onRetry={() => retryPages()}>
         <Suspense
           fallback={<main className="auth">{t("app.opening_your_notes")}</main>}
         >
@@ -1017,6 +1086,7 @@ export default function App() {
             ? (trigger) => openLibraryTool("stats", trigger)
             : undefined
         }
+        onRetry={retryPages}
         blocked={palette || help || !!activeLibraryTool}
         returnFocus={overlayTrigger}
       />
@@ -1100,7 +1170,7 @@ export default function App() {
           </div>
         )}
         {meta.data?.unencrypted && <UnencryptedBand />}
-        <LoadBoundary location={location} onRetry={retryPages}>
+        <LoadBoundary location={location} onRetry={() => retryPages()}>
           <Suspense
             fallback={
               <p className="page-status" role="status">
@@ -1244,7 +1314,17 @@ export default function App() {
         </LoadBoundary>
       </main>
       {owner && activeLibraryTool && (
-        <LoadBoundary location={location} onRetry={retryPages}>
+        <LoadBoundary
+          location={location}
+          onRetry={() => retryPages("LibraryDialog")}
+          fallback={(tryAgain) => (
+            <OverlayFailure
+              tryAgain={tryAgain}
+              onClose={() => setLibraryTool(null)}
+              returnFocus={overlayTrigger}
+            />
+          )}
+        >
           <Suspense fallback={null}>
             <LibraryDialog
               owner={owner}
@@ -1261,16 +1341,23 @@ export default function App() {
         </LoadBoundary>
       )}
       {palette && (
-        <LoadBoundary location={location} onRetry={retryPages}>
+        <LoadBoundary
+          location={location}
+          onRetry={() => retryPages("Palette")}
+          fallback={(tryAgain) => (
+            <OverlayFailure
+              tryAgain={tryAgain}
+              onClose={closePalette}
+              returnFocus={overlayTrigger}
+            />
+          )}
+        >
           <Suspense fallback={null}>
             <Palette
               initialResult={commandResult}
               initialOrigin={commandOrigin}
               restoreFocus={overlayTrigger.current}
-              onClose={() => {
-                setPalette(false);
-                setCommandResult(null);
-              }}
+              onClose={closePalette}
               onHelp={openHelp}
               instant={instant}
               noteId={
@@ -1281,19 +1368,31 @@ export default function App() {
         </LoadBoundary>
       )}{" "}
       {help && (
-        <Suspense fallback={null}>
-          <KeyboardShortcuts
-            onClose={() => setHelp(false)}
-            returnFocus={overlayTrigger}
-          />
-        </Suspense>
+        <LoadBoundary
+          location={location}
+          onRetry={() => retryPages("KeyboardShortcuts")}
+          fallback={(tryAgain) => (
+            <OverlayFailure
+              tryAgain={tryAgain}
+              onClose={() => setHelp(false)}
+              returnFocus={overlayTrigger}
+            />
+          )}
+        >
+          <Suspense fallback={null}>
+            <KeyboardShortcuts
+              onClose={() => setHelp(false)}
+              returnFocus={overlayTrigger}
+            />
+          </Suspense>
+        </LoadBoundary>
       )}
     </div>
   );
   return (
     <>
       {guideOpen && (
-        <LoadBoundary location={location} onRetry={retryPages}>
+        <LoadBoundary location={location} onRetry={() => retryPages()}>
           <Suspense fallback={null}>
             <FirstRunGuide
               onSkip={() => closeGuide(false)}

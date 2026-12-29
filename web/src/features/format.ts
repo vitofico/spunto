@@ -5,6 +5,11 @@ export function plural(count: number, key: string) {
   return t(`count.${key}`, { count });
 }
 
+/** A full answer may leave more on the server, so its count is a minimum: "500+". */
+export function countOf(count: number, full: boolean) {
+  return full ? count.toLocaleString(getLanguage()) + "+" : count;
+}
+
 /** Sizes in the unit people read: "24 bytes", "3.4 KB", "12 MB". */
 export function formatBytes(bytes: number) {
   if (bytes < 1000) return plural(bytes, "byte");

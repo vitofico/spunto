@@ -2,7 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient } from "./lib";
-import App from "./App";
+import App, { LoadBoundary } from "./App";
 import {
   languageReady,
   retryLanguage,
@@ -48,7 +48,10 @@ createRoot(document.getElementById("root")!).render(
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
         <LanguageNotice />
-        <App />
+        {/* The last resort: any failure above the page's own boundaries. */}
+        <LoadBoundary location="" onRetry={() => location.reload()}>
+          <App />
+        </LoadBoundary>
       </ToastProvider>
     </QueryClientProvider>
   </StrictMode>,

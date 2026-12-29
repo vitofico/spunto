@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { api, request } from "../src/lib/api";
 import { invalidateRequests } from "../src/lib/identity";
 import { ApiError } from "../src/lib/errors";
+import { DraftController } from "../src/lib/drafts";
 afterEach(() => vi.restoreAllMocks());
 it("uses generated create contract, same-origin cookies and a stable idempotency header", async () => {
   const calls: Request[] = [];
@@ -322,4 +323,73 @@ it("never dispatches a queued search under a replacement identity", async () => 
   invalidateRequests();
   await expect(pending).rejects.toMatchObject({ code: "identity_changed" });
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("asks Review for the most suggestions the server returns", async () => {
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(Response.json({ suggestions: [] }));
+  await api.suggestions("review");
+  const url = new URL(String(fetcher.mock.calls[0][0]), "http://localhost");
+  expect(url.searchParams.get("limit")).toBe("500");
+});
+
+/** A half-open connection: it settles only when its signal gives up. */
+function hangingFetch() {
+  const limits = new Map<number, AbortController>();
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((limit) => {
+    const controller = new AbortController();
+    limits.set(limit, controller);
+    return controller.signal;
+  });
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(
+    (input, init) =>
+      new Promise((_, reject) => {
+        const signal = (input instanceof Request ? input : init)!.signal!;
+        signal.addEventListener("abort", () => reject(signal.reason));
+      }),
+  );
+  return {
+    fetcher,
+    expire: (limit: number) =>
+      limits.get(limit)!.abort(new DOMException("Too slow", "TimeoutError")),
+  };
+}
+
+it("gives up a hung save and sends the same draft again with its key", async () => {
+  const { fetcher, expire } = hangingFetch();
+  const key = "00000000-0000-4000-8000-000000000001";
+  const draft = new DraftController(
+    { getItem: () => null, setItem() {}, removeItem() {} },
+    "draft",
+    { create: api.createNote, update: api.updateNote },
+    { id: "note", body: "before", version: 3 },
+    () => key,
+  );
+  draft.setBody("after");
+  const first = draft.save();
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+  expire(30000);
+  await first;
+  expect(draft.getSnapshot()).toMatchObject({
+    body: "after",
+    dirty: true,
+    state: "error",
+    error: { status: 0, retryable: true },
+  });
+  void draft.saveAutomatically();
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+  for (const [input] of fetcher.mock.calls)
+    expect((input as Request).headers.get("Idempotency-Key")).toBe(key);
+});
+
+it("reports a silent change feed as unreachable, but a caller's abort as its own", async () => {
+  const { expire } = hangingFetch();
+  const silent = api.changes(undefined, 0, new AbortController().signal);
+  expire(40000);
+  await expect(silent).rejects.toMatchObject({ status: 0, retryable: true });
+  const caller = new AbortController();
+  const stopped = api.changes(undefined, 0, caller.signal);
+  caller.abort();
+  await expect(stopped).rejects.toMatchObject({ name: "AbortError" });
 });

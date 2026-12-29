@@ -303,3 +303,105 @@ it("keeps the editor usable when slash commands fail to load and retries with th
     vi.doUnmock("../src/features/Slots");
   }
 });
+
+describe("images and suggestions around the editor", () => {
+  const png = (name: string) =>
+    new File(["image"], name, { type: "image/png" });
+  const upload = vi.fn(async (file: File) => {
+    await new Promise((sent) => setTimeout(sent));
+    if (file.name === "broken.png") throw new Error("Too large");
+    return { snippet: `![](/a/${file.name})` };
+  });
+  function Uploading({ initial = "" }: { initial?: string }) {
+    const [body, setBody] = useState(initial);
+    const [epoch, setEpoch] = useState(0);
+    return (
+      <>
+        <Editor
+          note
+          body={body}
+          setBody={setBody}
+          onSave={() => {}}
+          upload={upload}
+          draftEpoch={epoch}
+        />
+        <button onClick={() => setEpoch(epoch + 1)}>Next draft</button>
+      </>
+    );
+  }
+  beforeEach(() => {
+    upload.mockClear();
+  });
+
+  it("attaches a pasted or dropped image and leaves text pastes alone", async () => {
+    render(<Uploading />, { wrapper: Wrapper });
+    // fireEvent returns false when the default action was prevented.
+    expect(
+      fireEvent.paste(field(), {
+        clipboardData: { files: [], types: ["text/plain"] },
+      }),
+    ).toBe(true);
+    // Office apps put a picture of the copied text beside the text itself.
+    expect(
+      fireEvent.paste(field(), {
+        clipboardData: {
+          files: [png("cells.png")],
+          types: ["text/plain", "text/html", "Files"],
+        },
+      }),
+    ).toBe(true);
+    expect(upload).not.toHaveBeenCalled();
+    expect(
+      fireEvent.paste(field(), {
+        clipboardData: { files: [png("shot.png")], types: ["Files"] },
+      }),
+    ).toBe(false);
+    await waitFor(() => expect(field().value).toBe("![](/a/shot.png)"));
+    expect(
+      fireEvent.dragOver(field(), { dataTransfer: { types: ["Files"] } }),
+    ).toBe(false);
+    expect(
+      fireEvent.drop(field(), {
+        dataTransfer: {
+          files: [new File(["x"], "a.pdf", { type: "application/pdf" })],
+        },
+      }),
+    ).toBe(true);
+    fireEvent.drop(field(), { dataTransfer: { files: [png("drop.png")] } });
+    await waitFor(() => expect(field().value).toContain("![](/a/drop.png)"));
+    expect(upload).toHaveBeenCalledTimes(2);
+  });
+
+  it("attaches several images in order around one that fails, until the next draft", async () => {
+    const view = render(<Uploading initial="Trip" />, { wrapper: Wrapper });
+    field().setSelectionRange(2, 2);
+    fireEvent.change(view.container.querySelector('input[type="file"]')!, {
+      target: { files: ["1.png", "broken.png", "2.png", "3.png"].map(png) },
+    });
+    await waitFor(() =>
+      expect(field().value).toBe(
+        "Tr\n![](/a/1.png)\n![](/a/2.png)\n![](/a/3.png)\nip",
+      ),
+    );
+    expect(field().selectionStart).toBe(2);
+    expect(upload).toHaveBeenCalledTimes(4);
+    expect(screen.getByRole("alert").textContent).toBe("broken.png: Too large");
+    fireEvent.click(screen.getByRole("button", { name: "Next draft" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("closes the label suggestions when the writer leaves the text", async () => {
+    render(<Controlled initial="" />, { wrapper: Wrapper });
+    const type = () =>
+      fireEvent.change(field(), {
+        target: { value: "#wo", selectionStart: 3 },
+      });
+    type();
+    expect(await screen.findByRole("listbox")).toBeTruthy();
+    fireEvent.blur(field());
+    expect(screen.queryByRole("listbox")).toBeNull();
+    fireEvent.change(field(), { target: { value: "#w", selectionStart: 2 } });
+    fireEvent.click(await screen.findByRole("option", { name: "#work" }));
+    expect(text()).toBe("#work ");
+  });
+});

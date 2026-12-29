@@ -295,12 +295,35 @@ onUnauthorized((reason) => {
   });
   queryClient.setQueryData(["session"], null);
 });
-if (typeof window !== "undefined")
+/**
+ * Another tab removed the signed-out marker. It may only be on its way to single
+ * sign-on, so this tab stays signed out, silently, until the server has a session.
+ */
+async function resumeSession() {
+  const revision = authenticationRevision;
+  const value = await api.session().catch(() => null);
+  if (!value || !signedOut || revision !== authenticationRevision) return;
+  signedOut = false;
+  queryClient.setQueryData(["session"], value);
+  // useAuth activates the session, and with it the space this tab had open.
+  ownerChanged(null);
+}
+if (typeof window !== "undefined") {
+  // Single sign-on finishes on another page and leaves no event, so ask again on return.
+  document.addEventListener("visibilitychange", () => {
+    if (!signedOut || document.visibilityState !== "visible") return;
+    try {
+      if (localStorage.getItem("spunto:signed-out") !== null) return;
+    } catch {
+      return;
+    }
+    void resumeSession();
+  });
   window.addEventListener("storage", (event) => {
-    if (
-      event.key === "spunto:signed-out" &&
-      ["1", "identity-changed"].includes(event.newValue ?? "")
-    ) {
+    if (event.key !== "spunto:signed-out") return;
+    if (event.newValue === null) {
+      if (signedOut) void resumeSession();
+    } else if (["1", "identity-changed"].includes(event.newValue)) {
       const owner = activeOwner;
       cancelAuthentication();
       signedOut = true;
@@ -316,6 +339,14 @@ if (typeof window !== "undefined")
       queryClient.setQueryData(["session"], null);
     }
   });
+}
+/** The server gave no answer at all: a refusal such as a 401 is an answer, for the sign-in screen. */
+function unanswered(query: { isLoadingError: boolean; error: unknown }) {
+  return (
+    query.isLoadingError &&
+    !(query.error instanceof ApiError && !query.error.retryable)
+  );
+}
 export function useAuth() {
   useSyncExternalStore(
     subscribeOwner,
@@ -453,11 +484,8 @@ export function useAuth() {
       ? "loading"
       : meta.data?.setup_pending
         ? "setup"
-        : meta.isError &&
-            !meta.data &&
-            !session.data &&
-            // A refusal such as a 401 is an answer: the sign-in screen handles it.
-            !(meta.error instanceof ApiError && !meta.error.retryable)
+        : !session.data &&
+            (unanswered(meta) || (!signedOut && unanswered(session)))
           ? "unreachable"
           : signedOut
             ? "anonymous"
@@ -474,8 +502,11 @@ export function useAuth() {
     register: (username: string, password: string) =>
       register.mutateAsync({ username, password }),
     refresh: () => refreshAuthentication(),
-    reconnect: () => void meta.refetch(),
-    reconnecting: meta.isFetching,
+    reconnect: () => {
+      void meta.refetch();
+      if (session.isError) void session.refetch();
+    },
+    reconnecting: meta.isFetching || session.isFetching,
     setup: (code: string, password: string) =>
       setup.mutateAsync({ code, password }),
     logout: () => logout.mutateAsync(),
@@ -699,11 +730,17 @@ export function useLiveChanges(enabled: boolean) {
         if (!stopped) void poll();
       } catch (error) {
         if (stopped || requestController.signal.aborted) return;
-        if (error instanceof ApiError && !error.retryable) return;
-        setFeedFailing(true);
-        retry = setTimeout(() => {
-          void poll();
-        }, 5000);
+        const refused = error instanceof ApiError && !error.retryable;
+        // Signing in again or reopening the space starts a new feed.
+        if (
+          refused &&
+          (error.status === 401 || error.code === "identity_changed")
+        )
+          return;
+        // Any other refusal may be about the cursor, or a proxy during an update.
+        if (refused) last.current.cursor = undefined;
+        else setFeedFailing(true);
+        retry = setTimeout(() => void poll(), refused ? 30000 : 5000);
       }
     };
     const visibility = () => {

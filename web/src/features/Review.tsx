@@ -6,10 +6,11 @@ import { t, useLanguage } from "../lib/i18n";
 import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
-import { api } from "../lib/api";
+import { api, REVIEW_LIMIT } from "../lib/api";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
 import type { Suggestion } from "../lib/types";
 import { Dialog } from "./Dialog";
+import { countOf } from "./format";
 import { NoteReference } from "./Vocabulary";
 import { ErrorLine } from "./SettingsParts";
 import styles from "./Feature.module.css";
@@ -95,6 +96,10 @@ export function ReviewPage() {
         plugins.some((p) => p.id === s.plugin) &&
         !skip.includes(s.id),
     ) ?? [];
+  const full = (query.data?.suggestions.length ?? 0) >= REVIEW_LIMIT;
+  const waiting = t("review.waiting_count", {
+    count: countOf(suggestions.length || skip.length, full),
+  });
   const apply = (s: Suggestion, trigger?: HTMLElement) => {
     opener.current = trigger ?? null;
     if (requiresSuggestionPreview(s)) {
@@ -152,9 +157,7 @@ export function ReviewPage() {
       <div className={styles.reviewHeader}>
         <h1 className="page-title">{t("review.review")}</h1>
         {suggestions.length > 0 && (
-          <span className={styles.facts}>
-            {t("review.waiting_count", { count: suggestions.length })}
-          </span>
+          <span className={styles.facts}>{waiting}</span>
         )}
       </div>
       {role === "owner" &&
@@ -167,7 +170,7 @@ export function ReviewPage() {
         <p>{t("review.loading_suggestions")}</p>
       ) : !query.data ? null : !suggestions.length ? (
         <div className="empty">
-          <h2>{t("review.all_caught_up")}</h2>
+          <h2>{full ? waiting : t("review.all_caught_up")}</h2>
           {skip.length > 0 && (
             <button onClick={() => setSkip([])}>
               {t("review.return_to_skipped_suggestions")}

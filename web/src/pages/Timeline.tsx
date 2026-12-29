@@ -501,7 +501,14 @@ export default function Timeline({
       {notes.isError && (
         <p className="error" role="alert">
           {notes.error.message}{" "}
-          <button className="button" onClick={() => void notes.refetch()}>
+          <button
+            className="button"
+            onClick={() =>
+              void (notes.isFetchNextPageError
+                ? notes.fetchNextPage()
+                : notes.refetch())
+            }
+          >
             {t("app.try_again")}
           </button>
         </p>
@@ -552,6 +559,7 @@ export default function Timeline({
           tasks={view === "tasks/tasks"}
           hasNext={notes.hasNextPage}
           loading={notes.isFetchingNextPage}
+          failed={notes.isFetchNextPageError}
           fetchNext={notes.fetchNextPage}
         />
       )}

@@ -2,13 +2,13 @@ import { useManifest } from "../lib/query";
 import { getLanguage, t, useLanguage } from "../lib/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { api } from "../lib/api";
+import { api, REVIEW_LIMIT } from "../lib/api";
 import { isBundledPlugin } from "../lib/localizePlugins";
 import { NoteBody } from "../components/core/NoteCard";
 import { useToast } from "../components/core/Toast";
 import type { Note, Plugin } from "../lib/types";
 import { outputText } from "./vocabularyData";
-import { plural } from "./format";
+import { countOf } from "./format";
 import styles from "./Feature.module.css";
 
 export function usePlugins() {
@@ -56,9 +56,10 @@ export function ReviewLine() {
     query.data?.suggestions.filter(
       (s) => s.status === "pending" && active.has(s.plugin),
     ).length ?? 0;
+  const full = (query.data?.suggestions.length ?? 0) >= REVIEW_LIMIT;
   return count >= 3 ? (
     <p className={styles.reviewLine}>
-      {plural(count, "suggestion")} ·{" "}
+      {t("count.suggestion", { count: countOf(count, full) })} ·{" "}
       <Link href="/review">{t("review.review")}</Link>
     </p>
   ) : null;

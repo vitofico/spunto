@@ -64,6 +64,29 @@ const ImageGeneration = lazy(() => import("../../features/ImageGeneration"));
 const FormatPanel = lazy(() => import("./FormatPanel"));
 const Templates = lazy(() => import("./Templates"));
 const DraftWriting = lazy(() => import("./WritingTray"));
+const imageTypes = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+const imagesIn = (files: FileList) =>
+  [...files].filter((file) => imageTypes.includes(file.type));
+/**
+ * Types an edit the way the keyboard would, so the browser's own Undo keeps working:
+ * assigning a field's value erases its history. False where that isn't possible.
+ */
+function typeText(field: HTMLTextAreaElement, text: string) {
+  const { value } = field;
+  let start = 0,
+    end = 0;
+  const shorter = Math.min(value.length, text.length);
+  while (start < shorter && value[start] === text[start]) start++;
+  while (end < shorter - start && value.at(-1 - end) === text.at(-1 - end))
+    end++;
+  const added = text.slice(start, text.length - end);
+  field.focus({ preventScroll: true });
+  field.setSelectionRange(start, value.length - end);
+  return (
+    !!document.execCommand?.(added ? "insertText" : "delete", false, added) &&
+    field.value === text
+  );
+}
 export function activeLabel(body: string, caret: number) {
   const match = /(?:^|[\s([])#([\p{L}\p{N}\p{M}_/-]*)$/u.exec(
     body.slice(0, caret),
@@ -235,6 +258,7 @@ export function Editor({
   const [selected, setSelected] = useState(0);
   // Autocomplete waits for typing, so opening a note that ends in a label shows no popup.
   const [dismissed, setDismissed] = useState(true);
+  const inserting = useRef(false);
   const labels = useLabels();
   const prefix = dismissed ? null : activeLabel(body, caret);
   const options = useMemo(() => {
@@ -297,6 +321,7 @@ export function Editor({
   }, [body]);
   useLayoutEffect(() => {
     setUploads((items) => (items.length ? [] : items));
+    setUploadError(null);
     return () => {
       uploadEpoch.current++;
       for (const controller of pendingUploads.current.values())
@@ -316,9 +341,20 @@ export function Editor({
     setBody(text);
     setCaret(start);
   }
+  /** The writer's own edits: list items, labels, formatting and templates. */
+  function editText(...[text, ...selection]: Parameters<typeof writeText>) {
+    const field = input.current;
+    if (field && field.value !== text) {
+      // Its input event is not typing, so it opens no label suggestions.
+      inserting.current = true;
+      typeText(field, text);
+      inserting.current = false;
+    }
+    writeText(text, ...selection);
+  }
   function place(text: string, at: number) {
     input.current?.focus({ preventScroll: true });
-    writeText(text, at);
+    editText(text, at);
   }
   /** Toolbar inserts act at the selection the field remembers, even after it lost focus. */
   function insert(text: (before: string, after: string) => string) {
@@ -345,6 +381,7 @@ export function Editor({
     image: File,
     signal: AbortSignal,
     format?: (snippet: string) => string,
+    previous?: string,
   ) {
     const field = input.current;
     if (!field || !upload) throw new DOMException("Aborted", "AbortError");
@@ -360,44 +397,68 @@ export function Editor({
     )
       throw new DOMException("Aborted", "AbortError");
     const { value, selectionStart, selectionEnd, selectionDirection } = field;
-    // If the writer has moved on, attach at the end and leave their selection alone.
+    // Images chosen together stay together, in order. Otherwise, if the writer has
+    // moved on, attach at the end and leave their selection alone.
+    const placed = previous ? value.lastIndexOf(previous) : -1;
     const at =
-      value === original &&
-      selectionStart === originalStart &&
-      selectionEnd === originalEnd
-        ? selectionEnd
-        : value.length;
+      placed >= 0
+        ? placed + previous!.length
+        : value === original &&
+            selectionStart === originalStart &&
+            selectionEnd === originalEnd
+          ? selectionEnd
+          : value.length;
     const before = value.slice(0, at);
     const after = value.slice(at);
     const lead = before && !before.endsWith("\n") ? "\n" : "";
     const tail = after && !after.startsWith("\n") ? "\n" : "";
+    const added = lead + (format ? format(snippet) : snippet) + tail;
+    // Only a caret beyond the insertion moves along with its text.
+    const shift = (caret: number) =>
+      caret > at ? caret + added.length : caret;
     writeText(
-      before + lead + (format ? format(snippet) : snippet) + tail + after,
-      selectionStart,
-      selectionEnd,
+      before + added + after,
+      shift(selectionStart),
+      shift(selectionEnd),
       selectionDirection,
     );
+    return snippet;
   }
-  async function attach(image: File) {
+  async function attach(images: File[]) {
     if (!input.current || !upload) return;
-    const epoch = uploadEpoch.current;
-    const uploadId = ++uploadSerial.current;
-    const controller = new AbortController();
-    pendingUploads.current.set(uploadId, controller);
-    setUploads((items) => [...items, { id: uploadId, name: image.name }]);
+    const batch = images.map((image) => ({
+      id: ++uploadSerial.current,
+      name: image.name,
+      image,
+      controller: new AbortController(),
+    }));
+    for (const { id, controller } of batch)
+      pendingUploads.current.set(id, controller);
+    setUploads((items) => [...items, ...batch]);
     setUploadError(null);
-    try {
-      await insertAttachment(image, controller.signal);
-    } catch (error) {
-      if (epoch === uploadEpoch.current && pendingUploads.current.has(uploadId))
-        setUploadError(
-          error instanceof Error
-            ? error.message
-            : t("editor.could_not_attach_the_image_try_again"),
+    let previous: string | undefined;
+    for (const { id, name, image, controller } of batch) {
+      // A new draft or a cancelled upload is no longer pending.
+      if (!pendingUploads.current.has(id)) continue;
+      try {
+        previous = await insertAttachment(
+          image,
+          controller.signal,
+          undefined,
+          previous,
         );
-    } finally {
-      pendingUploads.current.delete(uploadId);
-      setUploads((items) => items.filter((item) => item.id !== uploadId));
+      } catch (error) {
+        if (pendingUploads.current.has(id)) {
+          const message =
+            error instanceof Error
+              ? error.message
+              : t("editor.could_not_attach_the_image_try_again");
+          setUploadError(batch.length > 1 ? `${name}: ${message}` : message);
+        }
+      } finally {
+        pendingUploads.current.delete(id);
+        setUploads((items) => items.filter((item) => item.id !== id));
+      }
     }
   }
   const writingButton = writingScope && (
@@ -451,7 +512,7 @@ export function Editor({
     if (before.text !== next.text) {
       setUndo({ before, after: next.text });
       setDismissed(true);
-      writeText(next.text, next.start, next.end, next.direction);
+      editText(next.text, next.start, next.end, next.direction);
     }
     closePanel();
   }
@@ -574,10 +635,11 @@ export function Editor({
               ref={file}
               hidden
               type="file"
-              accept="image/png,image/jpeg,image/gif,image/webp"
+              multiple
+              accept={imageTypes.join()}
               onChange={(e) => {
-                const value = e.target.files?.[0];
-                if (value) void attach(value);
+                const images = [...(e.target.files ?? [])];
+                if (images.length) void attach(images);
                 e.currentTarget.value = "";
               }}
             />
@@ -638,8 +700,34 @@ export function Editor({
             const nextCaret = e.target.selectionStart;
             setBody(e.target.value);
             setCaret(nextCaret);
+            if (inserting.current) return;
             setDismissed(false);
             setSelected(0);
+          }}
+          // The slash menu stays: its own controls take the focus.
+          onBlur={() => {
+            if (open) setDismissed(true);
+          }}
+          onPaste={(e) => {
+            const { files, types } = e.clipboardData;
+            // Office apps add a picture of the text they copy: that is a text paste.
+            if (types.includes("text/plain") && types.includes("text/html"))
+              return;
+            const images = upload ? imagesIn(files) : [];
+            if (!images.length) return;
+            e.preventDefault();
+            void attach(images);
+          }}
+          onDragOver={(e) => {
+            // Without this the browser opens the file instead of handing it over.
+            if (upload && e.dataTransfer.types.includes("Files"))
+              e.preventDefault();
+          }}
+          onDrop={(e) => {
+            const images = upload ? imagesIn(e.dataTransfer.files) : [];
+            if (!images.length) return;
+            e.preventDefault();
+            void attach(images);
           }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -716,7 +804,7 @@ export function Editor({
             onClick={() => {
               if (input.current?.value !== undo.after) return;
               closePanel();
-              writeText(
+              editText(
                 undo.before.text,
                 undo.before.start,
                 undo.before.end,
@@ -743,7 +831,7 @@ export function Editor({
           <Templates
             body={body}
             editor={input}
-            write={writeText}
+            write={editText}
             epoch={draftEpoch}
             selection={body.slice(caret, end)}
             close={closePanel}
@@ -836,6 +924,7 @@ export function Editor({
           query={slash}
           onChoose={(choice) => {
             setDismissed(true);
+            setUploadError(null);
             // The typed "/query" was only the way to the menu; it leaves with it.
             const start = body.lastIndexOf("\n", caret - 1) + 1;
             place(body.slice(0, start) + body.slice(caret), start);

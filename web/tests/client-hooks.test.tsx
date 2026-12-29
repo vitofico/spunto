@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../src/lib/api";
+import { ApiError } from "../src/lib/errors";
 import {
   currentSession,
   queryClient,
@@ -434,4 +435,36 @@ it("autosaves an existing note after idle and on leaving", async () => {
     2,
     expect.any(String),
   );
+});
+it("asks for changes again, without its cursor, after the server refused it", async () => {
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    value: "visible",
+  });
+  const changes = vi
+    .spyOn(api, "changes")
+    .mockResolvedValueOnce({ cursor: "old.4", plugins_rev: 2, changed: false })
+    .mockRejectedValueOnce(new ApiError(422, "validation_failed"))
+    .mockImplementation(() => new Promise(() => {}));
+  function Watcher() {
+    useLiveChanges(true);
+    return null;
+  }
+  await act(async () => {
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <Harness>
+          <Watcher />
+        </Harness>
+      </QueryClientProvider>,
+    );
+  });
+  expect(changes.mock.calls.map(([cursor]) => cursor)).toEqual([
+    undefined,
+    "old.4",
+  ]);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30000);
+  });
+  expect(changes.mock.calls[2].slice(0, 2)).toEqual([undefined, 2]);
 });

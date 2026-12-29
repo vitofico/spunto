@@ -479,6 +479,51 @@ it("shows readable ages on server status, and keeps the page when a refresh fail
   expect(screen.getByRole("button", { name: "Refresh status" })).toBeTruthy();
 });
 
+it("says why background jobs failed and lets the owner retry them", async () => {
+  const jobs = (plugin_id: string) => ({
+    plugin_id,
+    runnable_count: 0,
+    scheduled_count: 0,
+    running_count: 0,
+    dead_count: 2,
+    oldest_runnable_at: null,
+    oldest_runnable_age_seconds: null,
+    last_success_at: null,
+    next_retry_at: null,
+    last_error: "ai_output_truncated",
+  });
+  const status = vi.spyOn(api, "status").mockResolvedValue({
+    ...fixtureStatus,
+    plugins: [
+      {
+        id: "tasks",
+        switch: "on",
+        state: "failed",
+        last_run_at: null,
+        last_error: "plugin_circuit_open",
+      },
+    ],
+    job_progress: [jobs("core"), jobs("tasks")],
+  });
+  const retry = vi
+    .spyOn(api, "retryJobs")
+    .mockRejectedValueOnce(new Error("Server away"))
+    .mockResolvedValue({ queued: 2 });
+  wrap(<StatusPage />);
+  expect(
+    await screen.findAllByText("Latest failure: ai_output_truncated"),
+  ).toHaveLength(2);
+  // The failed plugin starts its jobs again from its own page.
+  const button = screen.getByRole("button", { name: "Retry failed jobs" });
+  fireEvent.click(button);
+  expect(await screen.findByText("Server away")).toBeTruthy();
+  expect(status).toHaveBeenCalledTimes(1);
+  fireEvent.click(button);
+  await waitFor(() => expect(status).toHaveBeenCalledTimes(2));
+  expect(retry.mock.calls.map(([id]) => id)).toEqual(["core", "core"]);
+  expect(screen.queryByText("Server away")).toBeNull();
+});
+
 it("counts note references and hides an empty wrapped live panel", async () => {
   const related: Plugin = {
     ...ask,

@@ -136,6 +136,7 @@ The command prints the token once. Store it in the agent's secret configuration 
 | `POST /labels/rename`, `POST /labels/remove` | Rewrite recognized inline labels; owner session required |
 | `GET /export` | Markdown ZIP export with metadata; owner session or authorized PAT, never a device token |
 | `GET /status` | Operational counts, database/backup state and active credentials; owner session or status token only |
+| `POST /jobs/{id}/retry` | Queue the failed background jobs of one plugin, or of `core`, again; space owner session only. Returns `{"queued": n}` |
 | `GET /meta` | Public version, public URL, setup state, encryption flag and sync epoch |
 
 On direct and shared edits, send a UUID `Idempotency-Key` header. Retry the same target, body and version with that key if the response is lost. A repeated conflict points to the original copy while access remains valid. Use a new key for changed text. A stale `expected_version` on restore or a flag update returns 409. Reload and review the current revision before retrying.

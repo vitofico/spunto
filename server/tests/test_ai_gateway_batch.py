@@ -55,7 +55,7 @@ async def test_worker_claims_32_notes_one_lease_and_batches_remaining(store, pro
         await gateway.close()
 
 
-async def test_invalid_later_chunk_batch_writes_no_note_chunks(store, profile):
+async def test_invalid_note_writes_no_chunks_and_costs_the_others_nothing(store, profile):
     long = "\n\n".join("paragraph " + str(i) + " " + "word " * 110 for i in range(5))
     notes = [
         await make_note(store, long),
@@ -63,16 +63,21 @@ async def test_invalid_later_chunk_batch_writes_no_note_chunks(store, profile):
     ]
     fake = FakeProvider()
     gateway, index, host = await services(store, profile, fake)
-    fake.modes.extend(["valid", "wrong_types"])
+    # The shared batch fails, then the long note fails again on its own.
+    fake.modes.extend(["valid", "wrong_types", "wrong_types"])
     try:
         job = await host._claim()
         await host._run(job)
-        assert await count(store, "chunk") == 0
-        assert await count(store, "embedding_note") == 0
         async with store.read() as conn:
-            rows = await conn.execute_fetchall("SELECT status,attempts,lease_until FROM job")
-        assert len(rows) == len(notes)
-        assert all(tuple(row) == ("dead", 1, None) for row in rows)
+            rows = await conn.execute_fetchall(
+                "SELECT note_id,status,attempts,lease_until FROM job"
+            )
+            stored = await conn.execute_fetchall(
+                "SELECT count(*) FROM chunk WHERE note_id=?", (notes[0]["id"],)
+            )
+        assert [tuple(row) for row in rows] == [(notes[0]["id"], "dead", 1, None)]
+        assert stored[0][0] == 0
+        assert await count(store, "embedding_note") == 31
         assert len(fake.requests[0]["body"]["input"]) == 32
         assert 1 <= len(fake.requests[1]["body"]["input"]) <= 32
     finally:

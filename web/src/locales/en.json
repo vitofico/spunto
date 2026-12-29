@@ -1666,6 +1666,8 @@
     "jobs.last_success": "Last successful completion: {date}",
     "jobs.never": "Not recorded",
     "jobs.next_retry": "Next attempt: {date}",
+    "jobs.last_failure": "Latest failure: {code}",
+    "jobs.retry_failed": "Retry failed jobs",
     "collections.repair_intro": "Review introduction before removing source",
     "collections.repair_help": "This introduction cites {title}. Review all its claims, remove those that depend on this source, and keep only supported prose. The original remains until you save the collection.",
     "collections.replacement_intro": "Reviewed introduction",

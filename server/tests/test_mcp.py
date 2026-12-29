@@ -464,6 +464,11 @@ async def test_invalid_and_unexpected_errors_do_not_leak_payloads(
         result, _ = await call(endpoint, token, "create_note", args)
         assert result["isError"] is True
     sentinel = "private-note-text-and-provider-key-sentinel"
+    result, error = await call(
+        endpoint, token, "search_notes", {"query": "x", "limit": 500, "from": sentinel}
+    )
+    assert result["isError"] and "limit: " in error and "less than or equal to 25" in error
+    assert "from: " in error and sentinel not in error
 
     async def failed_search(self, **kwargs):
         raise RuntimeError(sentinel)
@@ -472,7 +477,12 @@ async def test_invalid_and_unexpected_errors_do_not_leak_payloads(
     result, error = await call(endpoint, token, "search_notes", {"query": sentinel})
     assert result["isError"] is True and sentinel not in error
     assert sentinel not in caplog.text and token not in caplog.text
-    assert "mcp_tool_failed" in caplog.text
+    assert "mcp_tool_failed tool=search_notes" in caplog.text
+    assert "error=RuntimeError sqlstate=-" in caplog.text
+    monkeypatch.setattr(Notes, "list", failed_search)
+    response = await rpc(endpoint, token, "resources/list")
+    assert "error" in response.json() and sentinel not in response.text + caplog.text
+    assert "mcp_resource_failed operation=list error=RuntimeError sqlstate=-" in caplog.text
 
 
 async def test_resource_pages_include_all_pinned_notes_with_bounded_answers(server, endpoint):

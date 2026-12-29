@@ -1,6 +1,6 @@
 import { localizeCatalog } from "../lib/localizePlugins";
 import { getLanguage, t, useLanguage } from "../lib/i18n";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { api } from "../lib/api";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
@@ -38,6 +38,10 @@ export function StatusPage() {
     queryFn: api.catalog,
     select: (data) => localizeCatalog(data),
   });
+  const retry = useMutation({
+    mutationFn: api.retryJobs,
+    onSuccess: () => query.refetch(),
+  });
   const plugin = (id: string) => catalog.data?.plugins.find((p) => p.id === id);
   const name = (id: string) => plugin(id)?.name ?? humanize(id);
   const data = query.data;
@@ -60,6 +64,9 @@ export function StatusPage() {
   const backup = data?.backup;
   const jobs = data?.jobs;
   const plugins = data?.plugins;
+  // A paused plugin starts its failed jobs again when it is switched on.
+  const canRetry = (id: string) =>
+    id === "core" || plugins?.some((p) => p.id === id && p.state === "enabled");
   return (
     <div className={styles.status}>
       <h1>{t("aisettings.server_status")}</h1>
@@ -203,6 +210,22 @@ export function StatusPage() {
                     date: formatWhen(item.next_retry_at),
                   })}
                 </p>
+              )}
+              {item.last_error && (
+                <p>{t("jobs.last_failure", { code: item.last_error })}</p>
+              )}
+              {item.dead_count > 0 && canRetry(item.plugin_id) && (
+                <button
+                  aria-disabled={retry.isPending}
+                  onClick={() => {
+                    if (!retry.isPending) retry.mutate(item.plugin_id);
+                  }}
+                >
+                  {t("jobs.retry_failed")}
+                </button>
+              )}
+              {retry.variables === item.plugin_id && (
+                <ErrorLine error={retry.error} />
               )}
             </section>
           ))}

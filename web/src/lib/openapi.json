@@ -1041,6 +1041,17 @@
             "title": "Dead Count",
             "type": "integer"
           },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
           "last_success_at": {
             "anyOf": [
               {
@@ -2313,6 +2324,19 @@
           "status"
         ],
         "title": "Result",
+        "type": "object"
+      },
+      "RetriedJobs": {
+        "properties": {
+          "queued": {
+            "title": "Queued",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "queued"
+        ],
+        "title": "RetriedJobs",
         "type": "object"
       },
       "ReviewedEdit": {
@@ -3680,6 +3704,49 @@
         "summary": "Export",
         "tags": [
           "Notes"
+        ]
+      }
+    },
+    "/api/v1/jobs/{plugin_id}/retry": {
+      "post": {
+        "description": "Queue the failed background jobs of one plugin, or of the core, once more.",
+        "operationId": "retry_jobs_api_v1_jobs__plugin_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "title": "Plugin Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetriedJobs"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry Jobs",
+        "tags": [
+          "Plugins"
         ]
       }
     },

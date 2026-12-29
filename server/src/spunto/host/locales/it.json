@@ -453,5 +453,12 @@
   "Phrase or title": "Frase o titolo",
   "More matches": "Altri risultati",
   "Link {n}": "Collega {n}",
-  "No unlinked mentions found.": "Nessuna menzione senza collegamento."
+  "No unlinked mentions found.": "Nessuna menzione senza collegamento.",
+  "This command supports notes up to {maximum} characters.": "Questo comando funziona con note fino a {maximum} caratteri.",
+  "This context pack is too long. Shorten its text or remove a source.": "La raccolta è troppo lunga. Accorcia il testo o rimuovi una fonte.",
+  "That note is already selected.": "Questa nota è già selezionata.",
+  "You can select at most {maximum} notes. Remove one first.": "Puoi selezionare al massimo {maximum} note. Prima rimuovine una.",
+  "This desk is too long. Shorten your reflection or remove a connection.": "Il tavolo è troppo lungo. Accorcia la riflessione o rimuovi un collegamento.",
+  "You can save at most {maximum} connections. Remove one first.": "Puoi salvare al massimo {maximum} collegamenti. Prima rimuovine uno.",
+  "Use a review date in YYYY-MM-DD format.": "Scrivi la data di revisione nel formato AAAA-MM-GG."
 }

@@ -572,11 +572,10 @@ async def answer_question(ctx, question, current, *, notes_only=False, check_req
     except VectorUnavailable:
         unavailable = True
     except AIError as exc:
-        if exc.code not in {
-            "ai_provider_unreachable",
-            "ai_provider_timeout",
+        if exc.category != "provider" and exc.code not in {
             "ai_profile_paused",
-        } and not (exc.category == "provider" and exc.status is not None and exc.status >= 500):
+            "ai_capability_unbound",
+        }:
             raise
         unavailable = True
     except ContextError as exc:

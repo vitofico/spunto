@@ -25,12 +25,19 @@ def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
-async def eligible(ctx, note_id, *, maximum=MAX_SINGLE):
+async def eligible(ctx, note_id, *, maximum=MAX_SINGLE, background=False):
+    """Background work skips a note that is too long; a command tells the user why."""
     note = await ctx.notes.get(note_id)
     if not note or note["machine"] or note["private"]:
         return None
     if len(note["body"]) > maximum:
-        raise ValueError(f"This command supports notes up to {maximum} characters.")
+        if background:
+            return None
+        raise Problem(
+            422,
+            "note_too_long",
+            tr("This command supports notes up to {maximum} characters.", maximum=maximum),
+        )
     return note
 
 

@@ -190,6 +190,10 @@ async def test_hosted_note_acceptance_checks_roles_and_preserves_provenance(host
     review = {"note_id": draft["id"], "base_version": draft["version"]}
     denied = await client.post(command, headers=editor, json=review)
     assert denied.status_code == 403 and denied.json()["code"] == "owner_required"
+    retry = "/api/v1/jobs/core/retry"
+    denied = await client.post(retry, headers=editor)
+    assert denied.status_code == 403 and denied.json()["code"] == "owner_required"
+    assert (await client.post(retry, headers=owner)).json() == {"queued": 0}
     receipt = await client.post(command, headers=owner, json=review)
     assert receipt.status_code == 200 and receipt.json()["text"] == "Note accepted"
     view = "/api/v1/notes?view=agent-inbox/reviewed"

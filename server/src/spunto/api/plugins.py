@@ -722,6 +722,21 @@ class CaptureReviewBody(BaseModel):
     action: Literal["skip", "retry"]
 
 
+class RetriedJobs(BaseModel):
+    queued: int
+
+
+@router.post("/jobs/{plugin_id}/retry", response_model=RetriedJobs)
+async def retry_jobs(
+    plugin_id: str, session: SessionDep, services: ServicesDep, principal: PrincipalDep
+):
+    """Queue the failed background jobs of one plugin, or of the core, once more."""
+    if principal.workspace_role != "owner":
+        raise Problem(403, "owner_required", tr("Only the space owner can manage this setting."))
+    host = _host(services, None if plugin_id == "core" else plugin_id)
+    return {"queued": await _call(host.retry_dead_jobs(plugin_id))}
+
+
 @router.get("/plugins/{plugin_id}/operations")
 async def plugin_operations(
     plugin_id: str, session: SessionDep, services: ServicesDep, principal: PrincipalDep

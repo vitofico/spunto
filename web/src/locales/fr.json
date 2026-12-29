@@ -1666,6 +1666,8 @@
     "jobs.last_success": "Dernière exécution réussie : {date}",
     "jobs.never": "Non enregistré",
     "jobs.next_retry": "Prochaine tentative : {date}",
+    "jobs.last_failure": "Dernier échec : {code}",
+    "jobs.retry_failed": "Relancer les tâches en échec",
     "collections.repair_intro": "Vérifier l’introduction avant de retirer la source",
     "collections.repair_help": "Cette introduction cite {title}. Vérifiez ses affirmations, retirez celles qui dépendent de cette source et conservez le texte étayé. L’original reste jusqu’à l’enregistrement de la collection.",
     "collections.replacement_intro": "Introduction vérifiée",

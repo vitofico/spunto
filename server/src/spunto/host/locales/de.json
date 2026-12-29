@@ -453,5 +453,12 @@
   "Phrase or title": "Ausdruck oder Titel",
   "More matches": "Weitere Treffer",
   "Link {n}": "{n} verknüpfen",
-  "No unlinked mentions found.": "Keine unverknüpften Erwähnungen gefunden."
+  "No unlinked mentions found.": "Keine unverknüpften Erwähnungen gefunden.",
+  "This command supports notes up to {maximum} characters.": "Dieser Befehl unterstützt Notizen mit bis zu {maximum} Zeichen.",
+  "This context pack is too long. Shorten its text or remove a source.": "Das Kontextpaket ist zu lang. Kürze den Text oder entferne eine Quelle.",
+  "That note is already selected.": "Diese Notiz ist bereits ausgewählt.",
+  "You can select at most {maximum} notes. Remove one first.": "Du kannst höchstens {maximum} Notizen auswählen. Entferne zuerst eine.",
+  "This desk is too long. Shorten your reflection or remove a connection.": "Der Denkraum ist zu lang. Kürze deine Reflexion oder entferne eine Verbindung.",
+  "You can save at most {maximum} connections. Remove one first.": "Du kannst höchstens {maximum} Verbindungen speichern. Entferne zuerst eine.",
+  "Use a review date in YYYY-MM-DD format.": "Gib das Überprüfungsdatum im Format JJJJ-MM-TT ein."
 }

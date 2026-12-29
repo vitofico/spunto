@@ -488,3 +488,15 @@ async def test_snapshot_decision_handoff_requires_journal_and_explicit_confirmat
         saved = await notes.get(result["ids"][0])
         assert saved["private"] and seed["note_id"] in saved["body"]
     assert len(await records.list("decisions")) == 1
+
+
+async def test_source_limits_say_what_to_change(host):
+    notes = [await Notes(host.store, OWNER).create(f"Synthetic source {i}") for i in range(11)]
+    desk_id = await create(host)
+    await add(host, desk_id, notes[0])
+    with pytest.raises(Problem, match="already selected"):
+        await add(host, desk_id, notes[0])
+    for note in notes[1:10]:
+        await add(host, desk_id, note)
+    with pytest.raises(Problem, match="at most 10 notes"):
+        await add(host, desk_id, notes[10])

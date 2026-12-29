@@ -600,6 +600,51 @@ def test_duration_ogg_wav_and_bounded_untrusted_page():
     assert len(bounded("😀" * 20000).encode()) == 12000
 
 
+def test_page_title_ignores_later_titles_and_icon_names():
+    icon = b"<svg><title>Menu icon</title></svg>"
+    assert page_details(b"<title>Real title</title>" + icon)[0] == "Real title"
+    assert page_details(icon + b"<title>Real title</title><title>Other</title>")[0] == "Real title"
+    assert page_details(icon + b"<p>Text</p>") == ("", "Text", 1)
+
+
+@pytest.mark.parametrize(
+    ("encoding", "content_type", "head"),
+    [
+        ("iso-8859-1", 'text/html; charset="ISO-8859-1"', ""),
+        ("cp1252", "text/html", '<meta charset="windows-1252">'),
+        (
+            "shift_jis",
+            "text/html",
+            '<meta http-equiv="Content-Type" content="text/html; charset=Shift_JIS">',
+        ),
+        ("utf-8", "text/html; charset=utf-8", '<meta charset="windows-1252">'),
+        ("utf-8", "text/html; charset=no-such-set", ""),
+        ("utf-8", "text/html; charset=punycode", ""),
+        ("utf-8", "text/html", '<meta charset="utf-16">'),
+        ("utf-8", "text/html", ""),
+    ],
+)
+def test_page_is_read_in_its_declared_character_set(encoding, content_type, head):
+    words = "日本語 テキスト" if encoding == "shift_jis" else "Perché no caffè"
+    page = f"{head}<title>{words}</title><p>{words}</p>".encode(encoding)
+    assert page_details(page, content_type)[:2] == (words, words)
+
+
+async def test_enrichment_uses_the_character_set_of_the_response(capture):
+    host, _, http, notes = capture
+    http.responses = [
+        FetchResponse(
+            200,
+            httpx.Headers({"content-type": "text/html; charset=ISO-8859-1"}),
+            "<title>Perché no</title>".encode("iso-8859-1"),
+        )
+    ]
+    note = await notes.create("https://example.org/article")
+    await link_enrichment.enrich(ctx(host, IDS[0], note), note["id"], note["version"])
+    panel = (await notes.get(note["id"]))["annotations"]
+    assert "Perché no" in json.dumps(panel, ensure_ascii=False)
+
+
 @pytest.mark.parametrize(
     ("data", "seconds"),
     [pytest.param(data, seconds, id=name) for name, (data, seconds) in ogg_cases().items()],

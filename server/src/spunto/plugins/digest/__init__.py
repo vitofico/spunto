@@ -24,9 +24,29 @@ class Digest(Output):
         return self
 
 
-async def make(ctx):
-    key = "digest:" + week_key(ctx)
+async def make(ctx, *, scheduled=False):
+    key = request_id = "digest:" + week_key(ctx)
+    manual = key + ":manual"
+    excluded = [label_key(x) for x in ctx.settings.get("leave_out", [])]
+
+    def included(notes):
+        return [
+            n
+            for n in notes
+            if not any(
+                label_key(path) == x or label_key(path).startswith(x + "/")
+                for path in n["labels"]
+                for x in excluded
+            )
+        ]
+
+    started = ctx.clock()
     prior = await ctx.storage.kv.get(key)
+    if prior and scheduled and (made_at := await ctx.storage.kv.get(manual)):
+        # A digest the owner asked for early must not replace the full weekly one.
+        page = await ctx.notes.query(created_after=made_at, limit=500)
+        if included(page["notes"]):
+            prior, request_id = None, key + ":scheduled"
     if prior:
         note = await ctx.notes.get(prior)
         return (
@@ -34,7 +54,6 @@ async def make(ctx):
             if note
             else text(tr("This week's digest is unavailable."))
         )
-    excluded = [label_key(x) for x in ctx.settings.get("leave_out", [])]
     balanced = ctx.settings.get("selection", "newest") == "balanced_days"
     if balanced:
         midnight = datetime.fromtimestamp(ctx.clock() / 1000, UTC).replace(
@@ -48,17 +67,7 @@ async def make(ctx):
                 created_after=end - 86_400_000, created_before=end, limit=70
             )
             scanned += len(page["notes"])
-            groups.append(
-                [
-                    n
-                    for n in page["notes"]
-                    if not any(
-                        label_key(path) == key or label_key(path).startswith(key + "/")
-                        for path in n["labels"]
-                        for key in excluded
-                    )
-                ]
-            )
+            groups.append(included(page["notes"]))
         notes = []
         for index in range(70):
             for group in groups:
@@ -73,15 +82,7 @@ async def make(ctx):
         while len(notes) < 50 and scanned < 500:
             page = await ctx.notes.query(created_within_days=7, limit=50, cursor=cursor)
             scanned += len(page["notes"])
-            notes.extend(
-                n
-                for n in page["notes"]
-                if not any(
-                    label_key(path) == x or label_key(path).startswith(x + "/")
-                    for path in n["labels"]
-                    for x in excluded
-                )
-            )
+            notes.extend(included(page["notes"]))
             cursor = page["next_cursor"]
             if cursor is None:
                 break
@@ -116,14 +117,19 @@ async def make(ctx):
             "bounded to 50 notes and 50,000 characters."
         )
     )
-    note = await write_machine(ctx, answer.body + coverage, answer.citations, sources, key)
-    await ctx.storage.kv.set(key, note["id"])
+    note = await write_machine(ctx, answer.body + coverage, answer.citations, sources, request_id)
+    if scheduled:
+        await ctx.storage.kv.set(key, note["id"])
+        await ctx.storage.kv.delete(manual)
+    else:
+        await ctx.storage.kv.set(manual, started)
+        await ctx.storage.kv.set(key, note["id"])
     return {"type": "notes", "ids": [note["id"]]}
 
 
 @plugin.schedule("weekly")
 async def weekly(ctx: Ctx):
-    return await make(ctx)
+    return await make(ctx, scheduled=True)
 
 
 @plugin.command("digest")

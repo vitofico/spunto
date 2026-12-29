@@ -52,7 +52,14 @@ async def test_question_uses_ask_vectors_independently_of_search_extension(
 
 @pytest.mark.parametrize(
     "failure",
-    [VectorUnavailable(), AIError("provider", "ai_provider_timeout")],
+    [
+        VectorUnavailable(),
+        AIError("provider", "ai_provider_timeout"),
+        AIError("provider", "ai_provider_http_error", status=429),
+        AIError("provider", "ai_provider_http_error", status=401),
+        AIError("provider", "ai_provider_http_error", status=404),
+        AIError("unavailable", "ai_capability_unbound"),
+    ],
 )
 async def test_conversational_keyword_fallback_can_still_answer(ai_host, monkeypatch, failure):
     host, provider = ai_host

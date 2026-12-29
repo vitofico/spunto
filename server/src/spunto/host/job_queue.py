@@ -7,6 +7,7 @@ This module owns only database transitions; it never schedules a second worker.
 import uuid
 
 LEASE_SECONDS = 300
+RENEW_SECONDS = 120
 
 
 async def recover_expired(conn, now):
@@ -25,6 +26,16 @@ async def recover_expired(conn, now):
         "WHERE status='running' AND (lease_until IS NULL OR lease_until<=?)",
         (now,),
     )
+
+
+async def renew(store, receipts, now):
+    """Extend the leases this process still holds; a retired receipt matches no row."""
+    async with store.write() as conn:
+        for job_id, receipt in list(receipts.items()):
+            await conn.execute(
+                "UPDATE job SET lease_until=? WHERE id=? AND run_receipt=? AND status='running'",
+                (now + LEASE_SECONDS * 1000, job_id, receipt),
+            )
 
 
 async def claim(store, allowed, now, batch_size):

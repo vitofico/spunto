@@ -110,7 +110,8 @@ async def enrich(ctx: Ctx, note_id: str, note_version: int | None = None):
             if str(exc) != "capture_source_changed":
                 raise
             return text(tr("The source note changed; no page was fetched."))
-        media = response.headers.get("content-type", "text/html").split(";")[0].lower()
+        content_type = response.headers.get("content-type", "text/html")
+        media = content_type.split(";")[0].lower()
         if not 200 <= response.status_code < 300 or media not in {
             "text/html",
             "text/plain",
@@ -119,7 +120,7 @@ async def enrich(ctx: Ctx, note_id: str, note_version: int | None = None):
             return text(tr("The source page did not return usable details."))
         if not await current(ctx, note):
             return text(tr("The note changed."))
-        title, page, words = await ctx.to_thread(page_details, response.body)
+        title, page, words = await ctx.to_thread(page_details, response.body, content_type)
         receipt = {
             "url": url,
             "title": title,

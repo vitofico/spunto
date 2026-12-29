@@ -314,7 +314,7 @@ async def test_search_browse_choose_remove_and_source_version_conflict(pack_host
         await add(pack_host, pack_id, 1, note)
     added = await add(pack_host, pack_id, 1, changed)
     assert added["revision"] == 2
-    with pytest.raises(ValueError, match="already selected"):
+    with pytest.raises(Problem, match="already selected"):
         await add(pack_host, pack_id, 2, changed)
     await packs.sources(ctx(pack_host), pack_id, 2, remove=note["id"])
     assert (await packs.get_pack(ctx(pack_host), pack_id))["sources"] == []
@@ -559,7 +559,7 @@ async def test_input_source_and_output_budgets_reject_without_truncation(pack_ho
     pack_id, _ = await create(pack_host)
     for index in range(10):
         await add(pack_host, pack_id, index + 1, await core(pack_host, f"Source {index}"))
-    with pytest.raises(ValueError, match="at most ten"):
+    with pytest.raises(Problem, match="at most 10 notes"):
         await add(pack_host, pack_id, 11, await core(pack_host, "Eleventh"))
     with pytest.raises(ValueError):
         await packs.sources(ctx(pack_host), pack_id, 11, query="x" * 201)

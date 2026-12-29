@@ -76,11 +76,11 @@ def review_date(value):
     value = clean(value, 10, optional=True)
     if value:
         try:
-            parsed = date.fromisoformat(value)
+            valid = date.fromisoformat(value).isoformat() == value
         except ValueError:
-            raise ValueError("Use a review date in YYYY-MM-DD format.") from None
-        if parsed.isoformat() != value:
-            raise ValueError("Use a review date in YYYY-MM-DD format.")
+            valid = False
+        if not valid:
+            raise Problem(422, "review_date_invalid", tr("Use a review date in YYYY-MM-DD format."))
     return value
 
 

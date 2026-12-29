@@ -1666,6 +1666,8 @@
     "jobs.last_success": "Zuletzt erfolgreich abgeschlossen: {date}",
     "jobs.never": "Nicht erfasst",
     "jobs.next_retry": "Nächster Versuch: {date}",
+    "jobs.last_failure": "Letzter Fehler: {code}",
+    "jobs.retry_failed": "Fehlgeschlagene Aufträge wiederholen",
     "collections.repair_intro": "Einleitung vor dem Entfernen der Quelle prüfen",
     "collections.repair_help": "Diese Einleitung zitiert {title}. Prüfe alle Aussagen, entferne davon abhängige und behalte nur belegten Text. Das Original bleibt bis zum Speichern der Sammlung erhalten.",
     "collections.replacement_intro": "Geprüfte Einleitung",

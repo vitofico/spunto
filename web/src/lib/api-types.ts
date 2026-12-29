@@ -390,6 +390,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/jobs/{plugin_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Jobs
+         * @description Queue the failed background jobs of one plugin, or of the core, once more.
+         */
+        post: operations["retry_jobs_api_v1_jobs__plugin_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/labels": {
         parameters: {
             query?: never;
@@ -1576,6 +1596,8 @@ export interface components {
         JobProgress: {
             /** Dead Count */
             dead_count: number;
+            /** Last Error */
+            last_error?: string | null;
             /** Last Success At */
             last_success_at: string | null;
             /** Next Retry At */
@@ -1975,6 +1997,11 @@ export interface components {
             status: "applied" | "merged" | "conflict" | "duplicate" | "rejected";
             /** Version */
             version?: number | null;
+        };
+        /** RetriedJobs */
+        RetriedJobs: {
+            /** Queued */
+            queued: number;
         };
         /** ReviewedEdit */
         ReviewedEdit: {
@@ -2864,6 +2891,37 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_jobs_api_v1_jobs__plugin_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plugin_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetriedJobs"];
+                };
             };
             /** @description Validation Error */
             422: {

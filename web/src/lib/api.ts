@@ -649,6 +649,10 @@ export const api = {
       body: { password },
     }),
   status: () => request<ServerStatus>("/api/v1/status"),
+  retryJobs: (id: string) =>
+    request<{ queued: number }>(`/api/v1/jobs/${segment(id)}/retry`, {
+      method: "POST",
+    }),
   exportNotes: async (signal?: AbortSignal, excludePrivate = false) => {
     const generation = requestGeneration();
     const response = await fetch(

@@ -1666,6 +1666,8 @@
     "jobs.last_success": "Ultimo completamento riuscito: {date}",
     "jobs.never": "Non registrato",
     "jobs.next_retry": "Prossimo tentativo: {date}",
+    "jobs.last_failure": "Ultimo errore: {code}",
+    "jobs.retry_failed": "Riprova i lavori falliti",
     "collections.repair_intro": "Rivedi l’introduzione prima di rimuovere la fonte",
     "collections.repair_help": "Questa introduzione cita {title}. Controlla tutte le affermazioni, rimuovi quelle basate su questa fonte e mantieni solo il testo supportato. L’originale resta fino al salvataggio della raccolta.",
     "collections.replacement_intro": "Introduzione rivista",

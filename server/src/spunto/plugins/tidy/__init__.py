@@ -26,7 +26,7 @@ class Tidy(Output):
 
 @plugin.on("note.saved")
 async def saved(ctx: Ctx, note_id: str, note_version: int | None = None):
-    note = await eligible(ctx, note_id)
+    note = await eligible(ctx, note_id, background=True)
     if note and note["source"].get("ref") == "dictation":
         await ctx.enqueue(
             "tidy",
@@ -38,7 +38,7 @@ async def saved(ctx: Ctx, note_id: str, note_version: int | None = None):
 
 @plugin.job("tidy")
 async def automatic(ctx: Ctx, note_id: str, note_version: int):
-    note = await eligible(ctx, note_id)
+    note = await eligible(ctx, note_id, background=True)
     if note and note["version"] == note_version:
         return await tidy(ctx, note_id)
 

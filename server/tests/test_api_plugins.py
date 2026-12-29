@@ -548,3 +548,35 @@ async def test_catalog_includes_valid_uncategorized_and_unavailable_plugins(
     entries = result.json()["plugins"]
     assert entries[0]["category"] == entries[1]["category"] == "data"
     assert entries[1]["name"] == "Unavailable operator plugin"
+
+
+@pytest.mark.anyio
+async def test_owner_retries_dead_core_jobs(plugin_server):
+    client, host = plugin_server.client, plugin_server.services.host
+    path, runs = "/api/v1/jobs/core/retry", []
+    assert (await client.post(path, headers=ORIGIN)).status_code == 401
+    await setup(plugin_server)
+    assert (await client.post(path)).status_code == 403
+    assert (await client.post("/api/v1/jobs/absent/retry", headers=ORIGIN)).status_code == 404
+
+    async def recovered():
+        runs.append(True)
+
+    host.register_core("synthetic", recovered)
+    now = host.clock()
+    async with host.store.write() as conn:
+        await conn.execute(
+            "INSERT INTO job(plugin_id,kind,args,priority,status,attempts,last_error,"
+            "run_after,created_at,updated_at) "
+            "VALUES('core','synthetic','{}',0,'dead',5,'ai_provider_timeout',?,?,?)",
+            (now + 1_800_000, now, now),
+        )
+    before = (await client.get("/api/v1/status")).json()["job_progress"]
+    assert next(j for j in before if j["plugin_id"] == "core")["last_error"] == (
+        "ai_provider_timeout"
+    )
+    response = await client.post(path, headers=ORIGIN)
+    assert response.status_code == 200 and response.json() == {"queued": 1}
+    async with asyncio.timeout(3):
+        while not runs:  # noqa: ASYNC110
+            await asyncio.sleep(0.005)

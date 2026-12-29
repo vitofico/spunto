@@ -398,6 +398,41 @@ describe("the note page", () => {
     );
     await waitFor(() => expect(remove).toHaveBeenCalledWith(note.id));
   });
+  it("compares older versions only when they come near the screen", async () => {
+    const seen: (() => void)[] = [];
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(private notify: (entries: object[]) => void) {}
+        observe() {
+          seen.push(() => this.notify([{ isIntersecting: true }]));
+        }
+        disconnect() {}
+      },
+    );
+    const note = fixture({ body: "text 40", version: 40 });
+    vi.spyOn(api, "note").mockResolvedValue(note);
+    vi.mocked(api.history).mockResolvedValue(
+      Array.from({ length: 40 }, (_, i) => ({
+        version: 40 - i,
+        body: `text ${40 - i}`,
+        changed_at: "2026-10-19T12:00:00Z",
+      })) as Revision[],
+    );
+    render(<NotePage id={note.id} />, { wrapper: Wrapper });
+    fireEvent.click(
+      await screen.findByText("Revision history", { selector: "summary" }),
+    );
+    await screen.findByText(/Current version/);
+    const items = document.querySelectorAll(".history-item");
+    const compared = () => document.querySelectorAll(".note-diff").length;
+    expect(items).toHaveLength(40);
+    expect(compared()).toBe(3);
+    act(() => seen[0]!());
+    expect(compared()).toBe(4);
+    expect(items[3]!.querySelector("del")!.textContent).toContain("text 36");
+    vi.unstubAllGlobals();
+  });
   it("offers Restore only on older versions and shows what each changed (WW-30)", async () => {
     const note = fixture({ body: "new", version: 2 });
     vi.spyOn(api, "note").mockResolvedValue(note);

@@ -121,6 +121,10 @@ article.card:global(.entry) > :global(.more:not([data-open]) .icon-button) {
   min-height: 44px;
   padding-block: var(--s-8);
 }
+/* About the height of a short comparison, so few of them mount at once. */
+.pendingDiff {
+  min-height: 120px;
+}
 .version {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

@@ -19,7 +19,20 @@ import {
 import { api } from "../src/lib/api";
 import { queryClient, startSSO, useAuth, useOwner } from "../src/lib/query";
 import type { Note } from "../src/lib/types";
+import Search from "../src/pages/Search";
 import Timeline from "../src/pages/Timeline";
+
+const searchBodies = vi.hoisted(() => vi.fn());
+vi.mock("../src/features/SearchResultBody", async (original) => {
+  const { SearchResultBody } =
+    await original<typeof import("../src/features/SearchResultBody")>();
+  return {
+    SearchResultBody: (props: Parameters<typeof SearchResultBody>[0]) => {
+      searchBodies();
+      return SearchResultBody(props);
+    },
+  };
+});
 
 function note(overrides: Partial<Note> = {}): Note {
   return {
@@ -284,4 +297,30 @@ it("subscribes to the plugin manifest only for machine attribution", () => {
   expect(manifest.getObserversCount()).toBe(1);
   rerender(<Provenance note={note()} />);
   expect(manifest.getObserversCount()).toBe(0);
+});
+
+it("leaves the found notes alone while the next search is typed", async () => {
+  window.history.replaceState(null, "", "/search?q=saved");
+  vi.spyOn(api, "manifest").mockResolvedValue({
+    ui: 1,
+    plugins_rev: 1,
+    plugins: [],
+  });
+  vi.spyOn(api, "search").mockResolvedValue({
+    hits: [note(), note({ id: "note-2", title: "Another saved note" })],
+    next_cursor: null,
+    semantic: "off",
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <Search />
+    </QueryClientProvider>,
+  );
+  await screen.findByRole("link", { name: "Another saved note" });
+  searchBodies.mockClear();
+  const field = screen.getByRole("searchbox");
+  for (const value of ["saved n", "saved no"])
+    fireEvent.change(field, { target: { value } });
+  expect((field as HTMLInputElement).value).toBe("saved no");
+  expect(searchBodies).not.toHaveBeenCalled();
 });

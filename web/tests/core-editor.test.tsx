@@ -25,6 +25,17 @@ import {
   toggleRenderedCheckbox,
 } from "../src/components/core/NoteCard";
 import type { Note } from "../src/lib";
+const highlighted = vi.hoisted(() => vi.fn());
+vi.mock("../src/lib/text", async (original) => {
+  const text = await original<typeof import("../src/lib/text")>();
+  return {
+    ...text,
+    labelTokens: (body: string) => {
+      highlighted(body);
+      return text.labelTokens(body);
+    },
+  };
+});
 describe("label autocomplete caret handling", () => {
   it("completes the active nested label and leaves later text untouched", () => {
     expect(activeLabel("Thought #project/spu later", 20)).toBe("project/spu");
@@ -106,6 +117,21 @@ const field = () =>
 const text = () => screen.getByTestId("body").textContent;
 
 describe("editing at the caret (WW-02, WW-21, CA-34, WV-41)", () => {
+  it("highlights the text again when it changes, not when the caret moves", () => {
+    const body = "Long note #idea with `code`";
+    render(<Controlled initial={body} />, { wrapper: Wrapper });
+    highlighted.mockClear();
+    for (const at of [3, 12, 0]) {
+      field().setSelectionRange(at, at);
+      fireEvent.select(field());
+    }
+    expect(highlighted).not.toHaveBeenCalledWith(body);
+    fireEvent.change(field(), { target: { value: body + "!" } });
+    expect(highlighted).toHaveBeenCalledWith(body + "!");
+    expect(document.querySelector(".highlight")!.textContent).toBe(
+      body + "!\n",
+    );
+  });
   it("opens with the caret where the reader clicked, or at the end", () => {
     render(<Controlled initial={"Title\nmore"} caret={3} />, {
       wrapper: Wrapper,

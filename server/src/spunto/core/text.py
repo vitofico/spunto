@@ -8,6 +8,10 @@ from dataclasses import dataclass
 
 from markdown_it import MarkdownIt
 
+# Parsing keeps its state in the tokens and env of each call, so both are shared.
+_COMMONMARK = MarkdownIt("commonmark", {"html": False})
+_TASKS = MarkdownIt()
+
 
 @dataclass(frozen=True)
 class Label:
@@ -51,8 +55,7 @@ def _code_mask(body: str) -> bytearray:
     # Block parsing handles quote and list containers as well as root fences.
     offsets = [0, *(m.end() for m in re.finditer(r"\r\n?|\n", body)), len(body)]
     blocks = []
-    parser = MarkdownIt("commonmark", {"html": False})
-    parser.block.parse(body.replace("\r\n", "\n").replace("\r", "\n"), parser, {}, blocks)
+    _COMMONMARK.block.parse(body.replace("\r\n", "\n").replace("\r", "\n"), _COMMONMARK, {}, blocks)
     for token in blocks:
         if token.type in {"fence", "code_block"} and token.map:
             start, end = (offsets[i] for i in token.map)
@@ -320,7 +323,7 @@ def task_counts(body: str) -> tuple[int, int]:
     if not has_task_marker(body):
         return 0, 0
     opened, total = 0, 0
-    for token in MarkdownIt().parse(body):
+    for token in _TASKS.parse(body):
         if token.type != "inline":
             continue
         protected = _code_mask(token.content)

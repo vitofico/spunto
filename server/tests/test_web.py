@@ -332,6 +332,47 @@ async def test_checkbox_offsets_are_utf16_and_code_is_protected(prefix):
     assert "<input" not in raw
 
 
+async def test_unchanged_notes_are_rendered_once_across_list_refreshes(server, monkeypatch):
+    from spunto.core import render
+
+    await setup(server)
+    await note(server, "Unchanged #sample\n- [ ] Task")
+    edited = await note(server, "Before")
+    parsed = []
+    original = render._MARKDOWN.parse
+    monkeypatch.setattr(
+        render._MARKDOWN, "parse", lambda body, env: parsed.append(body) or original(body, env)
+    )
+    render._render_cached.cache_clear()
+
+    async def bodies():
+        page = (await server.client.get("/api/v1/notes", params={"render": "html"})).json()
+        return {item["id"]: item["html"] for item in page["notes"]}
+
+    first = await bodies()
+    assert await bodies() == first and len(parsed) == 2
+    changed = await server.client.patch(
+        f"/api/v1/notes/{edited['id']}",
+        json={"body": "After"},
+        headers={**ORIGIN, "If-Match": '"1"'},
+    )
+    assert changed.status_code == 200, changed.text
+    second = await bodies()
+    assert second[edited["id"]] == "<p>After</p>\n" and parsed[2:] == ["After"]
+    long = "word " * 5_000
+    render_markdown(long)
+    assert render._render_cached.cache_info().currsize == 3
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["![a\n[x] b](/a/x.png)", '[a](https://example.org "t\n[x] b")'],
+)
+async def test_task_text_in_image_descriptions_and_link_titles_stays_as_typed(body):
+    html = render_markdown(body)
+    assert "\n[x] b" in html and "\ue000" not in html
+
+
 async def test_labels_link_inline_without_touching_code_escapes_images_or_existing_links():
     body = (
         "A #Work/deep and #caffè. #123 \\#escaped `#code`\n\n"

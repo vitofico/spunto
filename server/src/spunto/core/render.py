@@ -3,6 +3,7 @@
 import re
 import uuid
 from bisect import bisect_right
+from functools import lru_cache
 from html import escape
 from urllib.parse import quote
 
@@ -110,7 +111,11 @@ def _taskify(tokens, env, body):
             if offset < 0:
                 continue
             source = line_offsets[line_no] + offset + within
-            env["spunto_tasks"][index] = {"offset": utf16[source], "checked": match[1] != " "}
+            env["spunto_tasks"][index] = {
+                "offset": utf16[source],
+                "checked": match[1] != " ",
+                "source": match[0].strip(),
+            }
             edits.append((at - 1, at + 2, nonce + "t" + str(index) + "\ue001"))
             index += 1
         if edits:
@@ -168,9 +173,26 @@ _CLEANER = _cleaner()
 
 
 def render_markdown(body: str) -> str:
+    """The result depends only on the body, so callers add anything about the reader later."""
+    # List refreshes render mostly unchanged notes. Long ones would hold too much memory.
+    return _render_cached(body) if len(body) <= 8_000 else _render(body)
+
+
+def _render(body: str) -> str:
     env = {}
     tokens = _MARKDOWN.parse(body, env)
     # The source pass also resolves labels and note links, so skip it only when none can occur.
     if "#" in body or "note" in body or has_task_marker(body):
         _taskify(tokens, env, body)
-    return _CLEANER.clean(_MARKDOWN.renderer.render(tokens, _MARKDOWN.options, env))
+    html = _MARKDOWN.renderer.render(tokens, _MARKDOWN.options, env)
+    if (nonce := env.get("spunto_nonce")) and nonce in html:
+        # Image descriptions and link titles cannot hold a checkbox: show what was typed.
+        html = re.sub(
+            re.escape(nonce) + r"t(\d+)\uE001",
+            lambda match: env["spunto_tasks"][int(match[1])]["source"],
+            html,
+        )
+    return _CLEANER.clean(html)
+
+
+_render_cached = lru_cache(maxsize=512)(_render)

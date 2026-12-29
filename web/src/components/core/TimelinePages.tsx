@@ -9,7 +9,12 @@ import {
 } from "react";
 import { t, useLanguage } from "../../lib/i18n";
 import type { Note } from "../../lib/types";
-import { ExpandedPreviews, groupedNotes, NoteCard } from "./NoteCard";
+import {
+  ExpandedPreviews,
+  groupedNotes,
+  notesByDay,
+  NoteCard,
+} from "./NoteCard";
 
 const TaskRows = lazy(() => import("../../features/TaskRows"));
 const size = 50;
@@ -56,7 +61,10 @@ function Page({
   const ref = useRef<HTMLDivElement>(null);
   const language = useLanguage();
   const day = new Date().toDateString();
-  const groups = useMemo(() => groupedNotes(items), [items, language, day]);
+  const groups = useMemo(
+    () => (tasks ? [] : groupedNotes(items)),
+    [items, language, day, tasks],
+  );
   useLayoutEffect(() => {
     const el = ref.current!;
     const measure = () => {
@@ -105,7 +113,7 @@ export function TimelinePages({
   loading: boolean;
   fetchNext: () => Promise<unknown>;
 }) {
-  const language = useLanguage();
+  useLanguage();
   const [position] = useState<Position>(
     () =>
       positions.get(notes[0]) ?? {
@@ -122,14 +130,12 @@ export function TimelinePages({
   const sentinel = useRef<HTMLDivElement>(null);
   const focusAfter = useRef<string | null>(null);
   const pages = useMemo(() => {
-    const grouped = tasks
-      ? notes
-      : groupedNotes(notes).flatMap((group) => group.notes);
+    const grouped = tasks ? notes : notesByDay(notes).flat();
     return Array.from(
       { length: Math.ceil(grouped.length / size) },
       (_, index) => grouped.slice(index * size, (index + 1) * size),
     );
-  }, [notes, language, tasks]);
+  }, [notes, tasks]);
   const center = Math.max(0, Math.min(current, pages.length - 1));
   const visible = manual
     ? new Set([center])

@@ -10,7 +10,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.*
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.theficos.spunto.plugins.dictation.AudioFocus
@@ -20,7 +19,6 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
-import java.security.MessageDigest
 import io.theficos.spunto.core.design.SpuntoSpacing
 
 private const val RECORDING_CACHE_LIMIT=40_000_000L

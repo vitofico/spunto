@@ -10,7 +10,6 @@ class TranscriptBuffer(initial: String, selectionStart: Int, selectionEnd: Int =
     private var partial = ""
     val text: String get() = if(received) join(prefix, join(committed, partial), suffix) else original
     val caret: Int? get() = if(received) join(prefix,join(committed,partial)).length else null
-    val settled: String get() = if(received) join(prefix, committed, suffix) else original
     val hasCapture: Boolean get() = received && (committed.isNotBlank() || partial.isNotBlank())
     val hasPartial: Boolean get() = partial.isNotBlank()
     val partialSpan: IntRange? get() { if(partial.isEmpty()) return null;val before=join(prefix,committed);val start=before.length+(if(before.isEmpty() || before.last().isWhitespace() || partial.first() in ".,!?;:") 0 else 1);return start until start+partial.length }

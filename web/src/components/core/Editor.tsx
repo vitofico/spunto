@@ -5,20 +5,60 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
+  type ComponentProps,
 } from "react";
 import { api, useLabels, useOwner, useWorkspaceRole } from "../../lib";
 import { codeMask, labelTokens, labelKey, fold } from "../../lib/text";
 import { formatShortcut } from "../../lib/platform";
 import { Icon } from "./Icon";
 import { useLabelPopup } from "./useLabelPopup";
-import { SlashCommands } from "../../features/Slots";
 import type { WritingScope } from "./WritingTray";
 
 import { formatLines } from "./formatLines";
 import type { EditorSnapshot } from "./draftWritingRanges";
+
+type SlashMenu = typeof import("../../features/Slots").SlashCommands;
+const loadSlots = () => import("../../features/Slots");
+function SlashCommands(props: ComponentProps<SlashMenu>) {
+  useLanguage();
+  const [Menu, setMenu] = useState<SlashMenu | null>();
+  useEffect(() => {
+    if (Menu !== undefined) return;
+    let active = true;
+    void loadSlots().then(
+      (module) => {
+        if (active) setMenu(() => module.SlashCommands);
+      },
+      () => {
+        if (active) setMenu(null);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [Menu]);
+  if (Menu) return <Menu {...props} />;
+  if (Menu === undefined) return <p role="status">{t("app.opening")}</p>;
+  return (
+    <p role="alert">
+      {t("app.something_didn_t_load")}{" "}
+      <button
+        type="button"
+        className="button"
+        onClick={() => {
+          props.owner?.editor.current?.focus();
+          setMenu(undefined);
+        }}
+      >
+        {t("app.try_again")}
+      </button>
+    </p>
+  );
+}
 
 const ImageGeneration = lazy(() => import("../../features/ImageGeneration"));
 const FormatPanel = lazy(() => import("./FormatPanel"));
@@ -197,24 +237,31 @@ export function Editor({
   const [dismissed, setDismissed] = useState(true);
   const labels = useLabels();
   const prefix = dismissed ? null : activeLabel(body, caret);
-  const folded = prefix === null ? null : fold(prefix);
-  const known = (labels.data?.labels ?? []).filter(
-    (l) => folded !== null && fold(l.path).startsWith(folded),
-  );
-  const options = [
-    ...known.slice(0, 6).map((l) => ({ path: l.path, fresh: false })),
-    ...(prefix &&
-    labelTokens("#" + prefix)[0]?.end === prefix.length + 1 &&
-    !known.some((l) => labelKey(l.path) === labelKey(prefix))
-      ? [{ path: prefix, fresh: true }]
-      : []),
-  ];
+  const options = useMemo(() => {
+    const matches: { path: string; fresh: boolean }[] = [];
+    if (prefix === null) return matches;
+    const folded = fold(prefix);
+    const key = labelKey(prefix);
+    let fresh =
+      !!prefix && labelTokens("#" + prefix)[0]?.end === prefix.length + 1;
+    for (const { path } of labels.data?.labels ?? []) {
+      if (!fold(path).startsWith(folded)) continue;
+      if (fresh && labelKey(path) === key) fresh = false;
+      if (matches.length < 6) matches.push({ path, fresh: false });
+      // An exact match beyond the visible choices still rules out "New label".
+      if (matches.length === 6 && !fresh) break;
+    }
+    if (fresh) matches.push({ path: prefix, fresh: true });
+    return matches;
+  }, [prefix, labels.data]);
   const open = prefix !== null && options.length > 0;
   const active = Math.min(selected, options.length - 1);
   useLabelPopup(input, listId, open, caret, active, body);
-  const slash = /^\/([^\n]*)$/.exec(
-    body.slice(0, caret).split("\n").at(-1) ?? "",
-  )?.[1];
+  const lineStart = body.lastIndexOf("\n", caret - 1) + 1;
+  const slash =
+    lineStart < caret && body[lineStart] === "/"
+      ? body.slice(lineStart + 1, caret)
+      : undefined;
   // The composer gives each capture away at once, so only a note editor ever shows "Saving…".
   const saving = note && busy;
   useLayoutEffect(() => {
@@ -573,6 +620,8 @@ export function Editor({
         </pre>
         <textarea
           ref={input}
+          // Fetch the slash menu before "/" can be typed, so its keys work at once.
+          onFocus={() => void loadSlots().catch(() => {})}
           rows={compact ? 1 : undefined}
           id={id}
           aria-label={note ? t("editor.edit_note") : t("app.new_note")}

@@ -190,7 +190,7 @@ def test_render_respects_source_positions_and_internal_note_links():
     assert "/l/work" in render_markdown("> #work")
     assert 'data-checkbox-offset="7"' in render_markdown("a\u2028b\n- [ ] do")
     target = "0192aaaa-aaaa-7aaa-aaaa-aaaaaaaaaaaa"
-    assert f'href="/n/{target}"' in render_markdown(f"[x](note://{target})")
+    assert f'href="/n/{target}"' in render_markdown(f"[see](note://{target})")
 
 
 def test_clean_merge_respects_a_deleted_terminator():
@@ -198,3 +198,21 @@ def test_clean_merge_respects_a_deleted_terminator():
 
     assert merge("a\nb\n", "A\nb\n", "a\nb") == "A\nb"
     assert merge("a\nb\n", "a\nb", "A\nb\n") == "A\nb"
+
+
+def test_task_counts_and_rendering_agree_across_consecutive_notes():
+    from spunto.core.render import render_markdown
+    from spunto.core.text import task_counts
+
+    for body, counts in [
+        ("- [ ] open\n- [x] closed\n- [X] closed", (1, 3)),
+        ("[link](https://example.org) #label", (0, 0)),
+        ("~~~\n- [ ] code #hidden\n~~~\n\n- [X] done", (0, 1)),
+        ("Plain text " * 1000, (0, 0)),
+        (">#work without a checkbox", (0, 0)),
+    ]:
+        assert task_counts(body) == counts
+        html = render_markdown(body)
+        assert html.count("<input ") == counts[1]
+        assert html.count('checked=""') == counts[1] - counts[0]
+        assert 'href="/l/hidden"' not in html

@@ -7,6 +7,9 @@ import java.util.UUID
 class ConformanceTest {
  @get:org.junit.Rule val timeout = org.junit.rules.Timeout(10, java.util.concurrent.TimeUnit.MINUTES)
  private fun vectors(name: String) = Json.parseToJsonElement(File(System.getProperty("spunto.fixtures"),"$name.json").readText()).jsonArray
+ @Test fun bodyHashUsesLowercaseUtf8Sha256() {
+  assertEquals("aa584cc64e111a9be3ea1f73efa4aac012c3e7081da45e2eb3d2b886e5a940cb", Note("id","Café 🎯").bodyHash)
+ }
  @Test fun sharedFold() { vectors("fold").forEach { val v=it.jsonObject; assertEquals(v.getValue("folded").jsonPrimitive.content,fold(v.getValue("text").jsonPrimitive.content)) } }
  @Test fun sharedTitles() { vectors("titles").forEach { val v=it.jsonObject; assertEquals(v.getValue("title").jsonPrimitive.content,titleOf(v.getValue("body").jsonPrimitive.content,v["limit"]?.jsonPrimitive?.int?:120)) } }
  @Test fun sharedLabels() { vectors("labels").forEach { val v=it.jsonObject; val actual=labels(v.getValue("body").jsonPrimitive.content); assertEquals(v.getValue("paths").jsonArray.map { it.jsonPrimitive.content },actual.map { it.path }); assertEquals(v.getValue("keys").jsonArray.map { it.jsonPrimitive.content },actual.map { it.key }) } }

@@ -1,5 +1,6 @@
 package io.theficos.spunto.data.local
 
+import io.theficos.spunto.core.model.Note
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlinx.coroutines.CancellationException
@@ -21,9 +22,8 @@ class SearchRankingTest {
     }
 
     private fun row(id: String, updated: Long, bytes: ByteArray = info()) = RankedNote(
-        NoteEntity(
+        Note(
             id = id, body = "Synthetic scoring body", title = "Synthetic scoring title",
-            foldedTitle = "synthetic scoring title", foldedBody = "synthetic scoring body",
             createdAt = 1, updatedAt = updated,
         ), bytes,
     )
@@ -83,7 +83,7 @@ class SearchRankingTest {
         val original = rows.toList()
         val originalBytes = rows.map { it.info.copyOf() }
         var evaluations = 0
-        var result: List<NoteEntity>? = null
+        var result: List<Note>? = null
         try {
             assertThrows(CancellationException::class.java) {
                 result = rankSearchRows(rows, { job.ensureActive() }, { bytes ->
@@ -104,7 +104,7 @@ class SearchRankingTest {
     @Test fun cancellationAfterLastSingletonScoreCannotEscape() {
         val job = Job()
         var evaluations = 0
-        var result: List<NoteEntity>? = null
+        var result: List<Note>? = null
         try {
             assertThrows(CancellationException::class.java) {
                 result = rankSearchRows(listOf(row("singleton", 100)), { job.ensureActive() }, { bytes ->

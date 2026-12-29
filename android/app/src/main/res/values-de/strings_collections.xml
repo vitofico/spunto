@@ -10,7 +10,6 @@
     <string name="collections_draft">Entwurf</string>
     <string name="collections_source_count">Quellen: %1$d</string>
     <string name="collections_more">Mehr Sammlungen</string>
-    <string name="collections_details">Sammlungsdetails</string>
     <string name="collections_name">Name der Sammlung</string>
     <string name="collections_goal">Woran arbeitest du?</string>
     <string name="collections_brief">Einführung (optional)</string>
@@ -54,12 +53,10 @@
     <string name="collections_delete">Sammlung löschen</string>
     <string name="collections_confirm_delete">Diese Sammlung löschen? Ihre Notizen bleiben in deiner Bibliothek.</string>
     <string name="collections_save_snapshot">Private Notizkopie speichern</string>
-    <string name="collections_manual">Notizen manuell wählen</string>
     <string name="collections_delta">Hinzugefügte Vorschläge: %1$d. Entfernte: %2$d.</string>
     <string name="plugin_note_assist_name">Notizassistenz</string>
     <string name="plugin_note_assist_description">Finde auf Anfrage passende Passagen und Entwürfe für Sammlungen und Entscheidungen.</string>
     <string name="collections_assist_goal">Wonach soll das Modell suchen?</string>
-    <string name="collections_intro_source">Diese Notiz belegt die Einführung. Leere die Einführung, um sie zu entfernen.</string>
     <string name="collections_edit">Sammlung bearbeiten</string>
     <string name="collections_discussion">Besprechen</string>
     <string name="collections_recent_search">Nach Änderungen suchen</string>

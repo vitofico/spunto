@@ -14,6 +14,7 @@ import {
   dayLabel,
   groupedNotes,
   NoteBody,
+  Provenance,
 } from "../src/components/core/NoteCard";
 import { api } from "../src/lib/api";
 import { queryClient, startSSO, useAuth, useOwner } from "../src/lib/query";
@@ -145,7 +146,17 @@ it("keeps saved cards and day groups unchanged while composing, then updates on 
   queryClient.setQueryData(["meta"], { setup_pending: false });
   queryClient.setQueryData(["session"], session);
   queryClient.setQueryData(["manifest"], { plugins: [] });
-  queryClient.setQueryData(["labels"], { labels: [] });
+  const readLabel = vi.fn(() => "project/example");
+  queryClient.setQueryData(["labels"], {
+    labels: [
+      {
+        get path() {
+          return readLabel();
+        },
+        count: 1,
+      },
+    ],
+  });
   vi.spyOn(api, "meta").mockResolvedValue({ setup_pending: false } as never);
   vi.spyOn(api, "session").mockResolvedValue(session);
   const saved = note();
@@ -173,8 +184,11 @@ it("keeps saved cards and day groups unchanged while composing, then updates on 
     sanitize.mock.calls.length,
   ];
   expect(before.every((count) => count > 0)).toBe(true);
+  expect(formatDay).toHaveBeenCalledOnce();
+  readLabel.mockClear();
   for (let index = 1; index <= 20; index++)
     fireEvent.change(editor, { target: { value: "draft ".repeat(index) } });
+  expect(readLabel).not.toHaveBeenCalled();
   expect((editor as HTMLTextAreaElement).value).toBe("draft ".repeat(20));
   expect([
     formatDay.mock.calls.length,
@@ -243,4 +257,31 @@ it("keeps a removed label chip off when an earlier capture finishes", async () =
     await first;
   });
   expect(chip()).toBeNull();
+});
+
+it("subscribes to the plugin manifest only for machine attribution", () => {
+  queryClient.setQueryData(["manifest"], {
+    plugins: [{ id: "digest", name: "Weekly digest" }],
+  });
+  const manifest = queryClient
+    .getQueryCache()
+    .find({ queryKey: ["manifest"] })!;
+  const { rerender } = render(<Provenance note={note()} />, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    ),
+  });
+  expect(manifest.getObserversCount()).toBe(0);
+  rerender(
+    <Provenance
+      note={note({
+        machine: true,
+        source: { ref: "digest" } as Note["source"],
+      })}
+    />,
+  );
+  expect(screen.getByText(/Weekly digest/)).toBeTruthy();
+  expect(manifest.getObserversCount()).toBe(1);
+  rerender(<Provenance note={note()} />);
+  expect(manifest.getObserversCount()).toBe(0);
 });

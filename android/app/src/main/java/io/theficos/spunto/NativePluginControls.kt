@@ -25,9 +25,6 @@ import io.theficos.spunto.core.design.SpuntoSpacing
 import io.theficos.spunto.core.design.SpuntoColors
 import io.theficos.spunto.core.design.monoFont
 import kotlinx.serialization.json.*
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 @Composable internal fun PluginHeading(text:String) {
  Text(text,style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.onSurface,modifier=Modifier.semantics {heading()})}

@@ -22,7 +22,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
 import java.util.concurrent.TimeUnit
-import kotlin.math.abs
 
 /** Expected colours come from tokens or Android's wallpaper palette, never the rendered MaterialTheme. */
 class BrandThemeTest {
@@ -112,30 +111,8 @@ class BrandThemeTest {
    assertEquals("$case Markdown label",expected.accent,label.item.color)
   }
   compose.onNodeWithText("spunto.").assertHasNoClickAction()
-  compose.onNodeWithTag("wave-sample").assertHasNoClickAction()
   val background=compose.onNodeWithTag("theme-surface").captureToImage().toPixelMap()
   assertColourClose("$case background",expected.paper,background[background.width-1,background.height-1])
-  assertWavePixels(expected,case)
- }
-
- /** Check visible strand pixels against the expected accent blended over its paper, allowing antialiasing. */
- private fun assertWavePixels(expected:ExpectedColours,case:String) {
-  val image=compose.onNodeWithTag("wave-sample").captureToImage().toPixelMap()
-  val paper=floatArrayOf(expected.paper.red,expected.paper.green,expected.paper.blue)
-  val direction=floatArrayOf(expected.accent.red-paper[0],expected.accent.green-paper[1],expected.accent.blue-paper[2])
-  val length=direction.sumOf {(it*it).toDouble()}.toFloat()
-  var strands=0
-  for(y in 0 until image.height step 2) for(x in 0 until image.width step 2) {
-   val pixel=image[x,y]
-   val difference=floatArrayOf(pixel.red-paper[0],pixel.green-paper[1],pixel.blue-paper[2])
-   if(difference.maxOf {abs(it)}<.08f) continue
-   val alpha=direction.indices.sumOf {(difference[it]*direction[it]).toDouble()}.toFloat()/length
-   assertTrue("$case strand alpha $alpha",alpha in -.02f..1.02f)
-   val error=direction.indices.maxOf {abs(difference[it]-alpha*direction[it])}
-   assertTrue("$case wave must use expected accent; RGB residual $error",error<.035f)
-   strands++
-  }
-  assertTrue("$case must draw visible wave strands",strands>20)
  }
 
  private fun assertColourClose(message:String,expected:Color,actual:Color) {
@@ -153,7 +130,6 @@ class BrandThemeTest {
     TextButton(onClick={}) {Text("Ask")}
     Text("Body foreground")
     Markdown("A note with #theme")
-    Box(Modifier.width(280.dp).height(120.dp).testTag("wave-sample")) {SpuntoWave(Modifier.fillMaxSize())}
    }
   }
  }

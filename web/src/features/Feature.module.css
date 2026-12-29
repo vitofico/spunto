@@ -1030,13 +1030,6 @@
   .themeName {
     padding: var(--s-12) var(--s-8);
   }
-  .swatches {
-    gap: var(--s-2);
-  }
-  .swatches span {
-    flex: 1 1 0;
-    max-width: 22px;
-  }
   .diff {
     grid-template-columns: 1fr;
   }

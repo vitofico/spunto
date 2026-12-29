@@ -18,7 +18,7 @@ internal fun syncSummary(resources:Resources,status:SyncStatus,pending:Int,conne
 }
 /** "qwen3.5 · ollama.home.arpa · on your network", plus what to fix when its last check failed. */
 internal fun aiCardSummary(resources:Resources,card:AiCapabilityCard)=listOf(card.model,card.destination).filter {it.isNotBlank()}.joinToString(" · ")+if(card.healthy==false) resources.getString(R.string.settings_needs_attention ,card.detail) else ""
-internal data class AiCapabilityCard(val capability:String,val title:String,val model:String,val destination:String,val state:String,val detail:String,val healthy:Boolean?)
+internal data class AiCapabilityCard(val title:String,val model:String,val destination:String,val state:String,val detail:String,val healthy:Boolean?)
 internal fun aiCapabilityCards(resources:Resources,ai:JsonObject):List<AiCapabilityCard> {
  val profiles=(ai["profiles"] as? JsonArray).orEmpty().mapNotNull {it as? JsonObject}
  val bindings=ai["bindings"] as? JsonObject ?: JsonObject(emptyMap())
@@ -49,7 +49,7 @@ internal fun aiCapabilityCards(resources:Resources,ai:JsonObject):List<AiCapabil
    ok==true -> R.string.settings_your_server_can_reach_this_model
    else -> R.string.settings_run_a_check_from_the_web_app
   })
-  AiCapabilityCard(cap,title,model.ifBlank {resources.getString(R.string.settings_no_model_selected)},
+  AiCapabilityCard(title,model.ifBlank {resources.getString(R.string.settings_no_model_selected)},
    provider?.let {"$it · $locality"}.orEmpty(),state,detail,ok)
  }
 }

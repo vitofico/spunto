@@ -186,7 +186,6 @@ class SpuntoViewModel internal constructor(application:Application,val container
  }
  fun synchronize()=task { val result=container.sync.sync(); if(result==SyncStatus.NeedsSignIn) reauthenticate.value=true }
  suspend fun saveLocal(body:String,id:String?=null):String { requireWorkspaceWrite();android.os.Trace.beginSection("spunto.local-save");return try { repository.save(body,id) } finally { android.os.Trace.endSection() } }
- fun save(body:String,id:String?=null,done:(String)->Unit={})=task { val noteId=saveLocal(body,id);repository.clearDraft(id?:"capture",body);done(noteId) }
  suspend fun refreshHistory(id:String):HistoryRefreshResult { val result=historyRepository.refresh(id);if(result==HistoryRefreshResult.NeedsSignIn) reauthenticate.value=true;return result }
  fun restoreHistory(id:String,revision:RevisionEntity)=task { requireWorkspaceWrite();repository.restoreHistory(id,revision) }
  fun flags(id:String,pinned:Boolean?=null,archived:Boolean?=null,trashed:Boolean?=null,privateNote:Boolean?=null)=task { requireWorkspaceWrite();repository.setFlags(id,pinned,archived,trashed,privateNote) }
@@ -237,8 +236,6 @@ class SpuntoViewModel internal constructor(application:Application,val container
    else if(valid()) throw error
   }
  }
- fun fetch(path:String)=request(path) { remote.value=if(it is JsonObject) it else buildJsonObject { put("items",it) } }
  internal fun pluginToggle(plugin:NativePluginFacts,on:Boolean,accepted:List<String>?=null,onComplete:(PluginToggleResult)->Unit={})=
   if(workspaceCanWrite.value) pluginManager.toggle(plugin.id,on,accepted,reviewToken=plugin.reviewToken.takeIf {on},onComplete=onComplete) else null
- fun draft(id:String,text:String)=task { repository.saveDraft(id,text) }
 }

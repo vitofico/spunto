@@ -9,7 +9,6 @@
     <string name="decision_no_outcomes">No outcomes recorded yet.</string>
     <string name="decision_reason_evidence">Reasons and alternatives</string>
     <string name="decision_back_to_wording">Back to wording</string>
-    <string name="decision_all">All decisions</string>
     <string name="decision_manager_unavailable">Enable Decision journal to manage your decisions.</string>
     <string name="decision_enable_assist">Set up Note assistance for suggestions from your notes</string>
     <string name="decision_assisted_draft">Decision draft</string>
@@ -25,13 +24,11 @@
     <string name="decision_review_distinct">Review as a separate decision</string>
     <string name="decision_resume_manually">Open the latest decision or resume its pending review first.</string>
     <string name="decision_search">Search decisions</string>
-    <string name="decision_status_filter">Status</string>
     <string name="decision_only_due">Due for review only</string>
     <string name="decision_first_page">Back to first page</string>
     <string name="decision_edit_original">Edit original note</string>
     <string name="decision_trash">Move decision to trash</string>
     <string name="decision_trash_explanation">Outcome notes stay in your library. Restore the decision from Trash to see its history here again.</string>
-    <string name="decision_draft">Draft from notes</string>
     <string name="decision_refresh">Try again</string>
     <string name="decision_filter_status">Status: %1$s</string>
     <string name="decision_all_status">Any status</string>

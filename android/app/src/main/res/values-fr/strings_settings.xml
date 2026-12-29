@@ -6,7 +6,6 @@
     <string name="settings_of_on">%1$d sur %2$d activées</string>
     <string name="settings_connect_your_server_to_choose_plugins">Connectez votre serveur pour choisir des extensions</string>
     <string name="settings_sync_to_load_your_plugins">Synchronisez pour charger vos extensions</string>
-    <string name="settings_server">Serveur</string>
     <string name="settings_connect_to_your_server">Connectez votre serveur</string>
     <string name="settings_sign_in_or_scan_a_pairing_code">Connectez-vous ou scannez un code d’association. Vos notes restent sur ce téléphone.</string>
     <string name="settings_this_phone_is">Ce téléphone s’appelle « %1$s »</string>
@@ -62,8 +61,6 @@
     <string name="settings_allow_on_this_phone">Autoriser sur ce téléphone</string>
     <string name="settings_audio_stays_on_this_phone_dictation_keeps">L’audio reste sur ce téléphone. La dictée ne conserve aucun enregistrement.</string>
     <string name="settings_language">Langue</string>
-    <string name="settings_italian">Italien</string>
-    <string name="settings_english">Anglais</string>
     <string name="settings_is_ready_offline">%1$s est disponible hors ligne.</string>
     <string name="settings_needs_a_one_time_download_to_work">%1$s nécessite un téléchargement initial pour fonctionner hors ligne.</string>
     <string name="settings_couldn_t_check_whether_works_offline">Impossible de vérifier si %1$s fonctionne hors ligne.</string>
@@ -96,8 +93,6 @@
     <string name="settings_text_size_3cc6e">Taille du texte</string>
     <string name="settings_a_thought_worth_keeping_in_your_own">Une pensée à conserver, avec vos propres mots.</string>
     <string name="settings_a_loose_idea">Une idée en passant</string>
-    <string name="settings_idea">#idée</string>
-    <string name="settings_later">#plus-tard</string>
     <string name="settings_colour_pack_is_unavailable">Le jeu de couleurs est indisponible.</string>
     <string name="settings_unavailable">Indisponible · %1$s</string>
     <string name="settings_that_pairing_code_isn_t_valid_scan">Ce code d’association n’est pas valide. Scannez ou collez le code depuis Réglages → Appareils dans l’application web.</string>
@@ -248,8 +243,6 @@
     <string name="settings_ai">IA</string>
     <string name="settings_change_route_in_the_web_app_owner">Modifier le routage dans l’application web · connexion du propriétaire</string>
     <string name="settings_run">Exécuter</string>
-    <string name="settings_no_commands_are_declared">Aucune commande déclarée.</string>
-    <string name="settings_command">Commande</string>
     <string name="settings_open_a_note_to_run_this_command">%1$s · Ouvrez une note pour exécuter cette commande</string>
     <string name="settings_activity">Activité</string>
     <string name="settings_no_runs_yet">Aucune exécution pour le moment</string>
@@ -299,7 +292,6 @@
     <string name="settings_transcription">Transcription</string>
     <string name="settings_note_text_to_at">%1$s : texte des notes vers %2$s sur %3$s, %4$s</string>
     <string name="settings_no_model_is_set_up">%1$s : aucun modèle configuré</string>
-    <string name="settings_fetches_the_linked_page_from_your_server">Récupère la page liée depuis votre serveur</string>
     <string name="settings_outbound_network_destinations_are_unavailable">Destinations réseau sortantes indisponibles</string>
     <string name="settings_recognition_uses_this_phone_or_its_speech">La reconnaissance utilise ce téléphone ou son fournisseur vocal, selon le réglage du téléphone</string>
     <string name="settings_stays_on_the_phone">Reste sur le téléphone</string>
@@ -359,7 +351,6 @@
     <string name="settings_everything_else_works_to_turn_it_on">Tout le reste fonctionne. Pour activer l’IA, définissez les variables SPUNTO_AI_* et redémarrez le serveur.</string>
     <string name="settings_ai_search">Recherche par IA</string>
     <string name="settings_ai_models">Modèles d’IA</string>
-    <string name="settings_choose_models_and_run_a_check_in">Choisissez les modèles et lancez une vérification dans l’application web</string>
     <string name="settings_notes_stay">Vos notes restent sur ce téléphone.</string>
     <string name="settings_sign_out_online">Ce téléphone est aussi retiré d’Appareils dans l’application web.</string>
     <string name="settings_sign_out_offline">Ce téléphone reste dans Appareils dans l’application web jusqu’à son retrait manuel.</string>

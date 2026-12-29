@@ -69,12 +69,11 @@ data class RefreshNoteEntity(@PrimaryKey val id: String)
 @Entity(tableName = "sync_log")
 data class SyncLogEntity(@PrimaryKey(autoGenerate = true) val id: Long = 0, val at: Long, val outcome: String, val reason: String?)
 
-data class RankedNote(@Embedded val note: NoteEntity, val info: ByteArray)
+data class RankedNote(@Embedded val note: Note, val info: ByteArray)
 data class SlipNoteRow(val id:String,val body:String,val createdAt:Long,val privateNote:Boolean,val archived:Boolean,val trashed:Boolean)
 @Dao
 interface SpuntoDao {
  @Query("SELECT * FROM notes ORDER BY pinned DESC, createdAt DESC") fun notes(): Flow<List<NoteEntity>>
- @Query("SELECT * FROM notes WHERE trashed=0 AND archived=0 ORDER BY pinned DESC, createdAt DESC") fun paging(): PagingSource<Int,NoteEntity>
  @RawQuery(observedEntities=[NoteEntity::class,LabelEntity::class,ViewMembershipEntity::class]) fun filteredPaging(query:SupportSQLiteQuery):PagingSource<Int,NoteEntity>
  @RawQuery(observedEntities=[NoteEntity::class,LabelEntity::class,ViewMembershipEntity::class]) suspend fun filteredNotes(query:SupportSQLiteQuery):List<NoteEntity>
  @Query("SELECT * FROM notes n WHERE n.sourceUrl=:url AND n.privateNote=0 AND n.trashed=0 AND NOT EXISTS (SELECT 1 FROM tombstones t WHERE t.id=n.id) ORDER BY n.createdAt DESC,n.id DESC")
@@ -84,14 +83,12 @@ interface SpuntoDao {
  @Query("SELECT * FROM notes WHERE id IN (:ids) AND pending=1") suspend fun pendingSearchHits(ids:List<String>):List<NoteEntity>
  @Query("SELECT COUNT(*) FROM notes") fun noteChanges():Flow<Int>
  @Query("SELECT EXISTS(SELECT 1 FROM notes)") fun noteExists():Flow<Boolean>
- @Query("SELECT * FROM notes WHERE pending=1") fun pendingNotes():Flow<List<NoteEntity>>
  @Query("SELECT * FROM notes WHERE id=:id") fun observe(id: String): Flow<NoteEntity?>
  @Query("SELECT * FROM notes WHERE conflictOf IS NOT NULL AND trashed=0 ORDER BY updatedAt DESC") fun conflicts(): Flow<List<NoteEntity>>
  @Query("SELECT id,substr(body,1,600) AS body,createdAt,privateNote,archived,trashed FROM notes WHERE id IN (:ids) AND privateNote=0 AND archived=0 AND trashed=0") fun observeSlipNotes(ids:List<String>):Flow<List<SlipNoteRow>>
  @Query("SELECT * FROM notes WHERE id IN (:ids)") fun observeAll(ids: List<String>): Flow<List<NoteEntity>>
  @Query("SELECT * FROM notes WHERE id=:id") suspend fun get(id: String): NoteEntity?
  @Query("SELECT * FROM notes") suspend fun all(): List<NoteEntity>
- @Query("SELECT n.* FROM notes n WHERE NOT EXISTS (SELECT 1 FROM tombstones t WHERE t.id=n.id)") suspend fun reconcilableNotes():List<NoteEntity>
  @Query("SELECT COALESCE(MAX(rowid),0) FROM notes") suspend fun reconcileEndRowid():Long
  @Query("SELECT n.rowid,n.id,n.bodyHash,n.updatedAt,n.serverRev,CASE WHEN n.pending=1 THEN n.pendingBaseHash ELSE n.bodyHash END AS baseHash FROM notes n WHERE n.rowid>:after AND n.rowid<=:through AND NOT EXISTS (SELECT 1 FROM tombstones t WHERE t.id=n.id) ORDER BY n.rowid LIMIT :limit") suspend fun reconcilePage(after:Long,through:Long,limit:Int=1000):List<ReconcileEntry>
  @Insert(onConflict=OnConflictStrategy.IGNORE) suspend fun putRestoreCandidates(rows:List<RestoreCandidateEntity>)
@@ -115,7 +112,8 @@ interface SpuntoDao {
  @Query("DELETE FROM history_cache WHERE noteId=:id") suspend fun clearHistoryCache(id:String)
  @Query("DELETE FROM view_memberships WHERE noteId=:id") suspend fun clearNoteMemberships(id:String)
  @Transaction suspend fun remove(id:String) { removeNoteRow(id);clearLocalHistory(id);clearCachedHistory(id);clearHistoryCache(id);clearNoteMemberships(id) }
- @Query("SELECT notes.*, matchinfo(notes_fts, 'pcnalx') AS info FROM notes JOIN notes_fts ON notes.rowid=notes_fts.rowid WHERE notes_fts MATCH :query AND notes.trashed=0") suspend fun search(query: String): List<RankedNote>
+ @Query("SELECT $SEARCH_COLUMNS, matchinfo(notes_fts, 'pcnalx') AS info FROM notes n JOIN notes_fts ON n.rowid=notes_fts.rowid WHERE notes_fts MATCH :query AND n.trashed=0") suspend fun search(query: String): List<RankedNote>
+ @RawQuery suspend fun labelSearch(query:SupportSQLiteQuery):List<Note>
  @RawQuery suspend fun rankedSearch(query:SupportSQLiteQuery):List<RankedNote>
  @Update suspend fun updateOutboxRow(op:OutboxEntity)
  @Query("UPDATE notes SET pendingBaseHash=NULL WHERE id=:id AND pendingBaseHash IS NOT NULL") suspend fun forgetPendingBase(id:String)

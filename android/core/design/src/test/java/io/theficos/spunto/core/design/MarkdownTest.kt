@@ -10,7 +10,7 @@ class MarkdownTest {
   val id="019a0000-0000-7000-8000-000000000001"
   val title="a".repeat(39)+"👋"
   val body="\\#work #work [web](HTTPS://example.org) [note](/n/$id)"
-  val links=MarkdownLinks(androidx.compose.ui.graphics.Color.Black,androidx.compose.ui.graphics.Color.Black,{},{},body=body,names=mapOf(id to title),icons=false)
+  val links=MarkdownLinks(androidx.compose.ui.graphics.Color.Black,{},{},body=body,names=mapOf(id to title),icons=false)
   val text=inline(parser.parse(body),links) {it}
   assertEquals("#work #work web $title",text.text)
   assertEquals(listOf(6,12,16),text.getLinkAnnotations(0,text.length).map {it.start}.sorted())
@@ -20,7 +20,7 @@ class MarkdownTest {
   val body="🌱 [go](https://example.org)[go](https://example.org)example"
   val paragraph=parser.parse(body).firstChild
   var caret:Int?=null
-  val links=MarkdownLinks(androidx.compose.ui.graphics.Color.Black,androidx.compose.ui.graphics.Color.Black,{},null,{caret=it},body)
+  val links=MarkdownLinks(androidx.compose.ui.graphics.Color.Black,{},null,{caret=it},body)
   val text=inline(paragraph,links) {it}
   requireNotNull(links.tap(paragraph)).invoke(text,text.text.lastIndexOf("example")+4)
   assertEquals(body.lastIndexOf("example")+4,caret)

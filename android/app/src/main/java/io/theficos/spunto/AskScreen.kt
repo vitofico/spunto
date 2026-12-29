@@ -37,7 +37,6 @@ import io.theficos.spunto.core.design.SpuntoSpacing
 
 /** A fresh question and the normal result sheet for servers without conversation commands. */
 @Composable private fun LegacyAskScreen(model:SpuntoViewModel,onNote:(String)->Unit) {
- val context=LocalContext.current
  val auth by model.auth.collectAsState()
  val epoch by model.pluginReplicaEpochState.collectAsState()
  val manifest=model.manifest.collectAsState().value

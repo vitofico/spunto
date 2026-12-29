@@ -170,7 +170,8 @@ def install(app, manager):
                 paths.append((path, workspace["id"] + ".zip"))
 
             def combine():
-                with zipfile.ZipFile(filename, "w", zipfile.ZIP_DEFLATED) as archive:
+                # The members are ZIP files: compressing them again only costs time.
+                with zipfile.ZipFile(filename, "w", zipfile.ZIP_STORED) as archive:
                     for path, name in paths:
                         archive.write(path, name)
 

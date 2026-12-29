@@ -1517,6 +1517,8 @@ async def test_export_is_scoped_and_does_not_use_legacy_sqlite(hosted):
     assert zipfile.ZipFile(io.BytesIO(account.content)).namelist()
     for answer in (exported, account):
         assert int(answer.headers["content-length"]) == len(answer.content)
+    with zipfile.ZipFile(io.BytesIO(account.content)) as archive:
+        assert {item.compress_type for item in archive.infolist()} == {zipfile.ZIP_STORED}
     with zipfile.ZipFile(io.BytesIO(exported.content)) as archive:
         text = "\n".join(archive.read(name).decode() for name in archive.namelist())
     assert "Bob export sentinel" in text and "Alice export sentinel" not in text

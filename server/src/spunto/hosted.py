@@ -211,27 +211,33 @@ class Hosted:
             account["id"],
             "owner",
         )
-        async with owner_store.write() as conn:
-            await conn.execute(
-                "INSERT OR IGNORE INTO credential "
-                "(id,kind,name,scope,private_ok,secret_hash,created_at,expires_at) "
-                "VALUES (?,'session',?,'full',1,?,?,?)",
-                (
-                    credential_id,
-                    account["display_name"],
-                    digest(token),
-                    now_ms(),
-                    now_ms() + 30 * 86_400_000,
-                ),
+
+        async def stored(conn):
+            return await conn.execute_fetchall(
+                "SELECT revoked_at,expires_at FROM credential WHERE id=?", (credential_id,)
             )
-            row = (
-                await conn.execute_fetchall(
-                    "SELECT revoked_at,expires_at FROM credential WHERE id=?",
-                    (credential_id,),
+
+        # Only the first request of a session writes; later ones must not wait
+        # behind another member's long write in the same space.
+        async with owner_store.read() as conn:
+            rows = await stored(conn)
+        if not rows:
+            async with owner_store.write() as conn:
+                await conn.execute(
+                    "INSERT OR IGNORE INTO credential "
+                    "(id,kind,name,scope,private_ok,secret_hash,created_at,expires_at) "
+                    "VALUES (?,'session',?,'full',1,?,?,?)",
+                    (
+                        credential_id,
+                        account["display_name"],
+                        digest(token),
+                        now_ms(),
+                        now_ms() + 30 * 86_400_000,
+                    ),
                 )
-            )[0]
-            if row["revoked_at"] is not None or row["expires_at"] <= now_ms():
-                raise Problem(401, "unauthenticated", "Sign in again.")
+                rows = await stored(conn)
+        if rows[0]["revoked_at"] is not None or rows[0]["expires_at"] <= now_ms():
+            raise Problem(401, "unauthenticated", "Sign in again.")
         return credential_id
 
     async def close(self):

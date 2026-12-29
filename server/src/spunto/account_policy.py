@@ -1,6 +1,8 @@
 """Generic per-account policy and counters; limits come only from the operator."""
 
+import asyncio
 import json
+import time
 from datetime import UTC, datetime
 
 from psycopg.errors import RaiseException
@@ -8,28 +10,46 @@ from psycopg.errors import RaiseException
 from spunto.api.errors import Problem
 from spunto.store.db import now_ms
 
+# Another server process may write other limits, for example during a rolling update.
+REWRITE_S = 300
+
 
 class AccountPolicy:
     def __init__(self, accounts, source):
         self.accounts, self.source = accounts, source
+        self._creators = {}
+        self._written = {}
+        self._writing = asyncio.Lock()
+
+    def _current(self, user_id, limits):
+        known, until = self._written.get(user_id, (None, 0))
+        return known == limits and time.monotonic() < until
 
     async def prepare(self, user_id):
-        limits = await self.source.resources(user_id)
-        await self.accounts.one(
-            "INSERT INTO public.spunto_account_policy VALUES (%s,%s::jsonb,%s) "
-            "ON CONFLICT(user_id) DO UPDATE SET "
-            "limits=excluded.limits,updated_at=excluded.updated_at RETURNING user_id",
-            (user_id, json.dumps(limits), now_ms()),
-        )
-        return limits
+        limits = json.dumps(await self.source.resources(user_id))
+        if not self._current(user_id, limits):
+            # One writer at a time, so the remembered limits are the last ones stored.
+            async with self._writing:
+                if not self._current(user_id, limits):
+                    self._written.pop(user_id, None)
+                    await self.accounts.one(
+                        "INSERT INTO public.spunto_account_policy VALUES (%s,%s::jsonb,%s) "
+                        "ON CONFLICT(user_id) DO UPDATE SET "
+                        "limits=excluded.limits,updated_at=excluded.updated_at RETURNING user_id",
+                        (user_id, limits, now_ms()),
+                    )
+                    self._written[user_id] = limits, time.monotonic() + REWRITE_S
+        return json.loads(limits)
 
     async def workspace(self, workspace_id):
-        row = await self.accounts.one(
-            "SELECT created_by FROM public.spunto_workspace WHERE id=%s", (workspace_id,)
-        )
-        if row:
-            return await self.prepare(row["created_by"])
-        return {}
+        if workspace_id not in self._creators:
+            row = await self.accounts.one(
+                "SELECT created_by FROM public.spunto_workspace WHERE id=%s", (workspace_id,)
+            )
+            if not row:
+                return {}
+            self._creators[workspace_id] = row["created_by"]
+        return await self.prepare(self._creators[workspace_id])
 
     async def take(self, user_id, action, amount=1, *, monthly=False):
         limits = await self.prepare(user_id)

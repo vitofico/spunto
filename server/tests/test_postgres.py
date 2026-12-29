@@ -842,6 +842,69 @@ async def test_postgres_named_insert_and_event_contract(pg):
     await assert_event_behavior(bounds[0])
 
 
+async def test_postgres_flags_keep_the_index(pg, monkeypatch):
+    from store_contract import assert_flags_keep_the_index
+
+    _, bounds, users, _, _ = pg
+    principal = Principal(users[0], "session", "Synthetic", "full", private_ok=True)
+    await assert_flags_keep_the_index(bounds[0], principal, monkeypatch)
+
+
+async def test_transaction_setup_is_one_statement_with_the_same_guarantees(pg, monkeypatch):
+    _, bounds, users, spaces, runtime = pg
+    original, sent = psycopg.AsyncConnection.execute, []
+
+    async def recorded(self, query, *args, **kwargs):
+        sent.append(query)
+        return await original(self, query, *args, **kwargs)
+
+    monkeypatch.setattr(psycopg.AsyncConnection, "execute", recorded)
+    state = (
+        "SELECT current_setting('search_path'),current_setting('spunto.workspace_id'),"
+        "current_setting('spunto.user_id'),current_setting('spunto.role'),"
+        "current_setting('transaction_isolation'),current_setting('transaction_read_only')"
+    )
+    async with bounds[0].read() as conn:
+        assert len(sent) == 2 and sent[0].startswith("SET TRANSACTION")
+        row = (await conn.execute_fetchall(state))[0]
+        assert row[0].replace(" ", "") == "pg_catalog,spunto"
+        assert tuple(row)[1:] == (spaces[0], users[0], "owner", "repeatable read", "on")
+    sent.clear()
+    async with bounds[0].write() as conn:
+        assert len(sent) == 1
+        row = (await conn.execute_fetchall(state))[0]
+        assert tuple(row)[1:] == (spaces[0], users[0], "owner", "read committed", "off")
+        # Another replica waits for this space's writer, and only for this space's.
+        async with await psycopg.AsyncConnection.connect(runtime) as other:
+            lock = "SELECT pg_try_advisory_xact_lock(hashtextextended(%s,0))"
+            free = [(await (await other.execute(lock, (s,))).fetchone())[0] for s in spaces]
+        assert free == [False, True]
+
+
+async def test_waiting_writer_sees_what_the_previous_writer_committed(pg):
+    _, _, users, spaces, runtime = pg
+    stores = [await PostgresStore.open(runtime, max_size=1) for _ in range(2)]
+    try:
+        first, second = (s.for_workspace(spaces[0], users[0], "owner") for s in stores)
+
+        async def add(store):
+            async with store.write() as conn:
+                rows = await conn.execute_fetchall("SELECT value FROM setting WHERE key='counter'")
+                await asyncio.sleep(0.05)
+                await conn.execute(
+                    "INSERT OR REPLACE INTO setting(key,value) VALUES('counter',?)",
+                    (str(int(rows[0][0]) + 1 if rows else 1),),
+                )
+
+        await asyncio.gather(*(add(store) for store in (first, second) * 4))
+        async with first.read() as conn:
+            rows = await conn.execute_fetchall("SELECT value FROM setting WHERE key='counter'")
+        assert rows[0][0] == "8"
+    finally:
+        for store in stores:
+            await store.close()
+
+
 async def test_scoped_pgvector_search_ranks_inside_labels_and_collection(pg):
     from test_vectors import Embeddings
 

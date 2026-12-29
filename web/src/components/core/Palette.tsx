@@ -70,7 +70,11 @@ export function Palette({
     { mode: "keyword", limit: 6 },
     searchReady,
   );
-  const searching = !!keyword && !result && (!searchReady || results.isPending);
+  // Offline the next search waits for the connection, and old notes would pass for its answer.
+  const searching =
+    !!keyword &&
+    !result &&
+    (!searchReady || (results.isPending && results.fetchStatus !== "paused"));
   const notes = useSettled(
     searchReady
       ? (results.data?.pages.flatMap((page) => page.hits).slice(0, 6) ?? [])

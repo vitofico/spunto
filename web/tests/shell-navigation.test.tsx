@@ -7,7 +7,11 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { navigate } from "wouter/use-browser-location";
 import { api } from "../src/lib/api";
 import { setLanguage } from "../src/lib/i18n";
@@ -39,6 +43,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  onlineManager.setOnline(true);
   vi.restoreAllMocks();
 });
 
@@ -399,5 +404,41 @@ it("the search page keeps its results until the next search answers", async () =
   fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
   await waitFor(() =>
     expect(screen.queryByRole("link", { name: "Passport" })).toBeNull(),
+  );
+});
+
+it("a first search does not count notes before it has answered", async () => {
+  const answer = holdSearches();
+  window.history.replaceState(null, "", "/search?q=pas");
+  wrap(<Search />);
+  await waitFor(() => expect(api.search).toHaveBeenCalled());
+  expect(screen.queryByText(/notes? found/)).toBeNull();
+  await answer("Passport");
+  expect(await screen.findByText("1 note found")).toBeTruthy();
+});
+
+it("offline, a new search says so instead of showing the last results", async () => {
+  holdSearches();
+  window.history.replaceState(null, "", "/search?q=pa");
+  const page = wrap(<Search />);
+  await screen.findByRole("link", { name: "Pasta" });
+  onlineManager.setOnline(false);
+  fireEvent.change(screen.getByLabelText("Search notes"), {
+    target: { value: "pas" },
+  });
+  await screen.findByText("Connect to your server to continue.");
+  expect(screen.queryByRole("link", { name: "Pasta" })).toBeNull();
+  expect(screen.queryByText(/notes? found/)).toBeNull();
+  page.unmount();
+
+  onlineManager.setOnline(true);
+  wrap(<Palette onClose={() => {}} />);
+  const input = screen.getByRole("combobox");
+  fireEvent.change(input, { target: { value: "pa" } });
+  await screen.findByRole("option", { name: /^Pasta/ });
+  onlineManager.setOnline(false);
+  fireEvent.change(input, { target: { value: "past" } });
+  await waitFor(() =>
+    expect(screen.queryByRole("option", { name: /^Pasta/ })).toBeNull(),
   );
 });

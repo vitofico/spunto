@@ -127,19 +127,21 @@ export default function SearchPage() {
   };
   const searching = enabled && shown.isPending;
   const hits = shown.data?.pages.flatMap((page) => page.hits) ?? [];
-  const all = useSettled(hits, searching);
+  // Offline the next search waits for the connection, and old results would pass for its answer.
+  const loading = searching && shown.fetchStatus !== "paused";
+  const all = useSettled(hits, loading);
   const words = terms(submitted);
   const resultCount = useSettled(
     {
       key: searchKey,
       text:
-        enabled && !shown.error
+        enabled && !shown.isPending && !shown.error
           ? t(shown.hasNextPage ? "search.found_more" : "search.found", {
               count: hits.length,
             })
           : "",
     },
-    searching,
+    loading,
   );
   return (
     <>
@@ -411,7 +413,7 @@ export default function SearchPage() {
       </p>
       <div
         className="search-results"
-        aria-busy={searching}
+        aria-busy={loading}
         onFocusCapture={holdKeyword}
         onPointerDownCapture={holdKeyword}
       >

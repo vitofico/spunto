@@ -54,7 +54,7 @@ data class EditorWrite internal constructor(val lease:EditorLease,val body:Strin
  internal fun draft()=DraftEntity(lease.draftId,body,System.currentTimeMillis(),decisionJournal?.let {Json.encodeToString(it)},privateNote,disabledDecision?.let {Json.encodeToString(it)})
 }
 
-class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private val onChange: () -> Unit = {}) {
+class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", internal val mediaDirectories:List<java.io.File> = emptyList(), private val onChange: () -> Unit = {}) {
  val dao = db.dao()
  private val editorMutex=Mutex()
  private val editors=mutableSetOf<EditorLease>()
@@ -207,10 +207,19 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private v
  fun labels() = dao.labels()
  /** Conflicted copies the owner has not settled; settling one is an ordinary edit plus a trash flag, so it syncs like any change. */
  val conflicts = dao.conflicts().map { rows -> rows.map { it.note() } }
- suspend fun keepConflictCopy(copyId:String) = db.withTransaction {
+ /** Returns the text of the original that the copy replaced, for [undoKeptCopy]. */
+ suspend fun keepConflictCopy(copyId:String):String = db.withTransaction {
   val copy=dao.get(copyId)?.note(); val original=copy?.conflictOf?.let { dao.get(it) }
   requireLocal(copy!=null && original!=null && dao.tombstone(original.id)==null,LocalOperationProblem.OriginalUnavailable) { "The original note is no longer on this phone." }
   save(copy.body,original.id); setFlags(copyId,trashed=true)
+  original.body
+ }
+ /** The copy comes back, and so does the text it replaced unless the original has changed since. */
+ suspend fun undoKeptCopy(copyId:String,replaced:String):Unit = db.withTransaction {
+  val copy=dao.get(copyId) ?: return@withTransaction
+  setFlags(copyId,trashed=false)
+  val original=copy.conflictOf?.let {dao.get(it)}
+  if(original!=null && original.body==copy.body && dao.tombstone(original.id)==null) save(replaced,original.id)
  }
  /** Canonical server rows own coalescing; pending local snapshots stay available offline. */
  fun history(id:String) = combine(dao.history(id),dao.serverHistory(id),dao.historyCache(id),dao.observe(id),dao.observeOutbox()) { local,server,cache,note,outbox ->
@@ -544,7 +553,8 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private v
  suspend fun queueImage(noteId:String,path:String,mime:String):String = db.withTransaction {
   val note=dao.get(noteId);requireLocal(note!=null && !note.trashed && dao.tombstone(noteId)==null,LocalOperationProblem.NoteUnavailable) {"This note is no longer available."}
   require(mime.startsWith("image/"))
-  requireLocal(java.io.File(path).isFile && java.io.File(path).length() in 1..IMAGE_IMPORT_LIMIT,LocalOperationProblem.ImageTooLarge) {"Choose an image of at most 5 MB."}
+  val limit=imageLimit(dao.state())
+  if(java.io.File(path).length() !in 1..limit) throw imageTooLarge(limit)
   val id=uuidV7();val marker="[image:$id]"
   save(note.body+"\n\n"+marker,noteId)
   dao.putAttachment(AttachmentEntity(id,noteId,path,mime,marker=marker,serverUrl=dao.state()?.serverUrl.orEmpty()))

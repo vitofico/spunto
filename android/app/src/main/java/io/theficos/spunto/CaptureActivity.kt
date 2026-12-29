@@ -28,6 +28,8 @@ import io.theficos.spunto.core.design.SpuntoTheme
 import io.theficos.spunto.core.design.SpuntoWordmark
 import io.theficos.spunto.core.design.SpuntoType
 import io.theficos.spunto.data.local.copyPickedImage
+import io.theficos.spunto.data.local.imageLimit
+import io.theficos.spunto.data.local.newPickedImageFile
 import kotlinx.coroutines.*
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.initializer
@@ -179,9 +181,9 @@ open class CaptureActivity:LockedActivity() {
    model.requireWorkspaceWrite()
    val body=listOf(comment,if(shared.isNotEmpty()) shared.lines().joinToString("\n") { "> $it" } else "",labels).filter { it.isNotBlank() }.joinToString("\n\n")
    val attachment=if(image!=null) withContext(Dispatchers.IO) {
-    val folder=model.container.privateDirectory("pending-attachments")
-    val target=File(folder,java.util.UUID.randomUUID().toString())
-    try { requireNotNull(contentResolver.openInputStream(image)) { getString(R.string.core_shared_image_missing) }.use { copyPickedImage(it,target) };target }
+    val target=newPickedImageFile(model.container.privateDirectory("pending-attachments"))
+    val limit=imageLimit(model.repository.dao.state())
+    try { requireNotNull(contentResolver.openInputStream(image)) { getString(R.string.core_shared_image_missing) }.use { copyPickedImage(it,target,limit) };target }
     catch(error:Exception) { target.delete();throw error }
    } else null
    try {

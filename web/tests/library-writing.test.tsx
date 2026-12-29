@@ -153,6 +153,33 @@ it("reviews exactly one section, then undoes the replacement", async () => {
   fireEvent.click(button("Undo"));
   expect(editor.value).toBe(original);
 });
+it("says why a suggestion failed and offers Retry only when it can help", async () => {
+  const command = vi
+    .spyOn(api, "command")
+    .mockRejectedValueOnce(
+      new ApiError(429, "rate_limited", undefined, "Wait a little."),
+    )
+    .mockRejectedValueOnce(
+      new ApiError(
+        429,
+        "ai_quota_exhausted",
+        undefined,
+        "The monthly allowance is used up.",
+      ),
+    );
+  wrap(<Compose initial="A short draft." />);
+  fireEvent.click(await screen.findByRole("button", { name: "Writing tools" }));
+  fireEvent.click(button("Polish"));
+  await waitFor(() => expect(command).toHaveBeenCalledTimes(1));
+  fireEvent.click(button("Writing tools"));
+  await screen.findByText("Wait a little.");
+  fireEvent.click(button("Try again"));
+  await waitFor(() => expect(command).toHaveBeenCalledTimes(2));
+  fireEvent.click(button("Writing tools"));
+  await screen.findByText("The monthly allowance is used up.");
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(button("Back")).toBeTruthy();
+});
 it("keeps a structural change copy-only and leaves the original selection intact", async () => {
   vi.spyOn(api, "command").mockResolvedValue({
     type: "markdown",

@@ -545,6 +545,12 @@ export function useSearch(
     getNextPageParam: (page) => page.next_cursor ?? undefined,
   });
 }
+/** The last settled value stays on screen while the next one loads. */
+export function useSettled<T>(value: T, loading: boolean) {
+  const settled = useRef(value);
+  if (!loading) settled.current = value;
+  return settled.current;
+}
 export function useNote(id: string) {
   return useQuery({
     queryKey: ["note", id],

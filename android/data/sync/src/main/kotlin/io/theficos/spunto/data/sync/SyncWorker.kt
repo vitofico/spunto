@@ -19,7 +19,7 @@ class SyncWorker(context:Context,parameters:WorkerParameters):CoroutineWorker(co
   if(!workerIdentityMatches(config,inputData.getString("replica"),inputData.getString("credential"))) return Result.success()
   if(selected.replicaId!=config.replicaId) return Result.success()
   val db=SpuntoDatabase.open(applicationContext,replicaDatabaseName(selected.replicaId))
-  return try { workResult(SyncEngine(NotesRepository(db,selected.replicaId),auth).sync()) } finally { db.close() }
+  return try { workResult(SyncEngine(NotesRepository(db,selected.replicaId,mediaDirectories(applicationContext,selected.replicaId)),auth).sync()) } finally { db.close() }
  }
 }
 /** Shown by expedited work on Android 11 and older. */

@@ -71,6 +71,11 @@ data class SyncLogEntity(@PrimaryKey(autoGenerate = true) val id: Long = 0, val 
 
 data class RankedNote(@Embedded val note: Note, val info: ByteArray)
 data class SlipNoteRow(val id:String,val body:String,val createdAt:Long,val privateNote:Boolean,val archived:Boolean,val trashed:Boolean)
+/**
+ * A file that keeps its note back: it is waiting for its upload, or it can never be sent. A paused recording does not,
+ * because its plugin may stay off.
+ */
+private const val UNSENT_FILE="(a.status IN ('queued','uploading','failed','refused') OR a.status='blocked' AND a.error='attachment_invalid')"
 @Dao
 interface SpuntoDao {
  @Query("SELECT * FROM notes ORDER BY pinned DESC, createdAt DESC") fun notes(): Flow<List<NoteEntity>>
@@ -146,11 +151,11 @@ interface SpuntoDao {
  @Query("SELECT COUNT(*) FROM outbox WHERE error IS NULL") suspend fun pendingOutboxCount():Int
  @Query("SELECT DISTINCT noteId FROM outbox WHERE noteId IS NOT NULL AND kind IN ('note.create','note.update','note.flags','note.restore')") suspend fun restoreWorkIds():List<String>
  @Query("SELECT EXISTS(SELECT 1 FROM outbox WHERE kind='note.restore' AND error IS NULL)") suspend fun hasQueuedRestore():Boolean
- @Query("SELECT q.* FROM outbox q WHERE q.kind='note.restore' AND q.error IS NULL AND NOT EXISTS (SELECT 1 FROM outbox_notes x JOIN attachments a ON a.noteId=x.noteId JOIN notes n ON n.id=a.noteId WHERE x.opId=q.opId AND a.remoteId IS NULL AND (a.status='refused' OR a.status='blocked' AND a.error='attachment_invalid') AND instr(n.body,a.marker)>0) ORDER BY q.createdAt,q.rowid LIMIT 100") suspend fun restoreBatch():List<OutboxEntity>
- @Query("""SELECT q.* FROM outbox q WHERE q.error IS NULL AND NOT EXISTS (SELECT 1 FROM outbox_notes x JOIN attachments a ON a.noteId=x.noteId JOIN notes n ON n.id=a.noteId WHERE x.opId=q.opId AND a.remoteId IS NULL AND (a.status='refused' OR a.status='blocked' AND a.error='attachment_invalid') AND instr(n.body,a.marker)>0) AND q.kind='suggestion.decide' AND NOT EXISTS (
+ @Query("SELECT q.* FROM outbox q WHERE q.kind='note.restore' AND q.error IS NULL AND NOT EXISTS (SELECT 1 FROM outbox_notes x JOIN attachments a ON a.noteId=x.noteId JOIN notes n ON n.id=a.noteId WHERE x.opId=q.opId AND a.remoteId IS NULL AND $UNSENT_FILE AND instr(n.body,a.marker)>0) ORDER BY q.createdAt,q.rowid LIMIT 100") suspend fun restoreBatch():List<OutboxEntity>
+ @Query("""SELECT q.* FROM outbox q WHERE q.error IS NULL AND NOT EXISTS (SELECT 1 FROM outbox_notes x JOIN attachments a ON a.noteId=x.noteId JOIN notes n ON n.id=a.noteId WHERE x.opId=q.opId AND a.remoteId IS NULL AND $UNSENT_FILE AND instr(n.body,a.marker)>0) AND q.kind='suggestion.decide' AND NOT EXISTS (
  SELECT 1 FROM outbox earlier WHERE earlier.error IS NULL AND earlier.kind=q.kind AND earlier.noteId=q.noteId
  AND (earlier.createdAt<q.createdAt OR earlier.createdAt=q.createdAt AND earlier.rowid<q.rowid)) ORDER BY q.createdAt,q.rowid LIMIT 100""") suspend fun decisionBatch():List<OutboxEntity>
- @Query("""SELECT q.* FROM outbox q WHERE q.error IS NULL AND NOT EXISTS (SELECT 1 FROM outbox_notes x JOIN attachments a ON a.noteId=x.noteId JOIN notes n ON n.id=a.noteId WHERE x.opId=q.opId AND a.remoteId IS NULL AND (a.status='refused' OR a.status='blocked' AND a.error='attachment_invalid') AND instr(n.body,a.marker)>0) AND NOT EXISTS (
+ @Query("""SELECT q.* FROM outbox q WHERE q.error IS NULL AND NOT EXISTS (SELECT 1 FROM outbox_notes x JOIN attachments a ON a.noteId=x.noteId JOIN notes n ON n.id=a.noteId WHERE x.opId=q.opId AND a.remoteId IS NULL AND $UNSENT_FILE AND instr(n.body,a.marker)>0) AND NOT EXISTS (
  SELECT 1 FROM outbox earlier WHERE earlier.error IS NULL AND earlier.noteId=q.noteId
  AND (earlier.createdAt<q.createdAt OR earlier.createdAt=q.createdAt AND earlier.rowid<q.rowid)) ORDER BY q.createdAt,q.rowid LIMIT 100""") suspend fun ordinaryBatch():List<OutboxEntity>
  @Transaction suspend fun nextOutboxBatch():List<OutboxEntity> = if(hasQueuedRestore()) decisionBatch().ifEmpty {restoreBatch()}.ifEmpty {ordinaryBatch()} else ordinaryBatch()

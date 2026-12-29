@@ -333,9 +333,12 @@ import kotlinx.serialization.json.*
  val feedback=LocalFeedback.current;val nav=LocalNavigator.current
  fun settle(message:String,keepCopy:Boolean) = model.task {
   model.requireWorkspaceWrite()
-  if(keepCopy) model.repository.keepConflictCopy(copy.id) else model.repository.setFlags(copy.id,trashed=true)
+  val replaced=if(keepCopy) model.repository.keepConflictCopy(copy.id) else {model.repository.setFlags(copy.id,trashed=true);null}
   nav.back();nav.open("note:$originalId")
-  feedback.show(message,context.getString(R.string.core_undo)) {model.flags(copy.id,trashed=false)}
+  feedback.show(message,context.getString(R.string.core_undo)) {
+   if(replaced==null) model.flags(copy.id,trashed=false)
+   else model.task {model.requireWorkspaceWrite();model.repository.undoKeptCopy(copy.id,replaced)}
+  }
  }
  Surface(color=MaterialTheme.colorScheme.surfaceVariant,contentColor=MaterialTheme.colorScheme.onSurface,shape=MaterialTheme.shapes.medium) {
   Column(Modifier.fillMaxWidth().padding(SpuntoSpacing.s16),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s12)) {

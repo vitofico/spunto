@@ -72,3 +72,35 @@ it("uses one trash preview revision and requires another review after a stale re
   expect(remove).toHaveBeenCalledTimes(1);
   expect(dialog).not.toBe(document.querySelector("dialog"));
 });
+it("empties the trash from above the list and says how many notes went", async () => {
+  vi.spyOn(api, "trashPreview").mockResolvedValue({
+    count: 3,
+    revision: "review-one",
+  });
+  let finish!: (value: { deleted: number }) => void;
+  vi.spyOn(api, "emptyTrash").mockReturnValue(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ToastProvider>
+        <Timeline view="trash" />
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+  const button = await screen.findByRole("button", { name: "Empty trash" });
+  expect(
+    button.compareDocumentPosition(document.querySelector("article.entry")!) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  fireEvent.click(button);
+  await screen.findByRole("dialog");
+  fireEvent.click(screen.getByRole("button", { name: "Delete forever" }));
+  await waitFor(() => expect(button.textContent).toBe("Deleting notes…"));
+  expect(button.hasAttribute("disabled")).toBe(true);
+  finish({ deleted: 3 });
+  expect(await screen.findByText("Deleted 3 notes forever")).toBeTruthy();
+  await waitFor(() => expect(button.textContent).toBe("Empty trash"));
+});

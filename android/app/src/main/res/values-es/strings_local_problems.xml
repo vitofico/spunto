@@ -5,7 +5,7 @@
     <string name="local_problem_editor_changed_while_saving">El editor cambió al guardar esta grabación. Inténtalo de nuevo.</string>
     <string name="local_problem_original_unavailable">La nota original ya no está en este teléfono.</string>
     <string name="local_problem_note_too_large">La nota es demasiado grande.</string>
-    <string name="local_problem_image_too_large">Elige una imagen de 5 MB como máximo.</string>
+    <string name="local_problem_image_too_large">Elige una imagen de %1$s MB como máximo.</string>
     <string name="local_problem_recording_journal_required">Guarda la grabación desde su borrador original antes de volver a usar el audio.</string>
     <string name="local_problem_recording_path_invalid">La ruta de grabación no pertenece al almacenamiento de grabaciones de este teléfono.</string>
     <string name="local_problem_voice_memos_disabled">Activa las notas de voz antes de grabar.</string>

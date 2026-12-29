@@ -143,7 +143,7 @@ class ApiClient(val config:AuthConfig, client:OkHttpClient=defaultApiHttpClient,
   require(maximumBytes in 1..1_000_000_000L)
   require(!target.exists()) {"Use a new private cache file."}
   target.parentFile?.mkdirs()
-  val temporary=File.createTempFile("spunto-download-",".partial",target.parentFile)
+  val temporary=io.theficos.spunto.data.local.newDownloadFile(target.parentFile)
   val context=currentCoroutineContext()
   try {
    val request=Request.Builder().url(config.serverUrl.trimEnd('/')+"/a/$id").header("Authorization","Bearer ${config.token}").build()

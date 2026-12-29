@@ -3,9 +3,19 @@ package io.theficos.spunto
 import android.content.res.Resources
 import io.theficos.spunto.core.model.LocalOperationException
 import io.theficos.spunto.core.model.LocalOperationProblem
+import io.theficos.spunto.data.local.LEGACY_UPLOAD_LIMIT
+import java.math.RoundingMode
+import java.text.NumberFormat
 
 /** Formats an explicit domain reason; diagnostic/user content is never used as a translation key. */
-internal fun localOperationMessage(resources:Resources,error:LocalOperationException):String=resources.getString(when(error.problem) {
+internal fun localOperationMessage(resources:Resources,error:LocalOperationException):String {
+ val text=localProblemText(error.problem)
+ if(error.problem!=LocalOperationProblem.ImageTooLarge) return resources.getString(text)
+ // Rounded down, so a file of the size shown always fits.
+ val megabytes=NumberFormat.getInstance(resources.configuration.locales[0]).apply {maximumFractionDigits=1;roundingMode=RoundingMode.DOWN}
+ return resources.getString(text,megabytes.format((error.maximumBytes ?: LEGACY_UPLOAD_LIMIT)/1_000_000.0))
+}
+private fun localProblemText(problem:LocalOperationProblem):Int=when(problem) {
  LocalOperationProblem.NoteUnavailable -> R.string.local_problem_note_unavailable
  LocalOperationProblem.EditorChanged -> R.string.local_problem_editor_changed
  LocalOperationProblem.EditorChangedWhileSaving -> R.string.local_problem_editor_changed_while_saving
@@ -45,7 +55,7 @@ internal fun localOperationMessage(resources:Resources,error:LocalOperationExcep
  LocalOperationProblem.LibraryMediaMissing -> R.string.local_library_media_missing
  LocalOperationProblem.LibraryTooLarge -> R.string.local_library_too_large
  LocalOperationProblem.LibraryNotEmpty -> R.string.local_library_empty_required
-})
+}
 
 /** The phone itself could not finish: storage, database or permission. A plain I/O error stays a connection problem unless the storage is full. */
 internal fun isLocalFailure(error:Exception)=error is android.database.sqlite.SQLiteException || error is IllegalStateException || error is SecurityException ||

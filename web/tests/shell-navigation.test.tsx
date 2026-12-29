@@ -308,3 +308,96 @@ it("finds an action typed without its accents", async () => {
     await act(() => setLanguage("en"));
   }
 });
+
+it("New note in the palette leaves the reader in the composer", async () => {
+  const opener = document.body.appendChild(document.createElement("button"));
+  const composer = document.body.appendChild(
+    document.createElement("textarea"),
+  );
+  composer.id = "composer";
+  const entries = window.history.length;
+  const view = wrap(
+    <Palette restoreFocus={opener} onClose={() => view.unmount()} />,
+  );
+  fireEvent.click(screen.getByRole("option", { name: /^New note/ }));
+  await waitFor(() => expect(document.activeElement).toBe(composer));
+  expect(window.history.length).toBe(entries);
+  opener.remove();
+  composer.remove();
+});
+
+const hit = (title: string) =>
+  ({
+    id: title,
+    title,
+    body: title,
+    html: null,
+    created_at: "2026-12-01T10:00:00Z",
+    updated_at: "2026-12-01T10:00:00Z",
+    version: 1,
+    labels: [],
+    suggestions: [],
+    annotations: [],
+  }) as never;
+/** Answers "pa" at once and holds every other search until `answer` is called. */
+function holdSearches() {
+  let answer!: (title: string) => void;
+  vi.mocked(api.search).mockImplementation((query) =>
+    query === "pa"
+      ? Promise.resolve({
+          hits: [hit("Pasta")],
+          next_cursor: null,
+          semantic: "off",
+        })
+      : new Promise((resolve) => {
+          answer = (title) =>
+            resolve({ hits: [hit(title)], next_cursor: null, semantic: "off" });
+        }),
+  );
+  return (title: string) => act(async () => answer(title));
+}
+
+it("the palette keeps the notes it found until the next search answers", async () => {
+  const answer = holdSearches();
+  wrap(<Palette onClose={() => {}} />);
+  const input = screen.getByRole("combobox");
+  fireEvent.change(input, { target: { value: "pa" } });
+  await screen.findByRole("option", { name: /^Pasta/ });
+  const group = screen.getByRole("group", { name: "Notes" });
+  fireEvent.change(input, { target: { value: "pas" } });
+  expect(screen.getByRole("option", { name: /^Pasta/ })).toBeTruthy();
+  expect(group.getAttribute("aria-busy")).toBe("true");
+  await waitFor(() => expect(api.search).toHaveBeenCalledTimes(2));
+  expect(screen.getByRole("option", { name: /^Pasta/ })).toBeTruthy();
+  expect(screen.queryByText("Searching your notes…")).toBeNull();
+  await answer("Passport");
+  expect(await screen.findByRole("option", { name: /^Passport/ })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: /^Pasta/ })).toBeNull();
+  expect(group.getAttribute("aria-busy")).toBe("false");
+});
+
+it("the search page keeps its results until the next search answers", async () => {
+  const answer = holdSearches();
+  window.history.replaceState(null, "", "/search?q=pa");
+  const { container } = wrap(<Search />);
+  await screen.findByRole("link", { name: "Pasta" });
+  const results = container.querySelector(".search-results")!;
+  const count = await screen.findByText("1 note found");
+  fireEvent.change(screen.getByLabelText("Search notes"), {
+    target: { value: "pas" },
+  });
+  await waitFor(() => expect(api.search).toHaveBeenCalledTimes(2));
+  expect(screen.getByRole("link", { name: "Pasta" })).toBeTruthy();
+  expect(results.getAttribute("aria-busy")).toBe("true");
+  expect(screen.queryByText("Searching your notes…")).toBeNull();
+  expect(count.isConnected).toBe(true);
+  await answer("Passport");
+  await screen.findByRole("link", { name: "Passport" });
+  expect(screen.queryByRole("link", { name: "Pasta" })).toBeNull();
+  // The same count is a new message, so it is announced again.
+  expect(count.isConnected).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("link", { name: "Passport" })).toBeNull(),
+  );
+});

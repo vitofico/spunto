@@ -31,9 +31,10 @@ import { useInstanceAppearance } from "./features/Appearance";
 import { libraryCommandAvailable, usePlugins } from "./features/TimelineSlots";
 import type { CommandOrigin } from "./features/Slots";
 import Timeline from "./pages/Timeline";
-import { Icon } from "./components/core/Icon";
+import { Icon, type IconName } from "./components/core/Icon";
 import { useToast } from "./components/core/Toast";
 import { NotFound } from "./components/core/NotFound";
+import { openComposer } from "./lib/composer";
 import { formatShortcut } from "./lib/platform";
 import { saveNotesLayout, useNotesLayout } from "./lib/notes-layout";
 import { useModalFocus } from "./components/core/useModalFocus";
@@ -252,6 +253,39 @@ function OverlayFailure({
     </div>
   );
 }
+/** The label is hidden while the rail is collapsed, so the link carries it as its name and tooltip. */
+function RailLink({
+  href,
+  section = href,
+  icon,
+  label,
+  collapsed,
+  close,
+}: {
+  href: string;
+  /** The address prefix that marks this link as the current page. */
+  section?: string;
+  icon: IconName;
+  label: string;
+  collapsed: boolean;
+  close: () => void;
+}) {
+  const [location] = useLocation();
+  const current =
+    section === "/" ? location === "/" : location.startsWith(section);
+  return (
+    <Link
+      href={href}
+      aria-label={label}
+      title={collapsed ? label : undefined}
+      onClick={close}
+      aria-current={current ? "page" : undefined}
+    >
+      <Icon name={icon} />
+      <span className="rail-label">{label}</span>
+    </Link>
+  );
+}
 function Rail({
   collapsed,
   open,
@@ -294,12 +328,13 @@ function Rail({
         supportsCollections(plugin),
     );
   const sync = useSync();
-  const rail = useRef<HTMLElement>(null);
-  useModalFocus(rail, open, close, returnFocus);
+  const panel = useRef<HTMLElement>(null);
+  useModalFocus(panel, open, close, returnFocus);
+  const rail = { collapsed, close };
   return (
     <>
       <aside
-        ref={rail}
+        ref={panel}
         className={"rail" + (open ? " open" : "")}
         aria-label={t("app.navigation")}
         role={open ? "dialog" : undefined}
@@ -328,6 +363,7 @@ function Rail({
         <button
           className="row rail-search"
           aria-label={t("app.search_and_commands")}
+          title={collapsed ? t("app.search_and_commands") : undefined}
           onClick={(event) => {
             close();
             onPalette(event.currentTarget);
@@ -351,37 +387,25 @@ function Rail({
           </LoadBoundary>
         )}
         <nav>
-          <Link
+          <RailLink
+            {...rail}
             href="/drafts"
-            onClick={close}
-            aria-current={location === "/drafts" ? "page" : undefined}
-          >
-            <Icon name="edit" />
-            <span className="rail-label">{t("drafts.title")}</span>
-          </Link>
-          <Link
+            icon="edit"
+            label={t("drafts.title")}
+          />
+          <RailLink
+            {...rail}
             href="/"
-            aria-label={t("app.all_notes")}
-            onClick={close}
-            aria-current={location === "/" ? "page" : undefined}
-          >
-            <Icon name="notes" />
-            <span className="rail-label">{t("app.all_notes")}</span>
-          </Link>
+            icon="notes"
+            label={t("app.all_notes")}
+          />
           {thinkingDesk && (
-            <Link
+            <RailLink
+              {...rail}
               href="/thinking-desk"
-              aria-label={t("plugin.thinking-desk.name")}
-              onClick={close}
-              aria-current={
-                location.startsWith("/thinking-desk") ? "page" : undefined
-              }
-            >
-              <Icon name="branch" />
-              <span className="rail-label">
-                {t("plugin.thinking-desk.name")}
-              </span>
-            </Link>
+              icon="branch"
+              label={t("plugin.thinking-desk.name")}
+            />
           )}
           {role === "owner" &&
             plugins.data?.plugins.some(
@@ -390,38 +414,27 @@ function Rail({
                 isBundledPlugin(plugin) &&
                 (plugin.state === undefined || plugin.state === "enabled"),
             ) && (
-              <Link
+              <RailLink
+                {...rail}
                 href="/decisions"
-                onClick={close}
-                aria-current={
-                  location.startsWith("/decisions") ? "page" : undefined
-                }
-                aria-label={t("plugin.decision-journal.views.journal.title")}
-              >
-                <Icon name="cbox" />
-                <span className="rail-label">
-                  {t("plugin.decision-journal.views.journal.title")}
-                </span>
-              </Link>
+                icon="cbox"
+                label={t("plugin.decision-journal.views.journal.title")}
+              />
             )}
           {collections && (
-            <Link
+            <RailLink
+              {...rail}
               href="/collections"
-              aria-label={t("collections.title")}
-              aria-current={
-                location.startsWith("/collections") ? "page" : undefined
-              }
-              onClick={close}
-            >
-              <Icon name="archive" />
-              <span className="rail-label">{t("collections.title")}</span>
-            </Link>
+              icon="archive"
+              label={t("collections.title")}
+            />
           )}
           {onLibraryStats && (
             <button
               className="rail-action"
               onClick={(event) => onLibraryStats(event.currentTarget)}
               aria-label={t("plugin.library-stats.name")}
+              title={collapsed ? t("plugin.library-stats.name") : undefined}
             >
               <Icon name="stats" />
               <span className="rail-label">
@@ -429,35 +442,28 @@ function Rail({
               </span>
             </button>
           )}
-          <Link
+          <RailLink
+            {...rail}
             href="/archive"
-            aria-label={t("app.archive")}
-            onClick={close}
-            aria-current={location === "/archive" ? "page" : undefined}
-          >
-            <Icon name="archive" />
-            <span className="rail-label">{t("app.archive")}</span>
-          </Link>
-          <Link
+            icon="archive"
+            label={t("app.archive")}
+          />
+          <RailLink
+            {...rail}
             href="/trash"
-            aria-label={t("app.trash")}
-            onClick={close}
-            aria-current={location === "/trash" ? "page" : undefined}
-          >
-            <Icon name="trash" />
-            <span className="rail-label">{t("app.trash")}</span>
-          </Link>
+            icon="trash"
+            label={t("app.trash")}
+          />
         </nav>
         {hosted && (
           <nav>
             <NotificationLink close={close} />
-            <Link
+            <RailLink
+              {...rail}
               href="/shared"
-              onClick={close}
-              aria-current={location.startsWith("/shared") ? "page" : undefined}
-            >
-              {t("app.shared_with_me")}
-            </Link>
+              icon="link"
+              label={t("app.shared_with_me")}
+            />
           </nav>
         )}
         {(!collapsed || open) && (
@@ -478,17 +484,13 @@ function Rail({
         <div className="rail-foot">
           <nav>
             <AccountIdentityLink close={close} />
-            <Link
+            <RailLink
+              {...rail}
               href="/settings/appearance"
-              aria-label={t("app.settings")}
-              aria-current={
-                location.startsWith("/settings") ? "page" : undefined
-              }
-              onClick={close}
-            >
-              <Icon name="tune" />
-              <span className="rail-label">{t("app.settings")}</span>
-            </Link>
+              section="/settings"
+              icon="tune"
+              label={t("app.settings")}
+            />
           </nav>
           <p role="status">{sync.line}</p>
         </div>
@@ -552,6 +554,16 @@ function savedDepth() {
     ? Number(state.spuntoDepth)
     : NaN;
 }
+const scrollKey = "spunto:scroll";
+/** Where this entry was when its page was reloaded, or dropped by a phone in the background. */
+function reloadedPosition(key: string) {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(scrollKey) ?? "null");
+    return saved?.key === key ? Number(saved.top) || 0 : 0;
+  } catch {
+    return 0;
+  }
+}
 /**
  * Numbers each history entry (in history.state) so Back can tell whether the
  * previous entry is still this app, and puts each list back where it was left.
@@ -578,11 +590,16 @@ function useHistoryEntries(location: string) {
     const key = entryDepth + location;
     const previous = returning ? scrollAnchors.get(key) : undefined;
     const anchor = previous?.id === opened ? previous : undefined;
-    let target = returning ? (scrollPositions.get(key) ?? 0) : 0;
+    const reloaded =
+      returning && !scrollPositions.has(key) ? reloadedPosition(key) : 0;
+    // After a reload the notes are requested again, which takes longer than drawing a cached list.
+    const deadline = reloaded ? performance.now() + 5000 : 0;
+    let target = reloaded || (returning && scrollPositions.get(key)) || 0;
     let frame = 0,
       tries = 0,
       height = 0,
       steady = 0,
+      placed = 0,
       restoring = true;
     // A cached list renders at once, then still grows ("Show more" appears after it is measured)
     // and a list still loading grows later: hold the position until the page height settles.
@@ -599,14 +616,25 @@ function useHistoryEntries(location: string) {
             window.scrollY + row.getBoundingClientRect().top - anchor.top,
           );
       }
-      window.scrollTo(0, target);
       const now = document.documentElement.scrollHeight;
+      // Moved while nothing grew: the reader dragged the scrollbar.
+      if (deadline && now === height && Math.abs(window.scrollY - placed) > 1) {
+        restoring = false;
+        return remember();
+      }
+      window.scrollTo(0, target);
+      placed = window.scrollY;
       steady =
         now === height && Math.abs(window.scrollY - target) <= 1
           ? steady + 1
           : 0;
       height = now;
-      if (restoring && target && steady < 3 && tries++ < 60)
+      if (
+        restoring &&
+        target &&
+        steady < 3 &&
+        (tries++ < 60 || performance.now() < deadline)
+      )
         frame = requestAnimationFrame(restore);
       else {
         restoring = false;
@@ -641,15 +669,26 @@ function useHistoryEntries(location: string) {
     const remember = () => {
       if (!restoring) scrollPositions.set(key, window.scrollY);
     };
+    const save = () => {
+      try {
+        const top = restoring ? target : window.scrollY;
+        sessionStorage.setItem(scrollKey, JSON.stringify({ key, top }));
+      } catch {}
+    };
     restore();
     const intents = ["wheel", "touchstart", "keydown", "pointerdown"];
     for (const intent of intents)
       window.addEventListener(intent, stop, { passive: true });
     window.addEventListener("scroll", remember, { passive: true });
+    window.addEventListener("pagehide", save);
+    // A phone can drop a hidden tab without another event.
+    window.addEventListener("visibilitychange", save);
     return () => {
       stop();
       for (const intent of intents) window.removeEventListener(intent, stop);
       window.removeEventListener("scroll", remember);
+      window.removeEventListener("pagehide", save);
+      window.removeEventListener("visibilitychange", save);
     };
   }, [location]);
 }
@@ -676,6 +715,59 @@ function useSync() {
           ? t("drafts.waiting", { count: waiting })
           : t("app.synced"),
   };
+}
+const collapsedKey = "spunto:rail-collapsed";
+function readCollapsed() {
+  try {
+    return localStorage.getItem(collapsedKey) === "1";
+  } catch {
+    return false;
+  }
+}
+function CantReachServer({
+  trying = false,
+  tryAgain,
+}: {
+  trying?: boolean;
+  tryAgain: () => void;
+}) {
+  return (
+    <main className="auth">
+      <div className="auth-state">
+        <span className="wordmark">
+          spunto<span>.</span>
+        </span>
+        <p role="alert">{t("app.can_t_reach_the_server")}</p>
+        <button className="button" disabled={trying} onClick={tryAgain}>
+          {trying ? t("app.trying") : t("app.try_again")}
+        </button>
+      </div>
+    </main>
+  );
+}
+/** Says so when starting takes long, and offers a fresh start when a request hangs. */
+function Starting() {
+  const [waited, setWaited] = useState<"slow" | "stuck">();
+  useEffect(() => {
+    const slow = setTimeout(() => setWaited("slow"), 3000);
+    const stuck = setTimeout(() => setWaited("stuck"), 15000);
+    return () => {
+      clearTimeout(slow);
+      clearTimeout(stuck);
+    };
+  }, []);
+  if (waited === "stuck")
+    return <CantReachServer tryAgain={() => location.reload()} />;
+  return (
+    <main className="auth">
+      <div className="auth-state">
+        <span className="wordmark">
+          spunto<span>.</span>
+        </span>
+        <p role="status">{waited && t("app.connecting")}</p>
+      </div>
+    </main>
+  );
 }
 export default function App() {
   useLanguage();
@@ -782,8 +874,15 @@ export default function App() {
   const [instant, setInstant] = useState(false);
   const [palette, setPalette] = useState(false),
     [help, setHelp] = useState(false),
-    [collapsed, setCollapsed] = useState(false),
+    [collapsed, setCollapsed] = useState(readCollapsed),
     [railOpen, setRailOpen] = useState(false);
+  useEffect(() => {
+    try {
+      localStorage.setItem(collapsedKey, collapsed ? "1" : "0");
+    } catch {
+      // The rail still collapses when browser storage is unavailable.
+    }
+  }, [collapsed]);
   const overlayTrigger = useRef<HTMLElement>(null);
   const activeLibraryTool =
     libraryTool === "stats" && canViewStats ? libraryTool : null;
@@ -881,7 +980,7 @@ export default function App() {
   }, [auth.status, location, navigate]);
   useHistoryEntries(location);
   useEffect(() => {
-    let go = false;
+    let goPressed = 0;
     const key = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       const palettePressed =
@@ -924,8 +1023,9 @@ export default function App() {
         );
         return true;
       };
+      const go = Date.now() - goPressed < 1500;
+      goPressed = 0;
       if (go) {
-        go = false;
         if (e.key === "l") {
           e.preventDefault();
           if (matchMedia("(min-width: 1024px)").matches) {
@@ -992,12 +1092,10 @@ export default function App() {
       else if (e.key === "#") entryAction("label");
       else if (e.key === "y") entryAction("archive");
       else if (e.key === "Y") entryAction("trash");
+      else if (e.key === "z") toast.act();
       else if (e.key === "n") {
         e.preventDefault();
-        if (location !== "/") navigate("/");
-        requestAnimationFrame(() =>
-          document.getElementById("composer")?.focus(),
-        );
+        openComposer(location, navigate);
       } else if (e.key === "/") {
         e.preventDefault();
         setInstant(true);
@@ -1010,7 +1108,7 @@ export default function App() {
       } else if (e.key === "?") {
         e.preventDefault();
         openHelp();
-      } else if (e.key === "g") go = true;
+      } else if (e.key === "g") goPressed = Date.now();
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
@@ -1022,33 +1120,14 @@ export default function App() {
     railOpen,
     guideOpen,
     activeLibraryTool,
+    toast,
   ]);
   if (auth.status === "unreachable")
     return (
-      <main className="auth">
-        <div className="auth-state">
-          <span className="wordmark">
-            spunto<span>.</span>
-          </span>
-          <p role="alert">{t("app.can_t_reach_the_server")}</p>
-          <button
-            className="button"
-            disabled={auth.reconnecting}
-            onClick={auth.reconnect}
-          >
-            {auth.reconnecting ? t("app.trying") : t("app.try_again")}
-          </button>
-        </div>
-      </main>
+      <CantReachServer trying={auth.reconnecting} tryAgain={auth.reconnect} />
     );
   if (auth.status === "loading" || (auth.status === "authenticated" && !owner))
-    return (
-      <main className="auth">
-        <span className="wordmark">
-          spunto<span>.</span>
-        </span>
-      </main>
-    );
+    return <Starting />;
   if (auth.status !== "authenticated")
     return (
       <LoadBoundary location={location} onRetry={() => retryPages()}>

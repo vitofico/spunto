@@ -24,6 +24,7 @@ import {
   type WritingAction,
   type WritingTarget,
 } from "./draftWritingRanges";
+import { ApiError } from "../../lib/errors";
 import { requestGeneration } from "../../lib/identity";
 import { t } from "../../lib/i18n";
 import {
@@ -85,7 +86,7 @@ type Stage =
   | { kind: "prompt"; job: WritingJob }
   | { kind: "pending"; job: WritingJob }
   | { kind: "ready"; target: WritingTarget; text: string; protected: boolean }
-  | { kind: "failed"; job: WritingJob };
+  | { kind: "failed"; job: WritingJob; error?: ApiError };
 
 type WritingProps = {
   editor: RefObject<HTMLTextAreaElement | null>;
@@ -320,9 +321,13 @@ function WritingTray({
         target: job.target,
         text: response.text.replace(/\r\n?/g, "\n"),
       });
-    } catch {
+    } catch (error) {
       if (!controller.signal.aborted && generation === requestGeneration())
-        setStage({ kind: "failed", job });
+        setStage({
+          kind: "failed",
+          job,
+          error: error instanceof ApiError ? error : undefined,
+        });
     } finally {
       if (pending.current === controller) pending.current = null;
       if (!controller.signal.aborted && generation === requestGeneration())
@@ -330,6 +335,11 @@ function WritingTray({
     }
   }
 
+  // A used-up allowance is sent as "too many requests", but trying again cannot help.
+  const final =
+    stage.kind === "failed" &&
+    !!stage.error &&
+    (!stage.error.retryable || stage.error.code === "ai_quota_exhausted");
   const status =
     stage.kind === "pending"
       ? t("writing.generating")
@@ -671,7 +681,9 @@ function WritingTray({
           {stage.kind === "failed" && (
             <>
               <p>
-                {t(sourceAvailable ? "writing.failed" : "writing.reselect")}
+                {final || (sourceAvailable && stage.error)
+                  ? stage.error?.message
+                  : t(sourceAvailable ? "writing.failed" : "writing.reselect")}
               </p>
               <div className={styles.buttons}>
                 <button
@@ -684,14 +696,16 @@ function WritingTray({
                 >
                   {t("slots.back")}
                 </button>
-                <button
-                  type="button"
-                  className="button"
-                  disabled={!enabled || !online || !sourceAvailable}
-                  onClick={() => retry(stage.job)}
-                >
-                  {t("ask.retry")}
-                </button>
+                {!final && (
+                  <button
+                    type="button"
+                    className="button"
+                    disabled={!enabled || !online || !sourceAvailable}
+                    onClick={() => retry(stage.job)}
+                  >
+                    {t("ask.retry")}
+                  </button>
+                )}
               </div>
             </>
           )}

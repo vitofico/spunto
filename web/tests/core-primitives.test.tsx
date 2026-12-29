@@ -84,6 +84,34 @@ it("closes after its timeout unless the pointer or focus holds it", () => {
   expect(toast().hasAttribute("data-open")).toBe(false);
 });
 
+it("leaves a toast with an action open for twelve seconds", () => {
+  vi.useFakeTimers();
+  function Show({ actionLabel }: { actionLabel?: string }) {
+    const toast = useToast();
+    return (
+      <button onClick={() => toast.show({ message: "Saved", actionLabel })}>
+        {actionLabel ?? "Plain"}
+      </button>
+    );
+  }
+  render(
+    <ToastProvider>
+      <Show />
+      <Show actionLabel="Undo" />
+    </ToastProvider>,
+  );
+  const open = () =>
+    screen.getByRole("status").firstElementChild!.hasAttribute("data-open");
+  fireEvent.click(screen.getByRole("button", { name: "Plain" }));
+  act(() => vi.advanceTimersByTime(6000));
+  expect(open()).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  act(() => vi.advanceTimersByTime(11000));
+  expect(open()).toBe(true);
+  act(() => vi.advanceTimersByTime(1000));
+  expect(open()).toBe(false);
+});
+
 it("is a no-op outside the provider", () => {
   render(<Archive />);
   fireEvent.click(screen.getByRole("button", { name: "Archive" }));

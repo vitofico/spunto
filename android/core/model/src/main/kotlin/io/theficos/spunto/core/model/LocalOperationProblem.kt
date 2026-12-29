@@ -45,7 +45,8 @@ enum class LocalOperationProblem {
  LibraryTooLarge,
  LibraryNotEmpty,
 }
-class LocalOperationException(val problem:LocalOperationProblem,diagnostic:String=problem.name):IllegalArgumentException(diagnostic)
+/** [maximumBytes] is the limit a file was over, where the guidance names it. */
+class LocalOperationException(val problem:LocalOperationProblem,diagnostic:String=problem.name,val maximumBytes:Long?=null):IllegalArgumentException(diagnostic)
 
 /** The contract preserves the null/type checks of the original require guards. */
 @OptIn(ExperimentalContracts::class)

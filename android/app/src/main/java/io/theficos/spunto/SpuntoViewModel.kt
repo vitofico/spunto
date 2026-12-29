@@ -19,7 +19,7 @@ class SpuntoViewModel internal constructor(application:Application,val container
  constructor(application:Application):this(application,(application as SpuntoApplication).container.current)
  val repository=container.repository
  internal val localTrash by lazy {
-  io.theficos.spunto.data.local.LocalTrash(repository,listOf("pending-attachments","draft-images","recordings").map {container.privateDirectory(it)})
+  io.theficos.spunto.data.local.LocalTrash(repository)
  }
  internal val ownsTrash=combine(container.auth.config,repository.dao.observeState()) {config,state ->
   (config==null || container.replicaId=="signed-out") && localTrash.ownsTrash(state)

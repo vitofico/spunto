@@ -243,7 +243,7 @@ test("all plugins off is complete; capture, label completion and keyboard palett
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Edit note")).toBeFocused();
 });
-test("palette waits for typing to pause, identifies hits and drops stale results", async ({
+test("palette waits for typing to pause, identifies hits and replaces them once", async ({
   page,
 }) => {
   const state = await fixture(page);
@@ -266,13 +266,15 @@ test("palette waits for typing to pause, identifies hits and drops stale results
   expect(state.searchQueries).toEqual(["thought"]);
 
   await input.fill("archive");
-  await expect(hit).toHaveCount(0);
   await expect(
     dialog.getByRole("option", { name: "Go to Archive" }),
   ).toBeVisible();
+  // The notes stay until the new search answers, so rows do not jump at every key.
+  await expect(hit).toHaveCount(0);
+  expect(state.searchQueries).toEqual(["thought", "archive"]);
   await input.fill(" ");
   await expect(dialog.getByRole("group", { name: "Notes" })).toHaveCount(0);
-  expect(state.searchQueries).toEqual(["thought"]);
+  expect(state.searchQueries).toEqual(["thought", "archive"]);
 });
 
 test("an unreachable capture waits on the timeline across reload and retries the same key", async ({
@@ -501,6 +503,32 @@ test("a native modal keeps keyboard control above the command palette", async ({
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp("/n/" + initial.id));
+});
+
+test("a reload returns to the same place in the list", async ({ page }) => {
+  const state = await fixture(page);
+  for (let index = 0; index < 40; index++)
+    state.notes().push({
+      ...structuredClone(initial),
+      id: `0192f3c4-4444-7000-8000-${String(index).padStart(12, "0")}`,
+      body: `Note ${index}`,
+      title: `Note ${index}`,
+      html: `<p>Note ${index}</p>`,
+    });
+  await page.goto("/");
+  await expect(page.locator("article.entry")).toHaveCount(41);
+  await page.evaluate(() => window.scrollTo(0, 1500));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(1500);
+  // Slower than the second a list that is already cached gets.
+  await page.route("**/api/v1/notes?*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1800));
+    await route.fallback();
+  });
+  await page.reload();
+  await expect(page.locator("article.entry")).toHaveCount(41);
+  await expect
+    .poll(() => page.evaluate(() => Math.abs(window.scrollY - 1500)))
+    .toBeLessThanOrEqual(2);
 });
 
 test("Back to a scrolled timeline keeps the place and leaves the composer alone", async ({

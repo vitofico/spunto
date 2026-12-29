@@ -15,6 +15,7 @@ const shortcuts: () => [string[], string][] = () => [
   [["#"], t("app.add_a_label_opens_the_note_to_edit")],
   [["y"], t("app.archive")],
   [[formatShortcut("shift+y")], t("app.move_to_trash")],
+  [["z"], t("app.undo_from_the_message")],
   [["Esc"], t("app.close_or_go_back_from_a_note")],
   [["["], t("app.collapse_the_navigation")],
   [["g a"], t("app.go_to_all_notes")],

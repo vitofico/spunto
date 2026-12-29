@@ -574,6 +574,41 @@ class SyncEngineTest {
   assertEquals("Owner words\n\nDecided on the web",repo.dao.get(id)!!.body);assertFalse(repo.dao.get(id)!!.pending)
  }
 
+ @Test fun noteDeletedForeverElsewhereLeavesNoFilesOrDraftsOnThePhone()=runBlocking {
+  val folder=kotlin.io.path.createTempDirectory("synthetic-media").toFile()
+  try {
+   val notes=NotesRepository(db,mediaDirectories=listOf(folder))
+   fun file(name:String)=java.io.File(folder,name).apply {writeText(name)}
+   val id=uuidV7();val other=uuidV7();val edited=uuidV7();val typing=uuidV7()
+   for(note in listOf(id,other,edited,typing)) notes.putNote(Note(note,"Saved words",serverRev=1))
+   val image=file("photo");val shared=file("shared");val clip=file("clip.ogg");val kept=file("kept");val unsaved=file("unsaved")
+   suspend fun attach(note:String,path:java.io.File,kind:String="image")=
+    AttachmentEntity(noteId=note,localPath=path.absolutePath,mime=if(kind=="image") "image/png" else "audio/ogg",kind=kind,remoteId=uuidV7(),status="uploaded").also {notes.dao.putAttachment(it)}
+   attach(id,image);attach(id,shared);attach(other,shared);attach(edited,kept);attach(typing,unsaved)
+   val recording=attach(id,clip,"recording")
+   notes.dao.putRecording(RecordingDraftEntity(recording.id,id,id,clip.path+".partial",clip.path,"","retained",1))
+   notes.dao.putDraft(DraftEntity(id,"Saved words",1))
+   notes.dao.putDraft(DraftEntity(typing,"Words nobody else has",1))
+   notes.update(edited,"Edited here")
+   val refused=notes.dao.outbox().single();notes.dao.reject(refused.opId,"note_deleted")
+   notes.dao.putState(SyncStateEntity(epoch="e",cursor="e.1"))
+   server.dispatcher=object:Dispatcher() {override fun dispatch(request:RecordedRequest):MockResponse=when(request.requestUrl!!.encodedPath) {
+    "/api/v1/meta"->response("""{"sync_epoch":"e"}""")
+    "/api/v1/sync/pull"->response(buildJsonObject {
+     put("epoch","e");put("cursor","e.4");put("has_more",false);put("plugins_rev",0)
+     put("items",buildJsonArray {listOf(id,edited,typing).forEachIndexed {index,note ->add(buildJsonObject {put("kind","tombstone");put("change_seq",2+index);put("data",buildJsonObject {put("id",note);put("kind","note")})})}})
+    }.toString())
+    "/api/v1/plugins","/api/v1/plugins/manifest"->response("""{"plugins":[]}""")
+    else->response("{}",404)
+   }}
+   assertTrue(engine(notes).sync() is SyncStatus.Complete)
+   assertNull(notes.dao.get(id));assertTrue(notes.dao.attachmentsForNote(id).isEmpty())
+   assertNull(notes.dao.recording(recording.id));assertNull(notes.dao.draftSnapshot(id))
+   assertEquals(setOf("shared","kept","unsaved"),folder.list()!!.toSet())
+   assertEquals("Edited here",notes.dao.get(edited)!!.body);assertEquals(1,notes.dao.attachmentsForNote(edited).size)
+   assertEquals("Words nobody else has",notes.dao.draftSnapshot(typing)!!.body)
+  } finally {folder.deleteRecursively()}
+ }
  @Test fun refusedMediaKeepsItsFileAndDoesNotBlockOtherWritesOrPulls()=runBlocking {
   val file=java.io.File.createTempFile("synthetic-image",".png")
   try {

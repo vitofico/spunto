@@ -90,6 +90,10 @@ class CoreLocalizationTest {
   val problem=LocalOperationException(LocalOperationProblem.NoteTooLarge,"technical diagnostic text")
   assertEquals("La nota es demasiado grande.",localOperationMessage(context("es").resources,problem))
   assertEquals("La nota è troppo grande.",localOperationMessage(context("it").resources,problem))
+  fun tooLarge(language:String,limit:Long?)=localOperationMessage(context(language).resources,LocalOperationException(LocalOperationProblem.ImageTooLarge,maximumBytes=limit))
+  assertEquals("Choose an image of at most 10 MB.",tooLarge("en",10_000_000))
+  assertEquals("Choose an image of at most 5 MB.",tooLarge("en",null))
+  assertEquals("Wähle ein Bild mit höchstens 7,5 MB.",tooLarge("de",7_590_000))
   for(language in listOf("en","es","it","fr","de")) for(reason in LocalOperationProblem.entries) {
    val text=localOperationMessage(context(language).resources,LocalOperationException(reason,"private fixture diagnostic"))
    assertTrue(text.isNotBlank());assertFalse(text.contains("private fixture diagnostic"))

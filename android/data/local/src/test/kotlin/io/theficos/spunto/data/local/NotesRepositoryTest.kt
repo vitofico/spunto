@@ -20,7 +20,7 @@ class NotesRepositoryTest {
  @Before fun setup() { db=Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(),SpuntoDatabase::class.java).allowMainThreadQueries().build(); repo=NotesRepository(db) }
  @After fun close() { db.close() }
  @Test fun localTrashWaitsForRecordingButNotAfterDiscard()=runBlocking {
-  val trash=LocalTrash(repo,emptyList())
+  val trash=LocalTrash(repo)
   val id=repo.create("audio")
   val row=RecordingDraftEntity(uuidV7(),id,id,"partial","final","","recoverable",1)
   repo.dao.putRecording(row)
@@ -33,18 +33,18 @@ class NotesRepositoryTest {
   assertNull(repo.dao.recording(row.id))
  }
  @Test fun localTrashSkipsUnsavedDraftsAndAccountReplicas()=runBlocking {
-  val trash=LocalTrash(repo,emptyList())
+  val trash=LocalTrash(repo)
   val id=repo.create("original")
   repo.setFlags(id,trashed=true)
   repo.dao.putDraft(DraftEntity(id,"unsaved",1))
   trash.expire(Long.MAX_VALUE)
   assertNotNull(repo.dao.get(id))
   assertEquals("unsaved",repo.dao.draftSnapshot(id)!!.body)
-  assertFalse(LocalTrash(NotesRepository(db,"account-test"),emptyList()).ownsTrash(null))
+  assertFalse(LocalTrash(NotesRepository(db,"account-test")).ownsTrash(null))
  }
  @Test fun localTrashExpiresAtThirtyDaysAndOnlyRemovesOwnedMedia()=runBlocking {
   val file=java.io.File.createTempFile("photo",".jpg").apply {writeText("photo")}
-  val trash=LocalTrash(repo,listOf(file.parentFile!!))
+  val trash=LocalTrash(NotesRepository(db,mediaDirectories=listOf(file.parentFile!!)))
   val id=repo.create("original #retain")
   repo.queueImage(id,file.absolutePath,"image/jpeg")
   repo.setFlags(id,trashed=true)
@@ -62,7 +62,7 @@ class NotesRepositoryTest {
  }
  @Test fun localTrashPreservesRestoredBoundAndSharedFiles()=runBlocking {
   val file=java.io.File.createTempFile("photo",".jpg").apply {writeText("photo")}
-  val trash=LocalTrash(repo,listOf(file.parentFile!!))
+  val trash=LocalTrash(NotesRepository(db,mediaDirectories=listOf(file.parentFile!!)))
   val id=repo.create("first")
   val other=repo.create("other")
   repo.queueImage(id,file.absolutePath,"image/jpeg")
@@ -83,6 +83,37 @@ class NotesRepositoryTest {
   assertTrue(file.exists())
   file.delete()
   Unit
+ }
+ @Test fun undoAfterKeepingACopyBringsBackBothTexts()=runBlocking {
+  val id=uuidV7();val copy=uuidV7()
+  repo.putNote(Note(id,"Other device",serverRev=2))
+  repo.putNote(Note(copy,"This phone",serverRev=1,conflictOf=id))
+  val replaced=repo.keepConflictCopy(copy)
+  assertEquals("This phone",repo.dao.get(id)!!.body);assertTrue(repo.dao.get(copy)!!.trashed)
+  repo.undoKeptCopy(copy,replaced)
+  assertEquals("Other device",repo.dao.get(id)!!.body)
+  assertEquals("This phone",repo.dao.get(copy)!!.body);assertFalse(repo.dao.get(copy)!!.trashed)
+  // Words written after the choice are newer than the undo.
+  val again=repo.keepConflictCopy(copy)
+  repo.update(id,"This phone, continued")
+  repo.undoKeptCopy(copy,again)
+  assertEquals("This phone, continued",repo.dao.get(id)!!.body);assertFalse(repo.dao.get(copy)!!.trashed)
+ }
+ @Test fun aNewProcessRemovesOnlyWhatAKilledOneLeftBehind()=runBlocking {
+  val pending=kotlin.io.path.createTempDirectory("synthetic-pending").toFile()
+  val downloads=kotlin.io.path.createTempDirectory("synthetic-downloads").toFile()
+  try {
+   val notes=NotesRepository(db,mediaDirectories=listOf(pending))
+   fun file(folder:java.io.File,name:String)=java.io.File(folder,name).apply {writeText("bytes")}
+   file(pending,"spunto-upload-old.bin");file(downloads,"spunto-download-old.partial");file(pending,"never-saved")
+   val attached=file(pending,"attached");notes.queueImage(notes.create("Photo"),attached.absolutePath,"image/jpeg")
+   val upload=newUploadFile(pending);val download=newDownloadFile(downloads)
+   val picked=newPickedImageFile(pending).apply {writeText("bytes")};val other=file(downloads,"recording.ogg")
+   deleteAbandonedTransfers(listOf(pending,downloads))
+   notes.deleteAbandonedImages(pending)
+   assertEquals(setOf(attached,upload,picked),pending.listFiles()!!.toSet())
+   assertEquals(setOf(download,other),downloads.listFiles()!!.toSet())
+  } finally {pending.deleteRecursively();downloads.deleteRecursively()}
  }
  @Test fun checkboxUsesCurrentTaskAndPreservesConcurrentProseAndLineEndings()=runBlocking {
   val shown=Note(uuidV7(),"- [ ] First\r\n- [ ] Second",serverRev=1)

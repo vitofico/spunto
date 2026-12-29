@@ -12,6 +12,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
+import io.theficos.spunto.data.local.imageLimit
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -64,17 +65,18 @@ class CaptureActivityTest {
         val folder = app.container.current.privateDirectory("pending-attachments")
         val before = folder.list().orEmpty().toSet()
         val notes = runBlocking { app.container.repository.dao.all().size }
+        val limit = runBlocking { imageLimit(app.container.repository.dao.state()) }
         val share = intent(Intent.ACTION_SEND).setDataAndType(null, "image/png").putExtra(Intent.EXTRA_STREAM, image)
         ActivityScenario.launch<CaptureActivity>(share).use {
             compose.waitUntil(10_000) { compose.onAllNodes(hasText("Save") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
             // The preview reads the same stream; count only what saving reads.
             app.contentResolver.call(image, "reset", null, null)
             compose.onNodeWithText("Save").performClick()
-            val refusal = hasText("Choose an image of at most 5 MB.") and SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+            val refusal = hasText("Choose an image of at most ${limit / 1_000_000} MB.") and SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
             compose.waitUntil(20_000) { compose.onAllNodes(refusal).fetchSemanticsNodes().isNotEmpty() }
         }
         val read = app.contentResolver.call(image, "state", null, null)!!.getLong("written")
-        assertTrue("Read $read bytes", read in 5_000_000L..6_000_000L)
+        assertTrue("Read $read bytes", read in limit..limit + 1_000_000L)
         assertEquals(before, folder.list().orEmpty().toSet())
         assertEquals(notes, runBlocking { app.container.repository.dao.all().size })
     }

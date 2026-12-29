@@ -73,12 +73,13 @@ class SyncEngine internal constructor(private val repository:NotesRepository, pr
    } else if(state.epoch!=epoch) {
     ownedTransaction {dao.putState(state.copy(epoch=epoch,cursor="$epoch.0",manifest="{}",catalog="{}"))}
    }
+   var uploadFailure:Exception?=null
    if(role!="viewer") try {
     if(dao.pendingAttachments().any {it.kind=="recording"}) {
      val manifest=api.manifest();val catalog=api.syncCatalog()
      persistPluginSnapshot(repository,config,epoch,manifest,catalog,configProvider=configProvider)
     }
-    uploadAttachments(api)
+    uploadFailure=uploadAttachments(api)
     sendDailyEntries(api)
     push(api,epoch)
     // Older builds kept refused decisions as failed note edits; let server copies settle them.
@@ -93,11 +94,13 @@ class SyncEngine internal constructor(private val repository:NotesRepository, pr
     state=dao.state()?:state
     val page=api.pull(state.cursor.ifEmpty { "$epoch.0" })
     if(page.epoch!=epoch) throw ApiException(409,"resync_required")
+    val unused=mutableListOf<String>()
     ownedTransaction {
      val protectedIds=dao.protectedNoteIds().toSet()
-     for(item in page.items) applyPull(item,protectedIds,epoch)
+     for(item in page.items) unused+=applyPull(item,protectedIds,epoch)
      putStateKeepingPluginCache(state.copy(epoch=page.epoch,cursor=page.cursor,pluginsRev=page.pluginsRev))
     }
+    repository.deleteUnusedMedia(unused)
     more=page.hasMore
    }
    state=dao.state()?:state
@@ -105,6 +108,8 @@ class SyncEngine internal constructor(private val repository:NotesRepository, pr
    val manifest=api.manifest()
    val catalog=api.syncCatalog()
    persistPluginSnapshot(repository,config,epoch,manifest,catalog,configProvider=configProvider)
+   // Everything else is up to date; the file still needs another pass.
+   uploadFailure?.let {throw it}
    val pending=dao.pendingOutboxCount()+dao.pendingDailyEntries().size
    repository.record("complete")
    SyncStatus.Complete(pending).also { mutableState.value=it }
@@ -341,7 +346,8 @@ class SyncEngine internal constructor(private val repository:NotesRepository, pr
    ownedTransaction { if(!dao.hasOutboxForNote(refresh.id)) { repository.putNote(original);repository.pruneUnlinkedAttachmentReferences(original.id,original.body);dao.removeRefresh(refresh.id) } }
   }
  }
- private suspend fun applyPull(item:PullItem,protectedIds:Set<String>,epoch:String) {
+ /** Returns the files of a note deleted elsewhere, to unlink once the page has committed. */
+ private suspend fun applyPull(item:PullItem,protectedIds:Set<String>,epoch:String):List<String> {
   val dao=repository.dao; val data=item.data
   when(item.kind) {
    "note" -> {
@@ -355,13 +361,17 @@ class SyncEngine internal constructor(private val repository:NotesRepository, pr
    }
    "tombstone" -> {
     val id=data.getValue("id").jsonPrimitive.content; val kind=data["kind"]?.jsonPrimitive?.content?:"note"
-    if(kind=="note") { dao.putTombstone(TombstoneEntity(id,System.currentTimeMillis(),epoch)); if(id !in protectedIds) { dao.remove(id);dao.clearLabels(id) } else dao.get(id)?.note()?.let { repository.putNote(it.copy(trashed=true,syncError="deleted_on_server")) } }
-    else dao.removeOutput(kind,id)
+    if(kind!="note") {dao.removeOutput(kind,id);return emptyList()}
+    dao.putTombstone(TombstoneEntity(id,System.currentTimeMillis(),epoch))
+    if(id in protectedIds) dao.get(id)?.note()?.let { repository.putNote(it.copy(trashed=true,syncError="deleted_on_server")) }
+    else if(repository.hasUnsavedWork(id)) { dao.remove(id);dao.clearLabels(id) }
+    else return repository.removeWithMedia(id)
    }
    "suggestion","annotation" -> { val id=data.getValue("id").jsonPrimitive.content; dao.putOutput(PluginOutputEntity(item.kind,id,data["note_id"]?.jsonPrimitive?.contentOrNull,data.toString())) }
   }
+  return emptyList()
  }
- private suspend fun uploadAttachments(api:ApiClient) {AttachmentUploader(repository,api.config,api,configProvider).uploadAll()}
+ private suspend fun uploadAttachments(api:ApiClient)=AttachmentUploader(repository,api.config,api,configProvider).uploadAll()
 
 }
 /** Retry only transient failures. A real network recovery shortens the timer immediately. */

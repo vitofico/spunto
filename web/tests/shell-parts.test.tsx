@@ -31,6 +31,29 @@ for (const chunk of [
     throw new Error("Chunk is gone");
   });
 
+const note = {
+  id: "first",
+  title: "First note",
+  body: "First note",
+  html: "<p>First note</p>",
+  labels: [],
+  created_at: "2026-12-01T10:00:00Z",
+  updated_at: "2026-12-01T10:00:00Z",
+  version: 1,
+  suggestions: [],
+  annotations: [],
+  source: { kind: "web", ref: null, url: null },
+};
+const start = () =>
+  render(
+    <QueryClientProvider client={queryClient}>
+      <ToastProvider>
+        <App />
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+const composer = () =>
+  screen.findByRole<HTMLTextAreaElement>("textbox", { name: "New note" });
 let changes: MockInstance<typeof api.changes>;
 const meta = { setup_pending: false, unencrypted: false, plugins_rev: 0 };
 beforeEach(() => {
@@ -51,7 +74,7 @@ beforeEach(() => {
       workspace_role: "owner",
     },
     "/api/v1/plugins/manifest": { ui: 1, plugins_rev: 0, plugins: [] },
-    "/api/v1/notes": { notes: [], next_cursor: null },
+    "/api/v1/notes": { notes: [note], next_cursor: null },
     "/api/v1/labels": { labels: [], total: 0 },
     "/api/v1/settings": { theme: "carta" },
   };
@@ -66,17 +89,13 @@ beforeEach(() => {
   changes = vi
     .spyOn(api, "changes")
     .mockImplementation(() => new Promise(() => {}));
-  render(
-    <QueryClientProvider client={queryClient}>
-      <ToastProvider>
-        <App />
-      </ToastProvider>
-    </QueryClientProvider>,
-  );
+  start();
 });
 afterEach(() => {
   cleanup();
   queryClient.clear();
+  localStorage.clear();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -125,4 +144,90 @@ it("stops saying offline once the change feed works, even if a refresh had faile
   await act(() => vi.advanceTimersByTimeAsync(5000));
   vi.useRealTimers();
   await waitFor(() => expect(banner()).toBeNull());
+});
+
+it("names every link of the collapsed navigation and stays collapsed next time", async () => {
+  await composer();
+  fireEvent.keyDown(document.body, { key: "[" });
+  expect(document.querySelector(".app.collapsed")).toBeTruthy();
+  const links = [...document.querySelectorAll(".rail nav a, .rail nav button")];
+  expect(links.length).toBeGreaterThan(5);
+  // The visible text is hidden here, so the name and the tooltip carry it.
+  for (const link of links) {
+    expect(link.getAttribute("aria-label")).toBeTruthy();
+    expect(link.getAttribute("title")).toBeTruthy();
+    expect(link.querySelector("svg")).toBeTruthy();
+  }
+  cleanup();
+  start();
+  await composer();
+  expect(document.querySelector(".app.collapsed")).toBeTruthy();
+});
+
+it("forgets a g that no second key followed", async () => {
+  const field = await composer();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  fireEvent.keyDown(document.body, { key: "g" });
+  vi.advanceTimersByTime(2000);
+  fireEvent.keyDown(document.body, { key: "n" });
+  await waitFor(() => expect(document.activeElement).toBe(field));
+  field.blur();
+  fireEvent.keyDown(document.body, { key: "g" });
+  vi.advanceTimersByTime(500);
+  fireEvent.keyDown(document.body, { key: "t" });
+  expect(location.pathname).toBe("/trash");
+  act(() => history.replaceState(null, "", "/"));
+});
+
+it("undoes the last action on a note with z", async () => {
+  const flags = vi.spyOn(api, "flags").mockResolvedValue(undefined as never);
+  const entry = await waitFor(() => {
+    const card = document.querySelector<HTMLElement>("article.entry");
+    if (!card) throw new Error("No note yet");
+    return card;
+  });
+  fireEvent.keyDown(document.body, { key: "z" });
+  fireEvent.keyDown(entry, { key: "y" });
+  await screen.findByRole("button", { name: "Undo" });
+  expect(flags.mock.calls).toEqual([["first", { archived: true }]]);
+  fireEvent.keyDown(document.body, { key: "z" });
+  expect(flags).toHaveBeenLastCalledWith("first", { archived: false });
+  fireEvent.keyDown(document.body, { key: "z" });
+  expect(flags).toHaveBeenCalledTimes(2);
+});
+
+it("leaves the focus where it went while a capture was being saved", async () => {
+  let saved!: () => void;
+  vi.spyOn(api, "createNote").mockReturnValue(
+    new Promise((resolve) => {
+      saved = () => resolve({ ...note, id: "second" } as never);
+    }),
+  );
+  const field = await composer();
+  fireEvent.change(field, { target: { value: "A thought" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(document.activeElement).toBe(field));
+  const elsewhere = screen.getByRole("link", { name: "All notes" });
+  elsewhere.focus();
+  await act(async () => saved());
+  await waitFor(() => expect(localStorage.length).toBeGreaterThan(0));
+  await act(() => new Promise((settle) => setTimeout(settle, 20)));
+  expect(document.activeElement).toBe(elsewhere);
+});
+
+it("speaks up when starting takes long and then offers another try", async () => {
+  await composer();
+  cleanup();
+  queryClient.clear();
+  vi.mocked(api.meta).mockReturnValue(new Promise(() => {}));
+  vi.useFakeTimers();
+  start();
+  expect(screen.queryByText("Connecting…")).toBeNull();
+  act(() => vi.advanceTimersByTime(3000));
+  expect(screen.getByText("Connecting…")).toBeTruthy();
+  act(() => vi.advanceTimersByTime(12000));
+  expect(screen.getByRole("alert").textContent).toBe("Can’t reach the server.");
+  expect(
+    screen.getByRole("button", { name: "Try again" }).hasAttribute("disabled"),
+  ).toBe(false);
 });

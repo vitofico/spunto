@@ -17,21 +17,23 @@ class AttachmentUploader(
 ) {
  private val root=config.serverUrl.trimEnd('/')
  private val dao=repository.dao
- suspend fun uploadAll()=withContext(Dispatchers.IO) {
-  if(!config.ownsReplica(repository.replicaId)) return@withContext
+ /** Tries every file. Returns the first failure a later pass may cure, so one file cannot hold up the rest of the sync. */
+ suspend fun uploadAll():Exception?=withContext(Dispatchers.IO) {
+  if(!config.ownsReplica(repository.replicaId)) return@withContext null
+  var failure:Exception?=null
   for(candidate in dao.pendingAttachments()) {
    var spool:File?=null;var claimed:AttachmentEntity?=null
    try {
     val state=dao.state()?:SyncStateEntity()
     if(state.serverUrl!=root || candidate.serverUrl.isNotEmpty() && candidate.serverUrl!=root) continue
     if(candidate.kind=="recording" && !recordingPluginFacts(state).captureAllowed) {pause(candidate,"voice_memos_disabled");continue}
-    val maximum=if(candidate.kind=="image") minOf(state.maxUploadBytes,GENERATED_IMAGE_LIMIT) else state.maxUploadBytes
+    val maximum=if(candidate.kind=="image") imageLimit(state) else state.maxUploadBytes
     require(candidate.kind in setOf("image","recording"))
     val source=File(candidate.localPath)
     require(source.isFile && source.length() in 1..maximum) {"attachment_unavailable"}
     val expected=if(candidate.sha256.isEmpty()) attachmentDigest(source,maximum) else (candidate.byteSize.takeIf {it>0} ?: source.length()) to candidate.sha256
     val expectedSize=expected.first
-    val uploadFile=File.createTempFile("spunto-upload-",".bin",source.parentFile);spool=uploadFile
+    val uploadFile=newUploadFile(source.parentFile);spool=uploadFile
     val digest=MessageDigest.getInstance("SHA-256");var total=0L
     source.inputStream().use {input -> uploadFile.outputStream().use {output -> val buffer=ByteArray(32*1024);while(true) {currentCoroutineContext().ensureActive();val n=input.read(buffer);if(n<0) break;total+=n;require(total<=maximum);digest.update(buffer,0,n);output.write(buffer,0,n)}}}
     val hash=digest.digest().joinToString("") {"%02x".format(it)}
@@ -79,13 +81,15 @@ class AttachmentUploader(
      claimed?.let {pause(it,"read_only_space")}
      throw error
     }
-    val global=error is ApiException && error.status in setOf(401,403)
+    val global=error is SyncStoppedException || error is ApiException && error.status in setOf(401,403)
     val permanent=error is IllegalArgumentException || error is java.io.FileNotFoundException || error is ApiException && error.status in 400..499 && error.status !in setOf(401,403,408,429)
     val code=if(error is ApiException) {when(error.status) {401 -> "auth_required";413 -> "attachment_too_large";else -> error.code}} else if(error is IllegalArgumentException || error is java.io.FileNotFoundException) "attachment_invalid" else "upload_failed"
     repository.db.withTransaction {val item=dao.attachment(candidate.id);if(item==claimed || claimed==null && item==candidate) item?.let {dao.putAttachment(it.copy(status=if(permanent && error is ApiException) "refused" else if(permanent) "blocked" else "failed",error=code))}}
-    if(global || !permanent) throw error
+    if(global) throw error
+    if(!permanent && failure==null) failure=error
    } finally {spool?.delete()}
   }
+  failure
  }
  private suspend fun pause(snapshot:AttachmentEntity,reason:String)=repository.db.withTransaction {
   dao.attachment(snapshot.id)?.takeIf {it==snapshot}?.let {dao.putAttachment(it.copy(status="paused",error=reason))}

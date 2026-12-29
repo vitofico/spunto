@@ -3,7 +3,14 @@ import CommandResult from "../../features/CommandResult";
 import { t, useLanguage } from "../../lib/i18n";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
-import { useLabels, useNote, useSearch, useWorkspaceRole } from "../../lib";
+import {
+  useLabels,
+  useNote,
+  useSearch,
+  useSettled,
+  useWorkspaceRole,
+} from "../../lib";
+import { openComposer } from "../../lib/composer";
 import { Icon } from "./Icon";
 import { PaletteCommands, type CommandOrigin } from "../../features/Slots";
 import { fold, noteSummary } from "../../lib/text";
@@ -63,9 +70,13 @@ export function Palette({
     { mode: "keyword", limit: 6 },
     searchReady,
   );
-  const notes = searchReady
-    ? (results.data?.pages.flatMap((page) => page.hits).slice(0, 6) ?? [])
-    : [];
+  const searching = !!keyword && !result && (!searchReady || results.isPending);
+  const notes = useSettled(
+    searchReady
+      ? (results.data?.pages.flatMap((page) => page.hits).slice(0, 6) ?? [])
+      : [],
+    searching,
+  );
   const labelQuery = fold(keyword.replace(/^#/, "").trim());
   const matchingLabels = (labels.data?.labels ?? [])
     .map((label) => {
@@ -86,13 +97,11 @@ export function Palette({
   const words = fold(keyword);
   const matches = (label: string) => fold(label).includes(words);
   const searchStatus =
-    !searchReady || results.error
+    !searchReady || results.error || notes.length
       ? ""
       : results.isPending
         ? t("search.searching_your_notes")
-        : notes.length
-          ? ""
-          : t("palette.no_notes_match_this_search");
+        : t("palette.no_notes_match_this_search");
   // Rows come from this file and from plugin commands, so selection works on the DOM.
   const rows = () => [
     ...(list.current?.querySelectorAll<HTMLElement>("button:not(:disabled)") ??
@@ -180,7 +189,16 @@ export function Palette({
   }
   const actions: { label: string; keys?: string; run: () => void }[] = [
     ...(canEdit
-      ? [{ label: t("app.new_note"), keys: "n", run: () => go("/") }]
+      ? [
+          {
+            label: t("app.new_note"),
+            keys: "n",
+            run: () => {
+              onClose();
+              openComposer(location, navigate);
+            },
+          },
+        ]
       : []),
     { label: t("palette.go_to_archive"), run: () => go("/archive") },
     { label: t("app.go_to_trash"), keys: "g t", run: () => go("/trash") },
@@ -343,6 +361,7 @@ export function Palette({
                 className="palette-group"
                 role="group"
                 aria-label={t("review.notes")}
+                aria-busy={searching}
               >
                 <div className="overline" aria-hidden="true">
                   {t("review.notes")}

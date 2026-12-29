@@ -343,7 +343,7 @@ async def test_unchanged_notes_are_rendered_once_across_list_refreshes(server, m
     monkeypatch.setattr(
         render._MARKDOWN, "parse", lambda body, env: parsed.append(body) or original(body, env)
     )
-    render._render_cached.cache_clear()
+    render._CACHE.clear()
 
     async def bodies():
         page = (await server.client.get("/api/v1/notes", params={"render": "html"})).json()
@@ -359,9 +359,30 @@ async def test_unchanged_notes_are_rendered_once_across_list_refreshes(server, m
     assert changed.status_code == 200, changed.text
     second = await bodies()
     assert second[edited["id"]] == "<p>After</p>\n" and parsed[2:] == ["After"]
-    long = "word " * 5_000
-    render_markdown(long)
-    assert render._render_cached.cache_info().currsize == 3
+    assert len(render._CACHE) == 3
+
+
+def test_rendered_notes_are_kept_within_a_fixed_amount_of_memory(monkeypatch):
+    from spunto.core import render
+
+    cache = render._RenderCache(limit=2_000_000, entry_limit=256 * 1024)
+    monkeypatch.setattr(render, "_CACHE", cache)
+    # Labels multiply the length as HTML; the emoji makes each character take four bytes.
+    bodies = [f"\U0001f388 {n} " + "#ab " * 200 for n in range(60)]
+    html = [render_markdown(body) for body in bodies]
+    assert 0 < cache.size <= cache.limit and 0 < len(cache) < len(bodies)
+    kept = list(cache._entries.items())
+    assert cache.size == sum(render._held(*item) for item in kept)
+    assert [body for body, _ in kept] == bodies[-len(kept) :]
+    # The result is the same whether it was kept or not, and reading an entry keeps it longer.
+    assert [render_markdown(body) for body in bodies] == html == [*map(render._render, bodies)]
+    oldest = next(iter(cache._entries))
+    render_markdown(oldest)
+    render_markdown("Another " + "#ab " * 2_000)
+    assert cache.get(oldest) is not None
+    held = len(cache)
+    render_markdown("\U0001f388" + "#ab " * 5_000)
+    assert len(cache) == held and cache.size <= cache.limit
 
 
 @pytest.mark.parametrize(

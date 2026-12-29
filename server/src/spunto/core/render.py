@@ -3,8 +3,10 @@
 import re
 import uuid
 from bisect import bisect_right
-from functools import lru_cache
+from collections import OrderedDict
 from html import escape
+from sys import getsizeof
+from threading import Lock
 from urllib.parse import quote
 
 import nh3
@@ -172,10 +174,59 @@ def _cleaner() -> nh3.Cleaner:
 _CLEANER = _cleaner()
 
 
+def _held(body: str, html: str) -> int:
+    return getsizeof(body) + getsizeof(html) + 200  # The entry around two short strings counts too.
+
+
+class _RenderCache:
+    """The HTML of the bodies used last, within a fixed amount of memory for all accounts.
+
+    HTML can be many times longer than its note, and one emoji makes Python store four bytes for
+    every character, so a number of notes says little about the memory they take.
+    """
+
+    def __init__(self, limit: int, entry_limit: int):
+        self.limit, self.entry_limit, self.size = limit, entry_limit, 0
+        self._entries: OrderedDict[str, str] = OrderedDict()
+        self._lock = Lock()
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    def get(self, body: str) -> str | None:
+        with self._lock:
+            if (html := self._entries.get(body)) is not None:
+                self._entries.move_to_end(body)
+            return html
+
+    def put(self, body: str, html: str) -> None:
+        size = _held(body, html)
+        if size > self.entry_limit:
+            return
+        with self._lock:
+            if body in self._entries:
+                return
+            self._entries[body] = html
+            self.size += size
+            while self.size > self.limit:
+                self.size -= _held(*self._entries.popitem(last=False))
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+            self.size = 0
+
+
+_CACHE = _RenderCache(limit=32 * 1024 * 1024, entry_limit=256 * 1024)
+
+
 def render_markdown(body: str) -> str:
     """The result depends only on the body, so callers add anything about the reader later."""
-    # List refreshes render mostly unchanged notes. Long ones would hold too much memory.
-    return _render_cached(body) if len(body) <= 8_000 else _render(body)
+    # List refreshes render mostly unchanged notes.
+    if (html := _CACHE.get(body)) is None:
+        html = _render(body)
+        _CACHE.put(body, html)
+    return html
 
 
 def _render(body: str) -> str:
@@ -193,6 +244,3 @@ def _render(body: str) -> str:
             html,
         )
     return _CLEANER.clean(html)
-
-
-_render_cached = lru_cache(maxsize=512)(_render)

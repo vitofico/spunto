@@ -39,7 +39,7 @@ test("writing controls, save status and returned focus remain usable with enlarg
   const search = page.getByRole("button", { name: "Search", exact: true });
   await search.click();
   await expect(
-    page.getByRole("searchbox", { name: "Search and commands" }),
+    page.getByRole("combobox", { name: "Search and commands" }),
   ).toBeFocused();
   await page.getByRole("button", { name: "Close search and commands" }).click();
   await expect(search).toBeFocused();

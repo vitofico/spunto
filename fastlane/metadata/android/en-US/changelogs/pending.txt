@@ -1,0 +1,1 @@
+Unsaved collection changes survive a lost connection. Back asks before discarding collection or model changes. Stop an Ask question while it is being answered. Entries that could not sync say what to do. TalkBack announces results and errors. Decisions open offline. Searches, filters and open editors stay after a rotation. Notes from other years show the year.

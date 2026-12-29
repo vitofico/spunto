@@ -8,7 +8,6 @@ import shutil
 from pathlib import Path
 
 from fastapi import Request
-from fastapi.responses import StreamingResponse
 
 from spunto.api.errors import Problem
 from spunto.auth.accounts import digest
@@ -136,14 +135,17 @@ def install(app, manager):
         import tempfile
         import zipfile
 
-        from spunto.api.notes import _chunks
+        from spunto.api.notes import zip_download
         from spunto.auth.tokens import Principal
+        from spunto.core.export import export_directory
         from spunto.core.postgres_export import build_postgres_zip
 
         user_id = request.state.account["id"]
         if request.state.hosted_principal.kind != "session":
             raise Problem(403, "session_required", "Export your account from a browser session.")
-        handle, filename = tempfile.mkstemp(suffix=".zip", prefix="spunto-account-")
+        handle, filename = tempfile.mkstemp(
+            suffix=".zip", prefix="spunto-account-", dir=export_directory(manager.settings)
+        )
         import os
 
         os.close(handle)
@@ -173,11 +175,7 @@ def install(app, manager):
                         archive.write(path, name)
 
             await asyncio.to_thread(combine)
-            return StreamingResponse(
-                _chunks(Path(filename)),
-                media_type="application/zip",
-                headers={"Content-Disposition": "attachment; filename=spunto-account.zip"},
-            )
+            return zip_download(Path(filename), "spunto-account.zip")
         except BaseException:
             await asyncio.to_thread(Path(filename).unlink, missing_ok=True)
             raise
@@ -207,38 +205,45 @@ def install(app, manager):
                     "closure_required",
                     "A prepared operation for this exact account is required.",
                 )
-            if closure["state"] != "prepared":
-                return {"account_id": user_id, "state": closure["state"]}
-            shared, grants = await blockers(conn, user_id)
-            if (shared or grants) and not closure["shared_choice"]:
-                raise Problem(
-                    409,
-                    "shared_data_requires_choice",
-                    "Shared ownership changed; confirm the shared-data choice again.",
-                )
-            owned = await (
+            state, workspaces = closure["state"], closure["workspaces"]
+            if state == "prepared":
+                shared, grants = await blockers(conn, user_id)
+                if (shared or grants) and not closure["shared_choice"]:
+                    raise Problem(
+                        409,
+                        "shared_data_requires_choice",
+                        "Shared ownership changed; confirm the shared-data choice again.",
+                    )
+                owned = await (
+                    await conn.execute(
+                        "SELECT id FROM public.spunto_workspace WHERE created_by=%s ORDER BY id",
+                        (user_id,),
+                    )
+                ).fetchall()
+                state, workspaces = "closed", [workspace["id"] for workspace in owned]
                 await conn.execute(
-                    "SELECT id FROM public.spunto_workspace WHERE created_by=%s ORDER BY id",
-                    (user_id,),
+                    "UPDATE public.spunto_account SET closed_at=%s WHERE id=%s", (now_ms(), user_id)
                 )
-            ).fetchall()
-            await conn.execute(
-                "UPDATE public.spunto_account SET closed_at=%s WHERE id=%s", (now_ms(), user_id)
-            )
-            await conn.execute(
-                "UPDATE public.spunto_login_session SET revoked_at=%s WHERE user_id=%s",
-                (now_ms(), user_id),
-            )
-            await conn.execute("DELETE FROM public.spunto_pairing WHERE user_id=%s", (user_id,))
-            identity = (
-                digest(account["issuer"] + "\0" + account["subject"]) if account["issuer"] else None
-            )
-            await conn.execute(
-                "UPDATE public.spunto_account_closure SET "
-                "state='closed',identity_digest=%s,workspaces=%s::jsonb WHERE id=%s",
-                (identity, json.dumps([w["id"] for w in owned]), closure["id"]),
-            )
-        return {"account_id": user_id, "state": "closed"}
+                await conn.execute(
+                    "UPDATE public.spunto_login_session SET revoked_at=%s WHERE user_id=%s",
+                    (now_ms(), user_id),
+                )
+                await conn.execute("DELETE FROM public.spunto_pairing WHERE user_id=%s", (user_id,))
+                identity = (
+                    digest(account["issuer"] + "\0" + account["subject"])
+                    if account["issuer"]
+                    else None
+                )
+                await conn.execute(
+                    "UPDATE public.spunto_account_closure SET "
+                    "state='closed',identity_digest=%s,workspaces=%s::jsonb WHERE id=%s",
+                    (identity, json.dumps(workspaces), closure["id"]),
+                )
+        # Nothing more may leave in this person's name while the purge is awaited.
+        # Repeating the request also ends the work an interrupted one left running.
+        for workspace_id in workspaces:
+            await manager.stop_runtime(workspace_id)
+        return {"account_id": user_id, "state": state}
 
     @app.post("/internal/v1/accounts/{user_id}/purge")
     async def purge(user_id: str, body: dict, request: Request):
@@ -253,12 +258,7 @@ def install(app, manager):
             return {"account_id": user_id, "state": "purged"}
         # Close only this account's owned runtimes, never a space it merely joined.
         for workspace_id in row["workspaces"]:
-            async with manager._lock:
-                runtime = manager._runtimes.get(workspace_id)
-            if runtime:
-                await runtime.host.close()
-                await runtime.ai.close()
-                manager._runtimes.pop(workspace_id, None)
+            await manager.stop_runtime(workspace_id)
             for directory in (
                 manager.settings.data_dir / "workspaces" / workspace_id,
                 manager.settings.attachments_dir / workspace_id,

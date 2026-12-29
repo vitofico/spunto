@@ -39,6 +39,7 @@
  <string name="sys_recording_stopped_text_kept">Enregistrement arrêté. Votre texte est conservé.</string>
  <string name="sys_previous_recording">Récupérez, enregistrez ou supprimez l’enregistrement déjà conservé avec ce brouillon.</string>
  <string name="sys_server_unreachable">Serveur injoignable. Vos notes restent sur ce téléphone.</string>
+ <string name="sys_phone_failure">L’opération n’a pas pu se terminer sur le téléphone. Vérifiez l’espace libre et réessayez.</string>
  <string name="sys_account_changed">Le compte a changé. Continuez depuis le compte actuel.</string>
  <string name="sys_same_server">Reconnectez-vous au même serveur. Déconnectez-vous avant de connecter une autre instance.</string>
  <string name="sys_account_changed_pairing">Le compte a changé pendant l’association. Réessayez depuis le compte actuel.</string>

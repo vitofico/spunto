@@ -2,6 +2,7 @@
 
 from pydantic import Field
 
+from spunto.ai.errors import AIError
 from spunto.ai.output import Output
 from spunto.api.errors import Problem
 from spunto.core.text import labels
@@ -25,7 +26,8 @@ SOURCE_LANGUAGES = ("auto", *LANGUAGES)
 
 
 class Translation(Output):
-    body: str = Field(min_length=1, max_length=20_000)
+    # Translations are often longer than their source, which has at most 20,000 characters.
+    body: str = Field(min_length=1, max_length=30_000)
 
 
 def language_preference_key(ctx: Ctx) -> str:
@@ -113,7 +115,7 @@ async def translate(
     if [x.key for x in labels(answer.body)] != [
         x.key for x in labels(note["body"])
     ] or markdown_links(answer.body) != markdown_links(note["body"]):
-        raise ValueError("translation_changed_labels_or_links")
+        raise AIError("validation", "ai_invalid_output")
     # Saving a standalone translation creates a distinct linked note. Preserve existing
     # quoted code and tasks, including order, while allowing new explanatory examples.
     original_structure = protected_structure(note["body"])
@@ -122,7 +124,7 @@ async def translate(
             422, "writing_structure_changed", tr("The proposed text changed tasks or code.")
         )
     if len(answer.body.encode()) > 55_000:
-        raise ValueError("translation_exceeds_storage_budget")
+        raise AIError("validation", "ai_invalid_output")
     await unchanged(ctx, [note])
     key = fingerprint(
         ["translate", user_id, source, language, note_id, note["version"], answer.body]

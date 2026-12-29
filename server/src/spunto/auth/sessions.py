@@ -17,6 +17,17 @@ LIFETIME_MS = 90 * DAY_MS
 TOUCH_EVERY_MS = 60 * 1000
 
 
+# The credentials that still let someone in: resolve() refuses an idle browser session too.
+LIVE = (
+    "revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?) "
+    "AND (kind <> 'session' OR coalesce(last_used_at, created_at) > ?)"
+)
+
+
+def live_args(now: int) -> tuple[int, int]:
+    return now, now - IDLE_MS
+
+
 def cookie_name(settings: Settings) -> str:
     # Browsers accept a __Host- cookie only over HTTPS, so on a plain-HTTP LAN
     # the session rides in a plain cookie instead of failing silently (D33).

@@ -361,3 +361,28 @@ async def test_review_now_command_is_opt_in_online_and_no_new_note_or_tool_surfa
     )
     validate_output(result)
     assert "Not enough eligible usage" in result["text"]
+
+
+async def test_invalid_proposal_does_not_discard_the_valid_ones(curation):
+    host, provider, notes, _ = curation
+    await notes.create("Known evidence #old")
+    labelled = await notes.create("Already labelled #topic")
+    loose = [await notes.create(f"Loose note {number}") for number in range(2)]
+    ids = [note["id"] for note in loose]
+    provider.answer = {
+        "proposals": [
+            proposal("invented", None),
+            proposal(None, "mixed", note_ids=[ids[0], labelled["id"]]),
+        ]
+    }
+    with pytest.raises(ValueError, match="invalid_label_rename"):
+        await gardener.review_now(context(host))
+    provider.answer = {
+        "proposals": [
+            proposal("invented", None),
+            proposal("old", "clearer"),
+            proposal(None, "loose", note_ids=ids),
+        ]
+    }
+    await gardener.review_now(context(host))
+    assert {p["payload"]["new"] for p in await proposals(host)} == {"clearer", "loose"}

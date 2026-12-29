@@ -45,6 +45,10 @@ class AskConversationTest {
   assertTrue(supportsAskConversation(manifest(conversation=true)))
   assertFalse("A version string does not advertise a protocol",supportsAskConversation(manifest(version="99.0.0")))
  }
+ @Test fun onlyServersThatKnowStopReceiveIt() {
+  assertTrue(supportsAskStop(manifest(conversation=true,version="1.4.0")))
+  assertFalse(supportsAskStop(manifest(conversation=true,version="1.3.1")))
+ }
  @Test fun anotherPluginsClearCommandAndAMissingManifestDoNotAdvertiseAskHistory() {
   assertFalse(supportsAskConversation(manifest(plugin="another-plugin",conversation=true)))
   assertFalse(supportsAskConversation(JsonObject(emptyMap())))

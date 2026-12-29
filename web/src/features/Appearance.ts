@@ -1,5 +1,5 @@
 import { t } from "../lib/i18n";
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { defaultTheme, themeCatalog, type Theme } from "../lib/theme-catalog";
@@ -157,6 +157,16 @@ export function readDeviceAppearance(): DeviceAppearance {
   }
 }
 let appearanceGeneration = 0;
+let failedPack: string | undefined;
+/** The installed colour pack whose stylesheet last failed to load, until one applies. */
+export const useFailedPack = () =>
+  useSyncExternalStore(
+    (changed) => {
+      window.addEventListener("spunto:appearance", changed);
+      return () => window.removeEventListener("spunto:appearance", changed);
+    },
+    () => failedPack,
+  );
 export function applyAppearance(
   theme: Theme,
   mode: Mode,
@@ -170,6 +180,7 @@ export function applyAppearance(
   const choice = validThemeId(accent) ? accent : null;
   const apply = () => {
     if (generation !== appearanceGeneration) return;
+    failedPack = undefined;
     document.documentElement.dataset.theme = selected;
     document.documentElement.dataset.mode = mode;
     if (choice) document.documentElement.dataset.accent = choice;
@@ -215,6 +226,7 @@ export function applyAppearance(
     if (generation !== appearanceGeneration) return;
     link.remove();
     links.filter((old) => old !== link).forEach((old) => old.remove());
+    failedPack = selected;
     document.documentElement.dataset.theme = defaultTheme.id;
     document.documentElement.dataset.mode = mode;
     delete document.documentElement.dataset.accent;

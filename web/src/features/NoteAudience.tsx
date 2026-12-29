@@ -20,16 +20,21 @@ export function NoteAudience({
   const space = spaces.data?.workspaces.find(
     (item) => item.id === session?.workspace_id,
   );
+  // Until the space is known, no line may claim who reads the note.
+  const audience =
+    !hosted || space?.personal
+      ? "audience.personal"
+      : space
+        ? "audience.space"
+        : spaces.data
+          ? "audience.shared"
+          : spaces.isError
+            ? "audience.unavailable"
+            : null;
+  if (!audience && !privateNote) return null;
   return (
     <p className="muted">
-      {t(
-        !hosted || space?.personal
-          ? "audience.personal"
-          : space
-            ? "audience.space"
-            : "audience.shared",
-        { name: space?.name ?? "" },
-      )}{" "}
+      {audience && t(audience, { name: space?.name ?? "" })}{" "}
       {privateNote && t("audience.private")}
     </p>
   );

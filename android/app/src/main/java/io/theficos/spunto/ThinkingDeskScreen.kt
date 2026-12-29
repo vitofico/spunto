@@ -84,6 +84,8 @@ internal class ThinkingDeskSession {
         private set
     var busy by mutableStateOf(false)
     var error by mutableStateOf("")
+    var filter by mutableStateOf("")
+    var alphabetical by mutableStateOf(false)
     val insideDesk: Boolean
         get() = result?.let { response ->
             val args = response["command_args"] as? JsonObject ?: JsonObject(emptyMap())
@@ -139,20 +141,18 @@ internal class ThinkingDeskSession {
                 Text(resources.getString(R.string.settings_thinking_desk_resume),
                     modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                 Button(onClick = { runDesk(index.newArgs) }, enabled = online && !session.busy) { Text(index.newTitle) }
-                var filter by remember { mutableStateOf("") }
-                var alphabetical by remember { mutableStateOf(false) }
                 val focus = remember { FocusRequester() }
-                val matches = remember(index,filter,alphabetical) { index.desks.matchingDesks(filter,alphabetical) }
+                val matches = remember(index,session.filter,session.alphabetical) { index.desks.matchingDesks(session.filter,session.alphabetical) }
                 OutlinedTextField(
-                    value=filter, onValueChange={filter=it}, singleLine=true,
+                    value=session.filter, onValueChange={session.filter=it}, singleLine=true,
                     label={ Text(resources.getString(R.string.thinking_desk_search)) },
                     modifier=Modifier.fillMaxWidth().focusRequester(focus),
                 )
                 FlowRow(horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
-                    if (filter.isNotEmpty()) TextButton(onClick={filter=""; focus.requestFocus()}) {
+                    if (session.filter.isNotEmpty()) TextButton(onClick={session.filter=""; focus.requestFocus()}) {
                         Text(resources.getString(R.string.thinking_clear))
                     }
-                    FilterChip(selected=alphabetical, onClick={alphabetical=!alphabetical},
+                    FilterChip(selected=session.alphabetical, onClick={session.alphabetical=!session.alphabetical},
                         label={Text(resources.getString(R.string.thinking_desk_alpha))})
                     TextButton(onClick={runDesk(JsonObject(emptyMap()))}, enabled=online && !session.busy) {
                         Text(resources.getString(R.string.thinking_refresh))

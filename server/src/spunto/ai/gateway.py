@@ -8,7 +8,7 @@ import json
 import logging
 import math
 from contextvars import ContextVar
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -16,21 +16,21 @@ from pydantic import ValidationError
 from spunto.ai.adapters import Anthropic, OpenAI
 from spunto.ai.errors import AIError
 from spunto.ai.output import Output, Transcript, closed_schema, parse_output
-from spunto.ai.passages import evidence, source_passages
+from spunto.ai.passages import evidence, source_passages, unfenced
 from spunto.ai.profiles import CAPABILITIES, Profile
 from spunto.ai.queue import ProfileQueue
 from spunto.ai.quota import QuotaExceeded, Usage, action
 from spunto.store.db import now_ms
 
-JSON_OBJECT_TTL_MS = 24 * 60 * 60 * 1000
+QUIRK_TTL_MS = 24 * 60 * 60 * 1000
+STAT_DAYS = 30
+log = logging.getLogger("spunto.ai")
 
 
 def _active_quirk(raw):
     value = json.loads(raw)
     # Older entries have no expiry and may have been stored after a failed retry.
-    if value.get("mode") == "json_object" and value.get("expires_at", 0) <= now_ms():
-        return {}
-    return value
+    return value if value.get("expires_at", 0) > now_ms() else {}
 
 
 class Probe(Output):
@@ -228,6 +228,16 @@ class Gateway:
             if generation != self.generation:
                 raise AIError("unavailable", "ai_configuration_changed")
 
+        def failed(code, status=None):
+            log.warning(
+                "profile=%s capability=%s plugin=%s code=%s status=%s",
+                p.name,
+                capability,
+                plugin_id,
+                code,
+                status or "-",
+            )
+
         try:
             p = self.profile_for(capability, profile=profile)
             queue = self.queues[p.name]
@@ -251,6 +261,7 @@ class Gateway:
             unchanged()
             return result
         except TimeoutError:
+            failed("ai_provider_timeout")
             if current():
                 queue.pause()
             await self._count(plugin_id, capability, "provider_error", usage)
@@ -261,8 +272,9 @@ class Gateway:
             ) from None
         except AIError as exc:
             if exc.category == "provider":
-                if current() and p.name in self.queues:
-                    self.queues[p.name].pause()
+                failed(exc.code, exc.status)
+                if not exc.rejected and current() and p.name in self.queues:
+                    self.queues[p.name].pause(exc.retry_after)
                     exc.retry_after = max(
                         0, self.queues[p.name].paused_until - self.queues[p.name].clock()
                     )
@@ -420,7 +432,7 @@ class Gateway:
             generation = self.generation
             model = getattr(p, capability + "_model")
             quirk = await self._quirk(p, model)
-            fallback = False
+            fallback, learned = False, None
             invalid = set()
             for attempt in range(2):
                 while True:
@@ -526,9 +538,9 @@ class Gateway:
                             ask_evidence[1].update(
                                 (n["id"], n["body"][:280].strip()) for n in actual
                             )
-                        if fallback:
+                        if learned:
                             await self._quirk(
-                                p, model, {**quirk, "expires_at": now_ms() + JSON_OBJECT_TTL_MS}
+                                p, model, {**learned, "expires_at": now_ms() + QUIRK_TTL_MS}
                             )
                         return value, attempt > 0 or fallback
                     except AIError as exc:
@@ -539,7 +551,7 @@ class Gateway:
                             and quirk.get("mode") != "json_object"
                         ):
                             fallback = True
-                            quirk = {"mode": "json_object", "schema_prompt": True}
+                            quirk = learned = {"mode": "json_object", "schema_prompt": True}
                             continue
                         # A schema repair cannot increase the output budget.
                         if exc.category != "validation" or exc.code == "ai_output_truncated":
@@ -564,10 +576,11 @@ class Gateway:
                             )
                         else:
                             invalid.add("meaning")
-                        if isinstance(exc, ValidationError) and "missing" in types and not fallback:
-                            quirk = await self._quirk(p, model, {**quirk, "schema_prompt": True})
+                        if isinstance(exc, ValidationError) and "missing" in types and not quirk:
+                            # Remembered only when the retry shows that the schema helps.
+                            learned = {"schema_prompt": True}
                     break
-            logging.getLogger("spunto.ai").warning(
+            log.warning(
                 "plugin=%s capability=%s code=ai_invalid_output validation=%s",
                 plugin_id,
                 capability,
@@ -686,10 +699,13 @@ class Gateway:
                     )
                     if len(value.text) > max(40, duration_s * 40):
                         raise ValueError
+                    # A model that loops on silence repeats a phrase over a dozen words or
+                    # more. A person can say "no no no no".
                     words = value.text.casefold().split()
                     for size in range(1, 9):
-                        for i in range(max(0, len(words) - size * 4 + 1)):
-                            if words[i : i + size] * 4 == words[i : i + size * 4]:
+                        times = max(4, math.ceil(12 / size))
+                        for i in range(max(0, len(words) - size * times + 1)):
+                            if words[i : i + size] * times == words[i : i + size * times]:
                                 raise ValueError
                     return value, attempt > 0
                 except AIError as exc:
@@ -729,8 +745,16 @@ class Gateway:
         )
 
     async def status(self):
+        since = (datetime.now(UTC).date() - timedelta(days=STAT_DAYS - 1)).isoformat()
         async with self.store.read() as conn:
-            rows = await conn.execute_fetchall("SELECT * FROM ai_stat ORDER BY day DESC")
+            rows = await conn.execute_fetchall(
+                "SELECT MAX(day) AS day,plugin_id,capability,outcome,CAST(SUM(n) AS BIGINT) AS n,"
+                "CAST(SUM(input_tokens) AS BIGINT) AS input_tokens,"
+                "CAST(SUM(output_tokens) AS BIGINT) AS output_tokens FROM ai_stat WHERE day>=? "
+                "GROUP BY plugin_id,capability,outcome "
+                "ORDER BY MAX(day) DESC,plugin_id,capability,outcome",
+                (since,),
+            )
             quirks = await conn.execute_fetchall(
                 "SELECT key,value FROM meta WHERE key LIKE 'ai:quirk:%'"
             )
@@ -776,13 +800,29 @@ class Gateway:
     async def health_check(self):
         generation = self.generation
         settings = self.settings
-        results = []
+        capabilities = {}
         for cap, name in settings.ai_bindings.items():
+            capabilities.setdefault(name, []).append(cap)
+        # One slow provider must not delay the others. Checks of one profile stay in
+        # order, because each of them lifts the pause that the previous one can set.
+        checked = await asyncio.gather(
+            *(
+                self._check_profile(settings, name, caps, generation)
+                for name, caps in capabilities.items()
+            )
+        )
+        if generation == self.generation:
+            rows = {row["capability"]: row for results in checked for row in results}
+            self.health = [rows[cap] for cap in settings.ai_bindings]
+        return self.health
+
+    async def _check_profile(self, settings, name, capabilities, generation):
+        p = settings.ai_profiles[name]
+        results = []
+        for cap in capabilities:
             if generation != self.generation:
-                return self.health
-            p = settings.ai_profiles[name]
-            if generation == self.generation:
-                self.queues[name].paused_until = 0
+                break
+            self.queues[name].paused_until = 0
             row = {
                 "capability": cap,
                 "profile": name,
@@ -816,9 +856,7 @@ class Gateway:
                     hint = "Provider calls are paused after an outage; retry after the backoff."
                 row.update(ok=False, code=exc.code, fix_hint=hint)
             results.append(row)
-        if generation == self.generation:
-            self.health = results
-        return self.health
+        return results
 
 
 class ScopedGateway:
@@ -857,13 +895,12 @@ class ScopedGateway:
             note.get("id") if isinstance(note, dict) else note for note in kwargs.get("notes", ())
         }
         for note_id, body in getattr(ctx, "_borrowed_notes", {}).items():
-            if isinstance(body, dict):
-                body = body.get("body", "")
-            if body and body in prompt:
-                raise AIError("refused", "ai_unfenced_note")
-            if body and body in kwargs.get("external_text", "") and note_id not in note_ids:
-                raise AIError("refused", "ai_unfenced_note")
-            if body and body in kwargs.get("conversation_context", "") and note_id not in note_ids:
+            if unfenced(body, prompt) or (
+                note_id not in note_ids
+                and unfenced(
+                    body, kwargs.get("external_text", ""), kwargs.get("conversation_context", "")
+                )
+            ):
                 raise AIError("refused", "ai_unfenced_note")
         route = ctx._host.states[ctx.plugin_id].get("ai_route") or {}
         profile = self.gateway.profile_for(capability, route)
@@ -900,14 +937,10 @@ class ScopedGateway:
 
     async def embed(self, texts, **kwargs):
         options = self._options("embed", kwargs)
-        for body in getattr(self.ctx, "_borrowed_notes", {}).values():
-            body = body.get("body", "") if isinstance(body, dict) else body
-            if (
-                kwargs.get("kind", "query") == "query"
-                and body
-                and any(body in text for text in texts)
-            ):
-                raise AIError("refused", "ai_unfenced_note")
+        if kwargs.get("kind", "query") == "query" and any(
+            unfenced(body, *texts) for body in getattr(self.ctx, "_borrowed_notes", {}).values()
+        ):
+            raise AIError("refused", "ai_unfenced_note")
         return await self.gateway.embed(texts, **options)
 
     async def vision(self, output, image, mime, **kwargs):

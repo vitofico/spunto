@@ -99,25 +99,27 @@ async def finish_summary(ctx, note, title):
         return True, proposal
 
 
-async def finish_source(ctx, note, key, facts):
+async def finish_source(ctx, note, key, facts, *, followup=False):
+    """A follow-up adds label ideas to a source whose title the owner has already seen."""
     capture = ctx.capture
     async with ctx._host.store.write() as conn:
         row = await capture._row(conn, note["id"], note["version"])
         if row is None:
             return False, None
         await capture._store_result(conn, "sources", key, row["id"], row["version"], facts)
-        # A new URL replaces this plugin's previous suggestions on the note.
-
-        for prior in await conn.execute_fetchall(
-            "SELECT id FROM suggestion WHERE plugin_id=? AND note_id=? AND status='pending'",
-            (ctx.plugin_id, row["id"]),
-        ):
-            await conn.execute(
-                "UPDATE suggestion SET status='superseded',change_seq=? WHERE id=?",
-                (await sequence(conn), prior["id"]),
-            )
-        proposal = await _title(ctx, conn, row, facts["title"])
-        for path in facts["labels"][: 2 if proposal else 3]:
+        proposal = None
+        if not followup:
+            # A new URL replaces this plugin's previous suggestions on the note.
+            for prior in await conn.execute_fetchall(
+                "SELECT id FROM suggestion WHERE plugin_id=? AND note_id=? AND status='pending'",
+                (ctx.plugin_id, row["id"]),
+            ):
+                await conn.execute(
+                    "UPDATE suggestion SET status='superseded',change_seq=? WHERE id=?",
+                    (await sequence(conn), prior["id"]),
+                )
+            proposal = await _title(ctx, conn, row, facts["title"])
+        for path in facts["labels"][: 2 if proposal or followup else 3]:
             await suggest(
                 ctx,
                 row["id"],

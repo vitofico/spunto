@@ -71,16 +71,17 @@ class LocalLibraryArchive(private val notes:NotesRepository,private val imageDir
   unbound()
   val snapshot=notes.db.withTransaction {
    val captured=tables.associateWith(::rows)
-   require(captured.getValue("recording_drafts").none {it.text("state")=="capturing"}) {"recording_in_progress"}
+   requireLocal(captured.getValue("recording_drafts").none {it.text("state")=="capturing"},LocalOperationProblem.LibraryRecordingInProgress)
    archiveJson.encodeToJsonElement(dao.all().map {it.note()}).jsonArray to captured
   }
-  require(snapshot.first.size<=NOTE_LIMIT)
+  requireLocal(snapshot.first.size<=NOTE_LIMIT,LocalOperationProblem.LibraryTooLarge)
   val sourceFiles=linkedMapOf<String,File>()
   val sourceFileKeys=mutableMapOf<File,String>()
   fun fileKey(path:String):String {
    val file=File(path).canonicalFile
    require(listOf(imageDirectory,recordingDirectory,draftImageDirectory).any {file.toPath().startsWith(it.canonicalFile.toPath())}) {"media_path_unavailable"}
-   require(file.isFile && file.length() in 1..FILE_LIMIT) {"media_unavailable"}
+   requireLocal(file.isFile && file.length()>0,LocalOperationProblem.LibraryMediaMissing)
+   requireLocal(file.length()<=FILE_LIMIT,LocalOperationProblem.LibraryTooLarge)
    return sourceFileKeys.getOrPut(file) {"files/${sourceFiles.size}".also {sourceFiles[it]=file}}
   }
   val transferred=snapshot.second.mapValues {(_,records) ->JsonArray(records.map {row ->JsonObject(row.mapValues {(column,value) ->
@@ -90,13 +91,13 @@ class LocalLibraryArchive(private val notes:NotesRepository,private val imageDir
      // Retained journals can point at a former partial path. Preserve the final bytes instead.
      if(File(path).isFile) JsonPrimitive(fileKey(path)) else if(column=="localPath" && File(row.text("finalPath")).isFile) JsonPrimitive(fileKey(row.text("finalPath")))
      else if(column=="finalPath" && File(row.text("localPath")).isFile) JsonPrimitive(fileKey(row.text("localPath")))
-     else error("media_unavailable")
+     else throw LocalOperationException(LocalOperationProblem.LibraryMediaMissing)
     }
     column in setOf("serverUrl","serverEpoch") -> JsonPrimitive("")
     else -> value
    }
   })})}
-  require(sourceFiles.size<=FILE_COUNT_LIMIT)
+  requireLocal(sourceFiles.size<=FILE_COUNT_LIMIT,LocalOperationProblem.LibraryTooLarge)
   val metadata=sourceFiles.mapValues {(_,file) ->file.length() to fileSha256(file)}
   verifyRetainedMedia(transferred.mapValues {(_,rows) ->rows.map {it.jsonObject}},metadata)
   val manifest=buildJsonObject {
@@ -105,7 +106,7 @@ class LocalLibraryArchive(private val notes:NotesRepository,private val imageDir
    put("files",JsonArray(metadata.map {(name,proof) ->buildJsonObject {put("name",name);put("size",proof.first);put("sha256",proof.second)}}))
   }
   val manifestBytes=manifest.toString().toByteArray()
-  require(manifestBytes.size<=MANIFEST_LIMIT)
+  requireLocal(manifestBytes.size<=MANIFEST_LIMIT,LocalOperationProblem.LibraryTooLarge)
   ZipOutputStream(destination).use {zip ->
    zip.putNextEntry(ZipEntry("library.json"));zip.write(manifestBytes);zip.closeEntry()
    var total=manifestBytes.size.toLong()
@@ -115,7 +116,7 @@ class LocalLibraryArchive(private val notes:NotesRepository,private val imageDir
     zip.putNextEntry(ZipEntry(name))
     file.inputStream().use {input ->val buffer=ByteArray(32768);while(true) {
      currentCoroutineContext().ensureActive();val count=input.read(buffer);if(count<0) break
-     copied+=count;total+=count;require(copied<=FILE_LIMIT && total<=TOTAL_LIMIT)
+     copied+=count;total+=count;requireLocal(copied<=FILE_LIMIT && total<=TOTAL_LIMIT,LocalOperationProblem.LibraryTooLarge)
      digest.update(buffer,0,count);zip.write(buffer,0,count)
     }}
     require(copied==expected.first && digest.digest().joinToString("") {"%02x".format(it)}==expected.second) {"media_changed_during_export"}
@@ -126,7 +127,7 @@ class LocalLibraryArchive(private val notes:NotesRepository,private val imageDir
 
  /** Parse only fixed archive entry names and verify every byte before any database mutation. */
  suspend fun stage(input:InputStream,temporaryDirectory:File):StagedLocalLibrary=withContext(Dispatchers.IO) {
-  unbound();require(empty()) {"library_not_empty"}
+  unbound();requireLocal(empty(),LocalOperationProblem.LibraryNotEmpty)
   val folder=File(temporaryDirectory,"library-${UUID.randomUUID()}").apply {check(mkdirs())}
   try {
    var manifest:JsonObject?=null
@@ -176,7 +177,7 @@ class LocalLibraryArchive(private val notes:NotesRepository,private val imageDir
 
  /** Restore into an empty unbound replica, with fresh identities and ordinary future create operations. */
  suspend fun restore(staged:StagedLocalLibrary,onCommitted:()->Unit={})=withContext(Dispatchers.IO) {
-  unbound();require(empty()) {"library_not_empty"}
+  unbound();requireLocal(empty(),LocalOperationProblem.LibraryNotEmpty)
   val ids=staged.notes.associate {it.id to uuidV7()}
   val attachmentRows=staged.tables.getValue("attachments")
   val recordingRows=staged.tables.getValue("recording_drafts")

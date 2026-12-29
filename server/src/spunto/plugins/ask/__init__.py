@@ -276,7 +276,15 @@ def controls(key, value):
 
 
 @plugin.command("clear-conversation")
-async def clear_conversation(ctx: Ctx, conversation_id: str) -> dict:
+async def clear_conversation(ctx: Ctx, conversation_id: str, stop: bool = False) -> dict:
+    if type(stop) is not bool:
+        raise ValueError("stop must be a boolean")
+    if stop:
+        # The running question no longer matches, so its late answer is refused and
+        # the conversation keeps its turn for the next one.
+        value = conversation(ctx, conversation_id)
+        value["active"] = None
+        return {"ui": 1, "items": controls(conversation_id, value)}
     conversations, pending = memory(ctx)
     value = conversations.get(conversation_id) if isinstance(conversation_id, str) else None
     if value is not None and value["owner"] == binding(ctx):
@@ -564,11 +572,10 @@ async def answer_question(ctx, question, current, *, notes_only=False, check_req
     except VectorUnavailable:
         unavailable = True
     except AIError as exc:
-        if exc.code not in {
-            "ai_provider_unreachable",
-            "ai_provider_timeout",
+        if exc.category != "provider" and exc.code not in {
             "ai_profile_paused",
-        } and not (exc.category == "provider" and exc.status is not None and exc.status >= 500):
+            "ai_capability_unbound",
+        }:
             raise
         unavailable = True
     except ContextError as exc:

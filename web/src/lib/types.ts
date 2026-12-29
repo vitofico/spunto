@@ -294,6 +294,12 @@ export interface AIQuota {
   period: string;
   resets_at: string;
   actions: { action: AIAllowanceAction; used: number; limit: number | null }[];
+  resources?: {
+    resource: "ask_daily" | "transcription_seconds_monthly";
+    used: number;
+    limit: number;
+    resets_at: string;
+  }[];
 }
 export interface AIStatus {
   capabilities: string[];

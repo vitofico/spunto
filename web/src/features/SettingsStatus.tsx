@@ -1,6 +1,6 @@
 import { localizeCatalog } from "../lib/localizePlugins";
 import { getLanguage, t, useLanguage } from "../lib/i18n";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { api } from "../lib/api";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
@@ -38,6 +38,10 @@ export function StatusPage() {
     queryFn: api.catalog,
     select: (data) => localizeCatalog(data),
   });
+  const retry = useMutation({
+    mutationFn: api.retryJobs,
+    onSuccess: () => query.refetch(),
+  });
   const plugin = (id: string) => catalog.data?.plugins.find((p) => p.id === id);
   const name = (id: string) => plugin(id)?.name ?? humanize(id);
   const data = query.data;
@@ -60,14 +64,18 @@ export function StatusPage() {
   const backup = data?.backup;
   const jobs = data?.jobs;
   const plugins = data?.plugins;
+  // A paused plugin starts its failed jobs again when it is switched on.
+  const canRetry = (id: string) =>
+    id === "core" || plugins?.some((p) => p.id === id && p.state === "enabled");
   return (
     <div className={styles.status}>
       <h1>{t("aisettings.server_status")}</h1>
       {query.isPending ? (
         <p>{t("settingsstatus.loading_status")}</p>
-      ) : query.isError ? (
-        <ErrorLine error={query.error} />
       ) : (
+        <ErrorLine error={query.error} onRetry={query.refetch} />
+      )}
+      {data && (
         <>
           <p className="muted">
             Spunto {String(data?.version)} {t("settingsstatus.database_schema")}{" "}
@@ -116,7 +124,9 @@ export function StatusPage() {
               : backup?.last_at
                 ? t("settingsstatus.last_backup_value1_value2_ago", {
                     value1: formatWhen(backup.last_at),
-                    value2: plural(Math.round(backup.age_hours ?? 0), "hour"),
+                    value2: duration(
+                      Math.round((backup.age_hours ?? 0) * 3600),
+                    ),
                   })
                 : t("settingsstatus.no_backup_yet")}
           </p>
@@ -149,6 +159,7 @@ export function StatusPage() {
                 : t("settingsstatus.indexing_paused")}
             </p>
           )}
+          {!!ai?.stats?.length && <h3>{t("settingsstatus.ai_use")}</h3>}
           {ai?.stats?.map((stat, index) => (
             <p className={styles.facts} key={index}>
               {name(stat.plugin_id)} ·{" "}
@@ -182,7 +193,7 @@ export function StatusPage() {
               {item.oldest_runnable_age_seconds !== null && (
                 <p>
                   {t("jobs.age", {
-                    minutes: Math.floor(item.oldest_runnable_age_seconds / 60),
+                    duration: duration(item.oldest_runnable_age_seconds),
                   })}
                 </p>
               )}
@@ -200,6 +211,22 @@ export function StatusPage() {
                   })}
                 </p>
               )}
+              {item.last_error && (
+                <p>{t("jobs.last_failure", { code: item.last_error })}</p>
+              )}
+              {item.dead_count > 0 && canRetry(item.plugin_id) && (
+                <button
+                  aria-disabled={retry.isPending}
+                  onClick={() => {
+                    if (!retry.isPending) retry.mutate(item.plugin_id);
+                  }}
+                >
+                  {t("jobs.retry_failed")}
+                </button>
+              )}
+              {retry.variables === item.plugin_id && (
+                <ErrorLine error={retry.error} />
+              )}
             </section>
           ))}
           {jobs?.map((j, i) => (
@@ -216,9 +243,24 @@ export function StatusPage() {
             )}
             .
           </p>
-          <button onClick={() => void query.refetch()}>
-            {t("settingsstatus.refresh_status")}
+          <button
+            aria-disabled={query.isFetching}
+            onClick={() => {
+              if (!query.isFetching) void query.refetch();
+            }}
+          >
+            {query.isFetching
+              ? t("settingsstatus.refreshing")
+              : t("settingsstatus.refresh_status")}
           </button>
+          <p role="status" className={styles.facts}>
+            {t("settingsstatus.updated", {
+              when: new Date(query.dataUpdatedAt).toLocaleString(
+                getLanguage(),
+                { dateStyle: "medium", timeStyle: "medium" },
+              ),
+            })}
+          </p>
         </>
       )}
     </div>

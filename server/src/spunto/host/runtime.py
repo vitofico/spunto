@@ -9,7 +9,6 @@ import json
 import logging
 import os
 import re
-import sqlite3
 import time
 import uuid
 from collections import Counter
@@ -26,24 +25,30 @@ from spunto.host import job_queue
 from spunto.host.manifest import ManifestError, read_manifest, settings_values, validate_manifest
 from spunto.host.plugin import ContextError, Ctx, Plugin
 from spunto.host.vocabulary import render_output, validate_output
+from spunto.net.fetch import FetchError
 from spunto.store.db import now_ms
 
 _PG_LEASE_POLL_SECONDS = 30
 _LOOP_BLOCK_BUDGET_SECONDS = 0.1
+_WORKER_RETRY_SECONDS = 1
+_WORKER_RETRY_LIMIT_SECONDS = 60
+_ORPHAN_RETRY_SECONDS = 30
+
+
+def safe_sqlstate(error):
+    value = getattr(error, "sqlstate", None)
+    return value if isinstance(value, str) and re.fullmatch(r"[0-9A-Z]{5}", value) else "-"
 
 
 def _log_failure(plugin_id, operation, error):
     # Messages/tracebacks can contain SQL parameters, provider bodies or notes.
-    sqlstate = getattr(error, "sqlstate", None)
-    sqlstate = (
-        sqlstate if isinstance(sqlstate, str) and re.fullmatch(r"[0-9A-Z]{5}", sqlstate) else "-"
-    )
     logging.getLogger("spunto.plugin").warning(
-        "plugin=%s operation=%s code=plugin_call_failed error=%s sqlstate=%s",
+        "plugin=%s operation=%s code=plugin_call_failed error=%s sqlstate=%s ai_code=%s",
         plugin_id,
         operation,
         type(error).__name__,
-        sqlstate,
+        safe_sqlstate(error),
+        error.code if isinstance(error, AIError) else "-",
     )
 
 
@@ -165,6 +170,8 @@ class Host:
         self.generations, self.pools, self.running, self.failures = {}, {}, {}, {}
         self._state_tokens = {}
         self.claim_receipts = {}
+        self._renew_leases_at = 0
+        self._orphans_possible = False
         self.plugins_rev = 0
         self.loop_violations = set()
         self._wake = asyncio.Event()
@@ -416,7 +423,11 @@ class Host:
             item["can_delete_data"] = True
             item["settings"] = self.get_settings(plugin_id)
             item["has_settings"] = bool(manifest.get("settings", {}).get("properties"))
-            configured = self.context_settings(plugin_id)
+            try:
+                configured = self.context_settings(plugin_id)
+            except ContextError:
+                # One unreadable secret must not hide every plugin; its card says why.
+                configured = item["settings"]
             urls = configured.get("urls", [])
             urls = urls[:10] if isinstance(urls, list) else []
             if configured.get("url"):
@@ -530,7 +541,7 @@ class Host:
             if filename:
                 try:
                     direct = Path(filename).read_text().strip()
-                except OSError:
+                except OSError, UnicodeError:
                     raise ContextError("secret_file_unreadable") from None
             if direct is not None:
                 result[name] = direct
@@ -552,7 +563,7 @@ class Host:
                 manifests.append(
                     validate_manifest(item) if isinstance(item, dict) else read_manifest(Path(item))
                 )
-            except ManifestError, TypeError, ValueError:
+            except (ManifestError, TypeError, ValueError) as error:
                 from spunto.host.manifest import ID
 
                 name = (
@@ -563,6 +574,12 @@ class Host:
                 if name == "plugin.toml":
                     name = Path(item).parent.name.replace("_", "-")
                 name = name if isinstance(name, str) and ID.fullmatch(name) else "invalid-plugin"
+                # Only the host writes ManifestError messages; others can quote the file.
+                logging.getLogger("spunto.plugin").warning(
+                    "plugin=%s code=plugin_manifest_invalid reason=%s",
+                    name,
+                    error if isinstance(error, ManifestError) else type(error).__name__,
+                )
                 manifests.append(
                     {
                         "id": name,
@@ -859,13 +876,12 @@ class Host:
         return self._requirements_reason(manifest) is None
 
     def _requirements_reason(self, manifest):
-        if manifest.get("needs"):
-            try:
-                configured = self.context_settings(manifest["id"])
-            except ContextError:
-                return "Plugin secrets are unavailable; check the environment."
-            if reason := _needs_reason(manifest, configured):
-                return reason
+        try:
+            configured = self.context_settings(manifest["id"])
+        except ContextError:
+            return "Plugin secrets are unavailable; check the environment."
+        if reason := _needs_reason(manifest, configured):
+            return reason
         for requirement in manifest.get("requires", []):
             if requirement == "attachments" and self.attachments_factory is None:
                 return "Needs attachment storage."
@@ -1072,6 +1088,7 @@ class Host:
         except Exception as error:
             if isinstance(error, ContextError) and str(error) == "plugin_disabled":
                 raise
+            _log_failure(plugin_id, "activate", error)
             await self._state(plugin_id, "failed", "plugin_load_failed", generation=generation)
 
     def _bindings(self, manifest, plugin):
@@ -1133,31 +1150,10 @@ class Host:
                 "UPDATE plugin SET switch='on',granted=?,review_pending=0 WHERE id=?",
                 (json.dumps(state["granted"]), plugin_id),
             )
-            await conn.execute(
-                "DELETE FROM job WHERE plugin_id=? AND status='dead' "
-                "AND coalesce(job.last_error,'')!='plugin_removed' "
-                "AND EXISTS (SELECT 1 FROM job q WHERE q.plugin_id=job.plugin_id "
-                "AND q.kind=job.kind AND ifnull(q.note_id,'')=ifnull(job.note_id,'') "
-                "AND q.status='queued')",
-                (plugin_id,),
-            )
-            retired_runs = await conn.execute_fetchall(
-                "SELECT id,run_receipt FROM job WHERE plugin_id=? AND status='dead' "
-                "AND coalesce(last_error,'')!='plugin_removed'",
-                (plugin_id,),
-            )
-            await conn.execute(
-                "UPDATE job SET status='queued',attempts=0,run_after=?,last_error=NULL,"
-                "run_receipt=NULL "
-                "WHERE plugin_id=? AND status='dead' "
-                "AND coalesce(last_error,'')!='plugin_removed'",
-                (self.clock(), plugin_id),
-            )
+            retired_runs = await self._requeue_dead(conn, plugin_id)
         state["review_pending"] = False
         state["can_review_pinned"] = False
-        for job in retired_runs:
-            if self.claim_receipts.get(job["id"]) == job["run_receipt"]:
-                self.claim_receipts.pop(job["id"], None)
+        self._retire_receipts(retired_runs)
         await self._activate(plugin_id)
         async with self.store.write() as conn:
             texts = await conn.execute_fetchall(
@@ -1167,6 +1163,45 @@ class Host:
                 await self._reindex(conn, text["note_id"])
         await self._queue_vector_routes(force="ai.embed" in manifest["permissions"])
         return copy.deepcopy(state)
+
+    async def _requeue_dead(self, conn, plugin_id):
+        # One queued job per key: a queued twin or a newer dead one carries the work.
+        await conn.execute(
+            "DELETE FROM job WHERE plugin_id=? AND status='dead' "
+            "AND coalesce(job.last_error,'')!='plugin_removed' "
+            "AND EXISTS (SELECT 1 FROM job q WHERE q.plugin_id=job.plugin_id "
+            "AND q.kind=job.kind AND ifnull(q.note_id,'')=ifnull(job.note_id,'') "
+            "AND (q.status='queued' OR (q.status='dead' AND q.id>job.id "
+            "AND coalesce(q.last_error,'')!='plugin_removed')))",
+            (plugin_id,),
+        )
+        retired_runs = await conn.execute_fetchall(
+            "SELECT id,run_receipt FROM job WHERE plugin_id=? AND status='dead' "
+            "AND coalesce(last_error,'')!='plugin_removed'",
+            (plugin_id,),
+        )
+        await conn.execute(
+            "UPDATE job SET status='queued',attempts=0,run_after=?,last_error=NULL,"
+            "run_receipt=NULL "
+            "WHERE plugin_id=? AND status='dead' "
+            "AND coalesce(last_error,'')!='plugin_removed'",
+            (self.clock(), plugin_id),
+        )
+        return retired_runs
+
+    def _retire_receipts(self, runs):
+        for job in runs:
+            if self.claim_receipts.get(job["id"]) == job["run_receipt"]:
+                self.claim_receipts.pop(job["id"], None)
+
+    @serialized
+    async def retry_dead_jobs(self, plugin_id):
+        """Queue the failed jobs of one plugin, or of the core, again from their first attempt."""
+        async with self.store.write() as conn:
+            retired_runs = await self._requeue_dead(conn, plugin_id)
+        self._retire_receipts(retired_runs)
+        self._wake.set()
+        return len(retired_runs)
 
     @serialized
     async def disable(self, plugin_id):
@@ -1561,21 +1596,33 @@ class Host:
     async def _recover_expired(self, conn, now):
         await job_queue.recover_expired(conn, now)
 
+    async def _requeue_orphans(self, conn, *, delay=0):
+        # The SQLite data lock proves that a running row without a local receipt has no owner:
+        # its process stopped, or a database error interrupted its bookkeeping.
+        owned = list(self.claim_receipts)
+        marks = ",".join("?" for _ in owned)
+        orphan = f"job.status='running' AND job.id NOT IN ({marks})"
+        # Only one queued row may stand for the same work: a queued one, or else the newest orphan.
+        await conn.execute(
+            f"DELETE FROM job WHERE {orphan} AND EXISTS "  # noqa: S608
+            "(SELECT 1 FROM job q WHERE q.plugin_id=job.plugin_id AND q.kind=job.kind "
+            "AND ifnull(q.note_id,'')=ifnull(job.note_id,'') AND (q.status='queued' "
+            f"OR (q.status='running' AND q.id NOT IN ({marks}) "
+            "AND (q.updated_at,q.id)>(job.updated_at,job.id))))",
+            [*owned, *owned],
+        )
+        await conn.execute(
+            "UPDATE job SET status='queued',lease_until=NULL,run_receipt=NULL,"  # noqa: S608
+            f"run_after=max(run_after,?) WHERE {orphan}",
+            [self.clock() + delay * 1000 if delay else 0, *owned],
+        )
+
     async def start(self):
         async with self.store.write() as conn:
             if getattr(self.store, "backend", None) == "postgres":
                 await self._recover_expired(conn, self.clock())
             else:
-                # The SQLite data lock proves running rows belong to the stopped process.
-                await conn.execute(
-                    "DELETE FROM job WHERE status='running' AND EXISTS "
-                    "(SELECT 1 FROM job q WHERE q.plugin_id=job.plugin_id AND q.kind=job.kind "
-                    "AND ifnull(q.note_id,'')=ifnull(job.note_id,'') AND q.status='queued')"
-                )
-                await conn.execute(
-                    "UPDATE job SET status='queued',lease_until=NULL,run_receipt=NULL "
-                    "WHERE status='running'"
-                )
+                await self._requeue_orphans(conn)
         self._closed = False
         self._worker = asyncio.create_task(self._loop(), name="plugin-worker")
 
@@ -1583,10 +1630,7 @@ class Host:
         self._closed = True
         self._wake.set()
         if self._worker:
-            try:
-                await self._worker
-            except sqlite3.Error, ValueError:
-                logging.getLogger("spunto.plugin").error("code=plugin_worker_database_unavailable")
+            await self._worker
         tasks = [task for _, task in self.running.values()]
         for task in tasks:
             task.cancel()
@@ -1611,6 +1655,8 @@ class Host:
         )
         if not rows:
             return None
+        if not self.claim_receipts:
+            self._renew_leases_at = self.clock() + job_queue.RENEW_SECONDS * 1000
         for row in rows:
             self.claim_receipts[row["id"]] = row["run_receipt"]
         rows = sorted(rows, key=lambda row: (row["priority"], row["run_after"], row["id"]))
@@ -1636,10 +1682,26 @@ class Host:
 
             _log_failure("core", "embed", error)
             eligibility_changed = isinstance(error, AIError) and error.code == "ai_note_refused"
+            validation = isinstance(error, (ValueError, ManifestError)) or (
+                isinstance(error, AIError) and error.category in {"validation", "refused"}
+            )
+            rejected = isinstance(error, AIError) and error.rejected
+            if len(rows) > 1 and (rejected or (validation and not eligibility_changed)):
+                # One note that cannot be embedded must not cost the others their attempts.
+                for row in rows:
+                    if asyncio.current_task().cancelling():
+                        await self._pause(row)
+                    else:
+                        await self._run_embeds([row])
+                return
             if (
                 isinstance(error, VectorUnavailable)
                 or eligibility_changed
-                or (isinstance(error, AIError) and error.category in {"provider", "unavailable"})
+                or (
+                    isinstance(error, AIError)
+                    and error.category in {"provider", "unavailable"}
+                    and not rejected
+                )
             ):
                 for row in rows:
                     await self._pause(row)
@@ -1659,9 +1721,6 @@ class Host:
                             ),
                         )
             else:
-                validation = isinstance(error, (ValueError, ManifestError)) or (
-                    isinstance(error, AIError) and error.category in {"validation", "refused"}
-                )
                 async with self.store.write() as conn:
                     for row in rows:
                         if not await self._job_live(conn, row):
@@ -1689,18 +1748,29 @@ class Host:
                                     row.get("run_receipt"),
                                 ),
                             )
-        finally:
-            async with self.store.write() as conn:
-                for row in rows:
-                    await self._delete_job(conn, row, running=True)
-            for row in rows:
-                self._release_run(row)
-            self._wake.set()
 
     async def _run(self, row):
-        if "_batch" in row:
-            return await self._run_embeds(row["_batch"])
+        rows, recorded = row.get("_batch", [row]), False
+        try:
+            if "_batch" in row:
+                await self._run_embeds(rows)
+            else:
+                await self._run_job(row)
+            async with self.store.write() as conn:
+                for item in rows:
+                    await self._delete_job(conn, item, running=True)
+            recorded = True
+        except Exception as error:
+            _log_failure(row["plugin_id"], row["kind"], error)
+        finally:
+            # Free the slot even when the outcome could not be recorded. Those rows
+            # return to the queue once the database answers.
+            self._orphans_possible |= not recorded
+            for item in rows:
+                self._release_run(item)
+            self._wake.set()
 
+    async def _run_job(self, row):
         plugin_id, job_id = row["plugin_id"], row["id"]
         args = json.loads(row["args"] or "{}")
         unattended = args.pop("_host_unattended", True)
@@ -1816,7 +1886,9 @@ class Host:
                     eligibility_changed
                     or isinstance(error, VectorUnavailable)
                     or (
-                        isinstance(error, AIError) and error.category in {"provider", "unavailable"}
+                        isinstance(error, AIError)
+                        and error.category in {"provider", "unavailable"}
+                        and not error.rejected
                     )
                 ):
                     if not await self._pause(row):
@@ -1878,13 +1950,16 @@ class Host:
                     else:
                         await conn.execute(
                             "UPDATE job SET status=?,attempts=?,run_after=?,lease_until=NULL,"
-                            "last_error='plugin_job_failed',updated_at=? WHERE id=? "
+                            "last_error=?,updated_at=? WHERE id=? "
                             "AND plugin_id=? "
                             "AND run_receipt IS ?",
                             (
                                 "dead" if dead else "queued",
                                 attempts,
                                 self.clock() + min(1800000, 30000 * 2 ** (attempts - 1)),
+                                error.code
+                                if isinstance(error, (AIError, FetchError))
+                                else "plugin_job_failed",
                                 self.clock(),
                                 job_id,
                                 plugin_id,
@@ -1913,11 +1988,6 @@ class Host:
             except ContextError, asyncio.CancelledError:
                 # A retired generation may pause its old receipt, never mutate its successor.
                 await self._pause(row)
-        finally:
-            async with self.store.write() as conn:
-                await self._delete_job(conn, row, running=True)
-            self._release_run(row)
-            self._wake.set()
 
     def _check_run(self, row):
         receipt = row.get("run_receipt")
@@ -2095,46 +2165,91 @@ class Host:
             self._schedule_cache = signature, next_at
         return next_at
 
+    async def _renew_leases(self):
+        """A slow job keeps its lease; a stopped process loses it within LEASE_SECONDS."""
+        if not self.claim_receipts or self.clock() < self._renew_leases_at:
+            return
+        now = self.clock()
+        await job_queue.renew(self.store, self.claim_receipts, now)
+        self._renew_leases_at = now + job_queue.RENEW_SECONDS * 1000
+
     async def _loop(self):
+        failures = 0
         while not self._closed:
-            self._wake.clear()
-            await self.refresh_models()
-            next_schedule = await self._schedules()
-            while (row := await self._claim()) is not None:
-                task = asyncio.create_task(self._run(row))
-                self.running[row["id"]] = (row["plugin_id"], task)
-            async with self.store.read() as conn:
-                lease_deadline = (
-                    ", (SELECT min(coalesce(lease_until,0)) FROM job WHERE status='running')"
-                    if self.deadlines is not None
-                    else ""
-                )
-                rows = await conn.execute_fetchall(
-                    "SELECT min(j.run_after)"  # noqa: S608
-                    + lease_deadline
-                    + " FROM job j LEFT JOIN plugin p ON "
-                    "p.id=j.plugin_id WHERE j.status='queued' AND (j.plugin_id='core' OR "
-                    "p.state='enabled' OR (p.state='waiting' AND j.kind='migrate'))"
-                )
-            future = [
-                int(t) for t in [rows[0][0], next_schedule] if t is not None and t > self.clock()
-            ]
-            timeout = max(0, (min(future) - self.clock()) / 1000) if future else None
-            if self.deadlines is not None:
-                lease = rows[0][1]
-                if lease is not None:
-                    wait = max(0.1, (lease - self.clock()) / 1000)
-                    timeout = wait if timeout is None else min(wait, timeout)
-                await self.deadlines.wait(self._wake, timeout)
-                continue
-            if getattr(self.store, "backend", None) == "postgres":
-                timeout = (
-                    min(timeout, _PG_LEASE_POLL_SECONDS)
-                    if timeout is not None
-                    else _PG_LEASE_POLL_SECONDS
-                )
             try:
-                async with asyncio.timeout(timeout):
+                await self._turn()
+                failures = 0
+            except Exception as error:
+                # A brief database outage must not end all background work until a restart.
+                _log_failure("core", "worker", error)
+                self._orphans_possible = True
+                delay = min(_WORKER_RETRY_LIMIT_SECONDS, _WORKER_RETRY_SECONDS * 2**failures)
+                failures = min(failures + 1, 16)
+                await self._back_off(delay)
+
+    async def _back_off(self, delay):
+        # Finished jobs also wake the worker; only closing ends the pause early.
+        try:
+            async with asyncio.timeout(delay):
+                while not self._closed:
+                    self._wake.clear()
                     await self._wake.wait()
-            except TimeoutError:
-                pass
+        except TimeoutError:
+            pass
+
+    async def _turn(self):
+        """Start all due work, then sleep until the next deadline or wake-up."""
+        self._wake.clear()
+        postgres = getattr(self.store, "backend", None) == "postgres"
+        if postgres:
+            await self._renew_leases()
+        elif self._orphans_possible:
+            async with self.store.write() as conn:
+                await self._requeue_orphans(conn, delay=_ORPHAN_RETRY_SECONDS)
+            self._orphans_possible = False
+        await self.refresh_models()
+        next_schedule = await self._schedules()
+        while (row := await self._claim()) is not None:
+            task = asyncio.create_task(self._run(row))
+            self.running[row["id"]] = (row["plugin_id"], task)
+        async with self.store.read() as conn:
+            lease_deadline = (
+                ", (SELECT min(coalesce(lease_until,0)) FROM job WHERE status='running')"
+                if self.deadlines is not None
+                else ""
+            )
+            rows = await conn.execute_fetchall(
+                "SELECT min(j.run_after)"  # noqa: S608
+                + lease_deadline
+                + " FROM job j LEFT JOIN plugin p ON "
+                "p.id=j.plugin_id WHERE j.status='queued' AND (j.plugin_id='core' OR "
+                "p.state='enabled' OR (p.state='waiting' AND j.kind='migrate'))"
+            )
+        future = [
+            int(t)
+            for t in [
+                rows[0][0],
+                next_schedule,
+                self._renew_leases_at if postgres and self.claim_receipts else None,
+            ]
+            if t is not None and t > self.clock()
+        ]
+        timeout = max(0, (min(future) - self.clock()) / 1000) if future else None
+        if self.deadlines is not None:
+            lease = rows[0][1]
+            if lease is not None:
+                wait = max(0.1, (lease - self.clock()) / 1000)
+                timeout = wait if timeout is None else min(wait, timeout)
+            await self.deadlines.wait(self._wake, timeout)
+            return
+        if postgres:
+            timeout = (
+                min(timeout, _PG_LEASE_POLL_SECONDS)
+                if timeout is not None
+                else _PG_LEASE_POLL_SECONDS
+            )
+        try:
+            async with asyncio.timeout(timeout):
+                await self._wake.wait()
+        except TimeoutError:
+            pass

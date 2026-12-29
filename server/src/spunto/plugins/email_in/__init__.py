@@ -58,6 +58,7 @@ def _message(raw, allowed):
 
 @plugin.on("plugin.enabled")
 async def start(ctx: Ctx):
+    await ctx.storage.kv.delete("login_delay")
     await ctx.enqueue("poll", priority=5)
 
 
@@ -101,6 +102,8 @@ async def poll(ctx: Ctx):
             or len(batch["messages"]) > 5
         ):
             raise MailboxError("imap_invalid_response")
+        if await ctx.storage.kv.get("login_delay"):
+            await ctx.storage.kv.delete("login_delay")
         validity = batch["uidvalidity"]
         after = previous.get("uid", 0) if previous.get("uidvalidity") == validity else 0
         ids = [item.get("uid") if isinstance(item, dict) else None for item in batch["messages"]]
@@ -143,6 +146,10 @@ async def poll(ctx: Ctx):
             )
     except MailboxError as failure:
         error = failure.code
+        if error == "imap_auth_failed":
+            # Mail servers lock the account or the address after repeated refused logins.
+            delay = await ctx.storage.kv.get("login_delay") or 300_000
+            await ctx.storage.kv.set("login_delay", min(2 * delay, 21_600_000))
     except ContextError as failure:
         if str(failure) != "creation_daily_limit":
             raise

@@ -3,6 +3,7 @@ import DOMPurify from "dompurify";
 import { Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
+import { isUnavailable } from "../lib/errors";
 import { NoteDiff } from "../components/core/NoteDiff";
 import { lazy, Suspense, type ReactNode } from "react";
 const SchemaForm = lazy(() =>
@@ -90,6 +91,18 @@ export function ResultNoteLink({
     </Link>
   );
 }
+/** A note opened from a temporary conversation gets its own tab, so the chat stays. */
+export function NoteTab({ id, children }: { id: string; children: ReactNode }) {
+  return (
+    <a
+      href={`/n/${encodeURIComponent(id)}`}
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      {children}
+    </a>
+  );
+}
 export function NoteReference({
   id,
   reason,
@@ -109,19 +122,13 @@ export function NoteReference({
     queryFn: () => api.note(id),
     retry: false,
   });
-  if (query.isError)
+  if (isUnavailable(query.error))
     return <span className="muted">{t("vocabulary.note_unavailable")}</span>;
   if (keepConversation) {
     const title = query.data?.title || t("slots.open_note");
     return (
       <div className={styles.noteRef}>
-        <a
-          href={`/n/${encodeURIComponent(id)}`}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          {title}
-        </a>
+        <NoteTab id={id}>{title}</NoteTab>
         {reason && <blockquote>{reason}</blockquote>}
       </div>
     );
@@ -158,6 +165,7 @@ export type Callbacks = {
   onSuggestion?: (id: string) => void;
   onCommand?: (id: string, args: Args) => void;
   onForm?: (args: Args) => void;
+  onFormEdit?: () => void;
   allow?: string[];
 };
 export function VocabularyItem({
@@ -291,6 +299,7 @@ export function VocabularyItem({
                   )
                   .map(([key]) => key)}
                 onSave={(values) => actions.onForm?.(values)}
+                onEdit={actions.onFormEdit}
                 disabled={!actions.onForm}
                 submitLabel={actions.formLabel ?? t("settingsplugins.run")}
               />

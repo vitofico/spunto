@@ -289,6 +289,34 @@
   opacity: 0.5;
   cursor: default;
 }
+/* High contrast replaces the palette: only system colours still tell on from off. */
+@media (forced-colors: active) {
+  .switch::before {
+    border-color: ButtonText;
+  }
+  .switch::after {
+    background: ButtonText;
+  }
+  .switch:checked::before {
+    background: Highlight;
+  }
+  .switch:checked::after {
+    background: HighlightText;
+  }
+  .switch:disabled {
+    opacity: 1;
+  }
+  .switch:disabled::before {
+    border-color: GrayText;
+  }
+  .switch:disabled:not(:checked)::after,
+  .switch:disabled:checked::before {
+    background: GrayText;
+  }
+  .switch:disabled:checked::after {
+    background: Canvas;
+  }
+}
 .formField {
   display: flex;
   flex-direction: column;
@@ -316,8 +344,10 @@
   max-width: 160px;
 }
 .formField small {
-  color: var(--ink-3);
   overflow-wrap: anywhere;
+}
+.formField small:not(:global(.error)) {
+  color: var(--ink-3);
 }
 .segments {
   display: flex;
@@ -470,6 +500,13 @@
   border-radius: var(--r-full);
   padding: var(--s-4) var(--s-12);
   font: var(--t-meta) var(--f-sans);
+}
+.pill,
+.dismiss,
+.overflow,
+.receiptUndo {
+  min-block-size: 32px;
+  min-inline-size: 32px;
 }
 .reviewLine {
   color: var(--ink-2);
@@ -1077,6 +1114,13 @@
 @media (max-width: 599px) {
   .plugin .between {
     flex-wrap: nowrap;
+  }
+  .pill,
+  .dismiss,
+  .overflow,
+  .receiptUndo {
+    min-block-size: 44px;
+    min-inline-size: 44px;
   }
 }
 

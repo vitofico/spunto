@@ -390,6 +390,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/jobs/{plugin_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Jobs
+         * @description Queue the failed background jobs of one plugin, or of the core, once more.
+         */
+        post: operations["retry_jobs_api_v1_jobs__plugin_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/labels": {
         parameters: {
             query?: never;
@@ -663,6 +683,26 @@ export interface paths {
         };
         /** Manifest */
         get: operations["manifest_api_v1_plugins_manifest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/markdown-import/job": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Import State
+         * @description How the last confirmed import is going; null before the first one.
+         */
+        get: operations["import_state_api_v1_plugins_markdown_import_job_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1524,6 +1564,11 @@ export interface components {
             /** Old */
             old?: string | null;
         };
+        /** ImportState */
+        ImportState: {
+            /** State */
+            state: ("queued" | "running" | "failed" | "done") | null;
+        };
         /** Item */
         Item: {
             /** Change Seq */
@@ -1551,6 +1596,8 @@ export interface components {
         JobProgress: {
             /** Dead Count */
             dead_count: number;
+            /** Last Error */
+            last_error?: string | null;
             /** Last Success At */
             last_success_at: string | null;
             /** Next Retry At */
@@ -1950,6 +1997,11 @@ export interface components {
             status: "applied" | "merged" | "conflict" | "duplicate" | "rejected";
             /** Version */
             version?: number | null;
+        };
+        /** RetriedJobs */
+        RetriedJobs: {
+            /** Queued */
+            queued: number;
         };
         /** ReviewedEdit */
         ReviewedEdit: {
@@ -2851,6 +2903,37 @@ export interface operations {
             };
         };
     };
+    retry_jobs_api_v1_jobs__plugin_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plugin_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetriedJobs"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_labels_api_v1_labels_get: {
         parameters: {
             query?: {
@@ -3493,6 +3576,26 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    import_state_api_v1_plugins_markdown_import_job_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportState"];
+                };
             };
         };
     };

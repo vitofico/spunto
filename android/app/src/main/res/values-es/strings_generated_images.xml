@@ -17,6 +17,7 @@
     <string name="image_unconfigured">No hay modelos de imágenes disponibles. Pide al propietario que configure uno en el servidor.</string>
     <string name="image_generation_failed">La generación de imágenes no está disponible en este servidor. Tu nota sigue igual.</string>
     <string name="image_invalid">La imagen recibida no es válida o es demasiado grande.</string>
+    <string name="image_rejected">El modelo no ha aceptado esta descripción. Cámbiala y vuelve a intentarlo.</string>
     <string name="image_changed">El modelo ha cambiado. Revisa las opciones actualizadas antes de volver a enviar.</string>
     <string name="image_quota">Se ha alcanzado el límite de imágenes. Inténtalo más tarde.</string>
     <string name="image_editor_changed">La nota ha cambiado. Cierra la vista previa y vuelve a abrir el editor.</string>

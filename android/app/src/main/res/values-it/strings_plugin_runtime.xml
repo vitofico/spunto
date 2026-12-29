@@ -12,6 +12,9 @@
     <string name="plugin_check_secrets">I segreti del plugin non sono disponibili. Controlla l’ambiente.</string>
     <string name="plugin_needs_index">L’indice di ricerca delle note non è disponibile. Controlla l’indicizzazione nelle impostazioni IA.</string>
     <string name="plugin_last_run_failed">L’ultima esecuzione non è riuscita.</string>
+    <string name="plugin_imap_auth_failed">Il server di posta ha rifiutato l’accesso. Controlla nome utente e password.</string>
+    <string name="plugin_telegram_other_receiver">Un’altra app o un webhook riceve già i messaggi di questo bot. Fermalo per continuare.</string>
+    <string name="plugin_telegram_token_rejected">Telegram ha rifiutato il token del bot. Controllalo nell’ambiente.</string>
     <string name="plugin_working">Elaborazione in corso…</string>
     <string name="plugin_collision">Combina idee</string>
     <string name="plugin_builds_on">Si basa su</string>

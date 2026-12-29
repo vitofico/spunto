@@ -31,9 +31,10 @@ import { useInstanceAppearance } from "./features/Appearance";
 import { libraryCommandAvailable, usePlugins } from "./features/TimelineSlots";
 import type { CommandOrigin } from "./features/Slots";
 import Timeline from "./pages/Timeline";
-import { Icon } from "./components/core/Icon";
+import { Icon, type IconName } from "./components/core/Icon";
 import { useToast } from "./components/core/Toast";
 import { NotFound } from "./components/core/NotFound";
+import { openComposer } from "./lib/composer";
 import { formatShortcut } from "./lib/platform";
 import { saveNotesLayout, useNotesLayout } from "./lib/notes-layout";
 import { useModalFocus } from "./components/core/useModalFocus";
@@ -44,13 +45,12 @@ import { supportsCollections } from "./features/collectionsAccess";
 import { isBundledPlugin } from "./lib/localizePlugins";
 import { commandSuccessMessage } from "./features/vocabularyData";
 const loadNote = () => import("./pages/Note");
+const loadPalette = () => import("./components/core/Palette");
 // React.lazy keeps a failed import for good, so "Try again" builds fresh ones.
 function lazyPages() {
   return {
     Palette: lazy(() =>
-      import("./components/core/Palette").then((module) => ({
-        default: module.Palette,
-      })),
+      loadPalette().then((module) => ({ default: module.Palette })),
     ),
     SpaceSwitcher: lazy(() =>
       import("./features/Collaboration").then((module) => ({
@@ -73,11 +73,7 @@ function lazyPages() {
     ThinkingDeskPage: lazy(() => import("./pages/ThinkingDesk")),
     CollectionsPage: lazy(() => import("./pages/Collections")),
     DecisionManager: lazy(() => import("./features/DecisionManager")),
-    PluginRailViews: lazy(() =>
-      import("./features/PluginRailViews").catch(() => ({
-        default: () => null,
-      })),
-    ),
+    PluginRailViews: lazy(() => import("./features/PluginRailViews")),
     SearchPage: lazy(() => import("./pages/Search")),
     DraftsPage: lazy(() => import("./pages/Drafts")),
     AuthPage: lazy(() => import("./pages/Auth")),
@@ -93,6 +89,7 @@ function lazyPages() {
   };
 }
 let pages = lazyPages();
+type PageName = keyof typeof pages;
 const chunkFailure = (error: unknown) =>
   error instanceof Error &&
   /dynamically imported module|module script failed|unable to preload/i.test(
@@ -146,7 +143,13 @@ async function reloadIfBuildChanged(boundarySignal: AbortSignal) {
 }
 
 export class LoadBoundary extends Component<
-  { children: ReactNode; location: string; onRetry: () => void },
+  {
+    children: ReactNode;
+    location: string;
+    onRetry: () => void;
+    /** Replaces the page-sized message where a part of the shell failed. */
+    fallback?: (tryAgain: () => void) => ReactNode;
+  },
   { failed: boolean; failedChunk: boolean }
 > {
   state = { failed: false, failedChunk: false };
@@ -186,26 +189,102 @@ export class LoadBoundary extends Component<
     this.props.onRetry();
     this.setState({ failed: false });
   };
+  tryAgain = () => {
+    if (this.state.failedChunk && navigator.onLine) {
+      this.cancelChunkProbe();
+      location.reload();
+    } else this.retry();
+  };
   render() {
     if (!this.state.failed) return this.props.children;
+    if (this.props.fallback) return this.props.fallback(this.tryAgain);
     return (
       <div className="empty" role="alert">
         <h1>{t("app.something_didn_t_load")}</h1>
         <p>{t("app.anything_you_typed_is_kept_on_this_device")}</p>
-        <button
-          className="button primary"
-          onClick={() => {
-            if (this.state.failedChunk && navigator.onLine) {
-              this.cancelChunkProbe();
-              location.reload();
-            } else this.retry();
-          }}
-        >
+        <button className="button primary" onClick={this.tryAgain}>
           {t("app.try_again")}
         </button>
       </div>
     );
   }
+}
+function railFailure(tryAgain: () => void) {
+  return (
+    <p className="muted" role="alert">
+      <span className="rail-label">{t("app.something_didn_t_load")} </span>
+      <button className="button" onClick={tryAgain}>
+        {t("app.try_again")}
+      </button>
+    </p>
+  );
+}
+/** The page is inert under an overlay, so one that failed to load still needs its way out. */
+function OverlayFailure({
+  tryAgain,
+  onClose,
+  returnFocus,
+}: {
+  tryAgain: () => void;
+  onClose: () => void;
+  returnFocus: RefObject<HTMLElement | null>;
+}) {
+  const dialog = useRef<HTMLElement>(null);
+  useModalFocus(dialog, true, onClose, returnFocus);
+  return (
+    <div className="overlay">
+      <section
+        ref={dialog}
+        className="palette card"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("app.something_didn_t_load")}
+      >
+        <p>{t("app.something_didn_t_load")}</p>
+        <div className="row">
+          <button className="button" data-modal-initial onClick={onClose}>
+            {t("app.close")}
+          </button>
+          <button className="button primary" onClick={tryAgain}>
+            {t("app.try_again")}
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}
+/** The label is hidden while the rail is collapsed, so the link carries it as its name and tooltip. */
+function RailLink({
+  href,
+  section = href,
+  icon,
+  label,
+  collapsed,
+  close,
+}: {
+  href: string;
+  /** The address prefix that marks this link as the current page. */
+  section?: string;
+  icon: IconName;
+  label: string;
+  collapsed: boolean;
+  close: () => void;
+}) {
+  const [location] = useLocation();
+  const current =
+    section === "/" ? location === "/" : location.startsWith(section);
+  return (
+    <Link
+      href={href}
+      aria-label={label}
+      title={collapsed ? label : undefined}
+      onClick={close}
+      aria-current={current ? "page" : undefined}
+    >
+      <Icon name={icon} />
+      <span className="rail-label">{label}</span>
+    </Link>
+  );
 }
 function Rail({
   collapsed,
@@ -213,6 +292,7 @@ function Rail({
   close,
   onPalette,
   onLibraryStats,
+  onRetry,
   blocked,
   returnFocus,
 }: {
@@ -221,6 +301,7 @@ function Rail({
   close: () => void;
   onPalette: (trigger: HTMLElement) => void;
   onLibraryStats?: (trigger: HTMLElement) => void;
+  onRetry: (name: PageName) => void;
   blocked: boolean;
   returnFocus: RefObject<HTMLElement | null>;
 }) {
@@ -247,12 +328,13 @@ function Rail({
         supportsCollections(plugin),
     );
   const sync = useSync();
-  const rail = useRef<HTMLElement>(null);
-  useModalFocus(rail, open, close, returnFocus);
+  const panel = useRef<HTMLElement>(null);
+  useModalFocus(panel, open, close, returnFocus);
+  const rail = { collapsed, close };
   return (
     <>
       <aside
-        ref={rail}
+        ref={panel}
         className={"rail" + (open ? " open" : "")}
         aria-label={t("app.navigation")}
         role={open ? "dialog" : undefined}
@@ -281,6 +363,7 @@ function Rail({
         <button
           className="row rail-search"
           aria-label={t("app.search_and_commands")}
+          title={collapsed ? t("app.search_and_commands") : undefined}
           onClick={(event) => {
             close();
             onPalette(event.currentTarget);
@@ -293,42 +376,36 @@ function Rail({
           <kbd>{formatShortcut("mod+k")}</kbd>
         </button>
         {hosted && (
-          <Suspense fallback={null}>
-            <pages.SpaceSwitcher close={close} />
-          </Suspense>
+          <LoadBoundary
+            location={location}
+            onRetry={() => onRetry("SpaceSwitcher")}
+            fallback={railFailure}
+          >
+            <Suspense fallback={null}>
+              <pages.SpaceSwitcher close={close} />
+            </Suspense>
+          </LoadBoundary>
         )}
         <nav>
-          <Link
+          <RailLink
+            {...rail}
             href="/drafts"
-            onClick={close}
-            aria-current={location === "/drafts" ? "page" : undefined}
-          >
-            <Icon name="edit" />
-            <span className="rail-label">{t("drafts.title")}</span>
-          </Link>
-          <Link
+            icon="edit"
+            label={t("drafts.title")}
+          />
+          <RailLink
+            {...rail}
             href="/"
-            aria-label={t("app.all_notes")}
-            onClick={close}
-            aria-current={location === "/" ? "page" : undefined}
-          >
-            <Icon name="notes" />
-            <span className="rail-label">{t("app.all_notes")}</span>
-          </Link>
+            icon="notes"
+            label={t("app.all_notes")}
+          />
           {thinkingDesk && (
-            <Link
+            <RailLink
+              {...rail}
               href="/thinking-desk"
-              aria-label={t("plugin.thinking-desk.name")}
-              onClick={close}
-              aria-current={
-                location.startsWith("/thinking-desk") ? "page" : undefined
-              }
-            >
-              <Icon name="branch" />
-              <span className="rail-label">
-                {t("plugin.thinking-desk.name")}
-              </span>
-            </Link>
+              icon="branch"
+              label={t("plugin.thinking-desk.name")}
+            />
           )}
           {role === "owner" &&
             plugins.data?.plugins.some(
@@ -337,38 +414,27 @@ function Rail({
                 isBundledPlugin(plugin) &&
                 (plugin.state === undefined || plugin.state === "enabled"),
             ) && (
-              <Link
+              <RailLink
+                {...rail}
                 href="/decisions"
-                onClick={close}
-                aria-current={
-                  location.startsWith("/decisions") ? "page" : undefined
-                }
-                aria-label={t("plugin.decision-journal.views.journal.title")}
-              >
-                <Icon name="cbox" />
-                <span className="rail-label">
-                  {t("plugin.decision-journal.views.journal.title")}
-                </span>
-              </Link>
+                icon="cbox"
+                label={t("plugin.decision-journal.views.journal.title")}
+              />
             )}
           {collections && (
-            <Link
+            <RailLink
+              {...rail}
               href="/collections"
-              aria-label={t("collections.title")}
-              aria-current={
-                location.startsWith("/collections") ? "page" : undefined
-              }
-              onClick={close}
-            >
-              <Icon name="archive" />
-              <span className="rail-label">{t("collections.title")}</span>
-            </Link>
+              icon="archive"
+              label={t("collections.title")}
+            />
           )}
           {onLibraryStats && (
             <button
               className="rail-action"
               onClick={(event) => onLibraryStats(event.currentTarget)}
               aria-label={t("plugin.library-stats.name")}
+              title={collapsed ? t("plugin.library-stats.name") : undefined}
             >
               <Icon name="stats" />
               <span className="rail-label">
@@ -376,41 +442,40 @@ function Rail({
               </span>
             </button>
           )}
-          <Link
+          <RailLink
+            {...rail}
             href="/archive"
-            aria-label={t("app.archive")}
-            onClick={close}
-            aria-current={location === "/archive" ? "page" : undefined}
-          >
-            <Icon name="archive" />
-            <span className="rail-label">{t("app.archive")}</span>
-          </Link>
-          <Link
+            icon="archive"
+            label={t("app.archive")}
+          />
+          <RailLink
+            {...rail}
             href="/trash"
-            aria-label={t("app.trash")}
-            onClick={close}
-            aria-current={location === "/trash" ? "page" : undefined}
-          >
-            <Icon name="trash" />
-            <span className="rail-label">{t("app.trash")}</span>
-          </Link>
+            icon="trash"
+            label={t("app.trash")}
+          />
         </nav>
         {hosted && (
           <nav>
             <NotificationLink close={close} />
-            <Link
+            <RailLink
+              {...rail}
               href="/shared"
-              onClick={close}
-              aria-current={location.startsWith("/shared") ? "page" : undefined}
-            >
-              {t("app.shared_with_me")}
-            </Link>
+              icon="link"
+              label={t("app.shared_with_me")}
+            />
           </nav>
         )}
         {(!collapsed || open) && (
-          <Suspense fallback={null}>
-            <pages.PluginRailViews close={close} />
-          </Suspense>
+          <LoadBoundary
+            location={location}
+            onRetry={() => onRetry("PluginRailViews")}
+            fallback={railFailure}
+          >
+            <Suspense fallback={null}>
+              <pages.PluginRailViews close={close} />
+            </Suspense>
+          </LoadBoundary>
         )}
         <LabelBrowser
           close={close}
@@ -419,17 +484,13 @@ function Rail({
         <div className="rail-foot">
           <nav>
             <AccountIdentityLink close={close} />
-            <Link
+            <RailLink
+              {...rail}
               href="/settings/appearance"
-              aria-label={t("app.settings")}
-              aria-current={
-                location.startsWith("/settings") ? "page" : undefined
-              }
-              onClick={close}
-            >
-              <Icon name="tune" />
-              <span className="rail-label">{t("app.settings")}</span>
-            </Link>
+              section="/settings"
+              icon="tune"
+              label={t("app.settings")}
+            />
           </nav>
           <p role="status">{sync.line}</p>
         </div>
@@ -493,6 +554,16 @@ function savedDepth() {
     ? Number(state.spuntoDepth)
     : NaN;
 }
+const scrollKey = "spunto:scroll";
+/** Where this entry was when its page was reloaded, or dropped by a phone in the background. */
+function reloadedPosition(key: string) {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(scrollKey) ?? "null");
+    return saved?.key === key ? Number(saved.top) || 0 : 0;
+  } catch {
+    return 0;
+  }
+}
 /**
  * Numbers each history entry (in history.state) so Back can tell whether the
  * previous entry is still this app, and puts each list back where it was left.
@@ -519,11 +590,16 @@ function useHistoryEntries(location: string) {
     const key = entryDepth + location;
     const previous = returning ? scrollAnchors.get(key) : undefined;
     const anchor = previous?.id === opened ? previous : undefined;
-    let target = returning ? (scrollPositions.get(key) ?? 0) : 0;
+    const reloaded =
+      returning && !scrollPositions.has(key) ? reloadedPosition(key) : 0;
+    // After a reload the notes are requested again, which takes longer than drawing a cached list.
+    const deadline = reloaded ? performance.now() + 5000 : 0;
+    let target = reloaded || (returning && scrollPositions.get(key)) || 0;
     let frame = 0,
       tries = 0,
       height = 0,
       steady = 0,
+      placed = 0,
       restoring = true;
     // A cached list renders at once, then still grows ("Show more" appears after it is measured)
     // and a list still loading grows later: hold the position until the page height settles.
@@ -540,14 +616,25 @@ function useHistoryEntries(location: string) {
             window.scrollY + row.getBoundingClientRect().top - anchor.top,
           );
       }
-      window.scrollTo(0, target);
       const now = document.documentElement.scrollHeight;
+      // Moved while nothing grew: the reader dragged the scrollbar.
+      if (deadline && now === height && Math.abs(window.scrollY - placed) > 1) {
+        restoring = false;
+        return remember();
+      }
+      window.scrollTo(0, target);
+      placed = window.scrollY;
       steady =
         now === height && Math.abs(window.scrollY - target) <= 1
           ? steady + 1
           : 0;
       height = now;
-      if (restoring && target && steady < 3 && tries++ < 60)
+      if (
+        restoring &&
+        target &&
+        steady < 3 &&
+        (tries++ < 60 || performance.now() < deadline)
+      )
         frame = requestAnimationFrame(restore);
       else {
         restoring = false;
@@ -582,15 +669,26 @@ function useHistoryEntries(location: string) {
     const remember = () => {
       if (!restoring) scrollPositions.set(key, window.scrollY);
     };
+    const save = () => {
+      try {
+        const top = restoring ? target : window.scrollY;
+        sessionStorage.setItem(scrollKey, JSON.stringify({ key, top }));
+      } catch {}
+    };
     restore();
     const intents = ["wheel", "touchstart", "keydown", "pointerdown"];
     for (const intent of intents)
       window.addEventListener(intent, stop, { passive: true });
     window.addEventListener("scroll", remember, { passive: true });
+    window.addEventListener("pagehide", save);
+    // A phone can drop a hidden tab without another event.
+    window.addEventListener("visibilitychange", save);
     return () => {
       stop();
       for (const intent of intents) window.removeEventListener(intent, stop);
       window.removeEventListener("scroll", remember);
+      window.removeEventListener("pagehide", save);
+      window.removeEventListener("visibilitychange", save);
     };
   }, [location]);
 }
@@ -603,7 +701,8 @@ const notes = (count: number) => t("count.note", { count });
 function useSync() {
   const meta = useApiQuery(["meta"], api.meta);
   const { online, waiting } = useSyncState();
-  const offline = !online || meta.isError;
+  // Once the server has answered, the change feed knows when it is back; a failed refresh does not.
+  const offline = !online || meta.isLoadingError;
   return {
     offline,
     line: meta.isPending
@@ -617,6 +716,59 @@ function useSync() {
           : t("app.synced"),
   };
 }
+const collapsedKey = "spunto:rail-collapsed";
+function readCollapsed() {
+  try {
+    return localStorage.getItem(collapsedKey) === "1";
+  } catch {
+    return false;
+  }
+}
+function CantReachServer({
+  trying = false,
+  tryAgain,
+}: {
+  trying?: boolean;
+  tryAgain: () => void;
+}) {
+  return (
+    <main className="auth">
+      <div className="auth-state">
+        <span className="wordmark">
+          spunto<span>.</span>
+        </span>
+        <p role="alert">{t("app.can_t_reach_the_server")}</p>
+        <button className="button" disabled={trying} onClick={tryAgain}>
+          {trying ? t("app.trying") : t("app.try_again")}
+        </button>
+      </div>
+    </main>
+  );
+}
+/** Says so when starting takes long, and offers a fresh start when a request hangs. */
+function Starting() {
+  const [waited, setWaited] = useState<"slow" | "stuck">();
+  useEffect(() => {
+    const slow = setTimeout(() => setWaited("slow"), 3000);
+    const stuck = setTimeout(() => setWaited("stuck"), 15000);
+    return () => {
+      clearTimeout(slow);
+      clearTimeout(stuck);
+    };
+  }, []);
+  if (waited === "stuck")
+    return <CantReachServer tryAgain={() => location.reload()} />;
+  return (
+    <main className="auth">
+      <div className="auth-state">
+        <span className="wordmark">
+          spunto<span>.</span>
+        </span>
+        <p role="status">{waited && t("app.connecting")}</p>
+      </div>
+    </main>
+  );
+}
 export default function App() {
   useLanguage();
   const toast = useToast();
@@ -629,8 +781,10 @@ export default function App() {
   const sync = useSync();
   const [location, navigate] = useLocation();
   const [, setAttempt] = useState(0);
-  function retryPages() {
-    pages = lazyPages();
+  /** A part of the shell is rebuilt alone, so the open note stays as it is. */
+  function retryPages(name?: PageName) {
+    const fresh = lazyPages();
+    pages = name ? { ...pages, [name]: fresh[name] } : fresh;
     setAttempt((attempt) => attempt + 1);
   }
   const {
@@ -663,8 +817,11 @@ export default function App() {
   const signedIn = auth.status === "authenticated";
   useEffect(() => {
     if (!signedIn) return;
-    // Fetch the note screen while idle, so opening a note works offline later.
-    const timer = setTimeout(() => void loadNote().catch(() => {}), 2000);
+    // Fetch the note screen and the palette while idle, so both open offline later.
+    const timer = setTimeout(() => {
+      void loadNote().catch(() => {});
+      void loadPalette().catch(() => {});
+    }, 2000);
     return () => clearTimeout(timer);
   }, [signedIn]);
   const entrySuffix = useLocationProperty(
@@ -717,8 +874,15 @@ export default function App() {
   const [instant, setInstant] = useState(false);
   const [palette, setPalette] = useState(false),
     [help, setHelp] = useState(false),
-    [collapsed, setCollapsed] = useState(false),
+    [collapsed, setCollapsed] = useState(readCollapsed),
     [railOpen, setRailOpen] = useState(false);
+  useEffect(() => {
+    try {
+      localStorage.setItem(collapsedKey, collapsed ? "1" : "0");
+    } catch {
+      // The rail still collapses when browser storage is unavailable.
+    }
+  }, [collapsed]);
   const overlayTrigger = useRef<HTMLElement>(null);
   const activeLibraryTool =
     libraryTool === "stats" && canViewStats ? libraryTool : null;
@@ -739,6 +903,10 @@ export default function App() {
     setRailOpen(false);
     setHelp(false);
     setPalette(true);
+  }
+  function closePalette() {
+    setPalette(false);
+    setCommandResult(null);
   }
   function openHelp() {
     rememberFocus();
@@ -812,7 +980,7 @@ export default function App() {
   }, [auth.status, location, navigate]);
   useHistoryEntries(location);
   useEffect(() => {
-    let go = false;
+    let goPressed = 0;
     const key = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       const palettePressed =
@@ -855,8 +1023,9 @@ export default function App() {
         );
         return true;
       };
+      const go = Date.now() - goPressed < 1500;
+      goPressed = 0;
       if (go) {
-        go = false;
         if (e.key === "l") {
           e.preventDefault();
           if (matchMedia("(min-width: 1024px)").matches) {
@@ -923,12 +1092,10 @@ export default function App() {
       else if (e.key === "#") entryAction("label");
       else if (e.key === "y") entryAction("archive");
       else if (e.key === "Y") entryAction("trash");
+      else if (e.key === "z") toast.act();
       else if (e.key === "n") {
         e.preventDefault();
-        if (location !== "/") navigate("/");
-        requestAnimationFrame(() =>
-          document.getElementById("composer")?.focus(),
-        );
+        openComposer(location, navigate);
       } else if (e.key === "/") {
         e.preventDefault();
         setInstant(true);
@@ -941,7 +1108,7 @@ export default function App() {
       } else if (e.key === "?") {
         e.preventDefault();
         openHelp();
-      } else if (e.key === "g") go = true;
+      } else if (e.key === "g") goPressed = Date.now();
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
@@ -953,36 +1120,17 @@ export default function App() {
     railOpen,
     guideOpen,
     activeLibraryTool,
+    toast,
   ]);
   if (auth.status === "unreachable")
     return (
-      <main className="auth">
-        <div className="auth-state">
-          <span className="wordmark">
-            spunto<span>.</span>
-          </span>
-          <p role="alert">{t("app.can_t_reach_the_server")}</p>
-          <button
-            className="button"
-            disabled={auth.reconnecting}
-            onClick={auth.reconnect}
-          >
-            {auth.reconnecting ? t("app.trying") : t("app.try_again")}
-          </button>
-        </div>
-      </main>
+      <CantReachServer trying={auth.reconnecting} tryAgain={auth.reconnect} />
     );
   if (auth.status === "loading" || (auth.status === "authenticated" && !owner))
-    return (
-      <main className="auth">
-        <span className="wordmark">
-          spunto<span>.</span>
-        </span>
-      </main>
-    );
+    return <Starting />;
   if (auth.status !== "authenticated")
     return (
-      <LoadBoundary location={location} onRetry={retryPages}>
+      <LoadBoundary location={location} onRetry={() => retryPages()}>
         <Suspense
           fallback={<main className="auth">{t("app.opening_your_notes")}</main>}
         >
@@ -1017,6 +1165,7 @@ export default function App() {
             ? (trigger) => openLibraryTool("stats", trigger)
             : undefined
         }
+        onRetry={retryPages}
         blocked={palette || help || !!activeLibraryTool}
         returnFocus={overlayTrigger}
       />
@@ -1100,7 +1249,7 @@ export default function App() {
           </div>
         )}
         {meta.data?.unencrypted && <UnencryptedBand />}
-        <LoadBoundary location={location} onRetry={retryPages}>
+        <LoadBoundary location={location} onRetry={() => retryPages()}>
           <Suspense
             fallback={
               <p className="page-status" role="status">
@@ -1244,7 +1393,17 @@ export default function App() {
         </LoadBoundary>
       </main>
       {owner && activeLibraryTool && (
-        <LoadBoundary location={location} onRetry={retryPages}>
+        <LoadBoundary
+          location={location}
+          onRetry={() => retryPages("LibraryDialog")}
+          fallback={(tryAgain) => (
+            <OverlayFailure
+              tryAgain={tryAgain}
+              onClose={() => setLibraryTool(null)}
+              returnFocus={overlayTrigger}
+            />
+          )}
+        >
           <Suspense fallback={null}>
             <LibraryDialog
               owner={owner}
@@ -1261,16 +1420,23 @@ export default function App() {
         </LoadBoundary>
       )}
       {palette && (
-        <LoadBoundary location={location} onRetry={retryPages}>
+        <LoadBoundary
+          location={location}
+          onRetry={() => retryPages("Palette")}
+          fallback={(tryAgain) => (
+            <OverlayFailure
+              tryAgain={tryAgain}
+              onClose={closePalette}
+              returnFocus={overlayTrigger}
+            />
+          )}
+        >
           <Suspense fallback={null}>
             <Palette
               initialResult={commandResult}
               initialOrigin={commandOrigin}
               restoreFocus={overlayTrigger.current}
-              onClose={() => {
-                setPalette(false);
-                setCommandResult(null);
-              }}
+              onClose={closePalette}
               onHelp={openHelp}
               instant={instant}
               noteId={
@@ -1281,19 +1447,31 @@ export default function App() {
         </LoadBoundary>
       )}{" "}
       {help && (
-        <Suspense fallback={null}>
-          <KeyboardShortcuts
-            onClose={() => setHelp(false)}
-            returnFocus={overlayTrigger}
-          />
-        </Suspense>
+        <LoadBoundary
+          location={location}
+          onRetry={() => retryPages("KeyboardShortcuts")}
+          fallback={(tryAgain) => (
+            <OverlayFailure
+              tryAgain={tryAgain}
+              onClose={() => setHelp(false)}
+              returnFocus={overlayTrigger}
+            />
+          )}
+        >
+          <Suspense fallback={null}>
+            <KeyboardShortcuts
+              onClose={() => setHelp(false)}
+              returnFocus={overlayTrigger}
+            />
+          </Suspense>
+        </LoadBoundary>
       )}
     </div>
   );
   return (
     <>
       {guideOpen && (
-        <LoadBoundary location={location} onRetry={retryPages}>
+        <LoadBoundary location={location} onRetry={() => retryPages()}>
           <Suspense fallback={null}>
             <FirstRunGuide
               onSkip={() => closeGuide(false)}

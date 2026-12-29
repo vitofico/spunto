@@ -1,9 +1,10 @@
 import { t, useLanguage } from "../lib/i18n";
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useSearch as useLocationSearch } from "wouter";
-import { useManifest, useOwner, useSearch } from "../lib";
+import { useManifest, useOwner, useSearch, useSettled } from "../lib";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
 import { SearchResultBody } from "../features/SearchResultBody";
+import { Loading } from "../components/core/PageState";
 import { NoteCard } from "../components/core/NoteCard";
 import { SavedSearches } from "../features/SavedSearches";
 import { Icon } from "../components/core/Icon";
@@ -124,14 +125,24 @@ export default function SearchPage() {
     if (shown === keyword)
       setInteraction({ key: searchKey, hold: true, accepted: false });
   };
-  const all = shown.data?.pages.flatMap((page) => page.hits) ?? [];
+  const searching = enabled && shown.isPending;
+  const hits = shown.data?.pages.flatMap((page) => page.hits) ?? [];
+  // Offline the next search waits for the connection, and old results would pass for its answer.
+  const loading = searching && shown.fetchStatus !== "paused";
+  const all = useSettled(hits, loading);
   const words = terms(submitted);
-  const resultCount =
-    enabled && !shown.isPending && !shown.error
-      ? t(shown.hasNextPage ? "search.found_more" : "search.found", {
-          count: all.length,
-        })
-      : "";
+  const resultCount = useSettled(
+    {
+      key: searchKey,
+      text:
+        enabled && !shown.isPending && !shown.error
+          ? t(shown.hasNextPage ? "search.found_more" : "search.found", {
+              count: hits.length,
+            })
+          : "",
+    },
+    loading,
+  );
   return (
     <>
       <h1 className="page-title">{t("search.search_your_notes")}</h1>
@@ -355,10 +366,8 @@ export default function SearchPage() {
           {t("search.search_for_a_word_a_phrase_or_a")}
         </p>
       )}
-      {enabled && shown.isPending && (
-        <p className="page-status" role="status">
-          {t("search.searching_your_notes")}
-        </p>
+      {searching && !all.length && (
+        <Loading query={shown}>{t("search.searching_your_notes")}</Loading>
       )}
       {shown.error && (
         <p className="error" role="alert">
@@ -396,13 +405,15 @@ export default function SearchPage() {
         </div>
       )}
       <p
-        className={all.length && resultCount ? "search-count" : "sr-only"}
+        className={all.length && resultCount.text ? "search-count" : "sr-only"}
         role="status"
       >
-        {resultCount}
+        {/* A new search is announced even when it finds as many notes. */}
+        <span key={resultCount.key}>{resultCount.text}</span>
       </p>
       <div
         className="search-results"
+        aria-busy={loading}
         onFocusCapture={holdKeyword}
         onPointerDownCapture={holdKeyword}
       >

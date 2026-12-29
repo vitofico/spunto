@@ -7,6 +7,7 @@ export function Dialog({
   children,
   footer,
   opener,
+  dismissible = true,
 }: {
   title: string;
   onClose: () => void;
@@ -14,6 +15,8 @@ export function Dialog({
   footer?: ReactNode;
   /** The control that opened it, for a click: WebKit doesn't focus a clicked button. */
   opener?: HTMLElement | null;
+  /** Off when a stray Escape or backdrop click would lose something: only the footer closes it. */
+  dismissible?: boolean;
 }) {
   useLanguage();
   const ref = useRef<HTMLDialogElement>(null);
@@ -33,12 +36,15 @@ export function Dialog({
       ref={ref}
       className={styles.modal}
       aria-labelledby={titleId}
+      closedby={dismissible ? undefined : "none"}
       onCancel={(e) => {
+        // A dialog or file picker inside this one reports its own cancel through here.
+        if (e.target !== ref.current) return;
         e.preventDefault();
-        onClose();
+        if (dismissible) onClose();
       }}
       onClick={(e) => {
-        if (e.target === ref.current) {
+        if (dismissible && e.target === ref.current) {
           const box = ref.current.getBoundingClientRect();
           if (
             e.clientX < box.left ||

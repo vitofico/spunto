@@ -13,6 +13,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validato
 from spunto.api.deps import current_session
 from spunto.api.errors import Problem, problem_response
 from spunto.api.share_pages import boundary, continuation
+from spunto.auth.accounts import CONTACT_EMAIL
 from spunto.auth.tokens import Principal
 from spunto.core.attachments import path_for
 from spunto.core.notes import Notes, iso
@@ -95,7 +96,7 @@ async def members(workspace_id: str, request: Request):
     manager, account, _ = context(request)
     await manager.accounts.workspace(account["id"], workspace_id)
     rows = await manager.accounts.all(
-        "SELECT a.id AS user_id,a.email,a.display_name,c.username,m.role "
+        f"SELECT a.id AS user_id,{CONTACT_EMAIL},a.display_name,c.username,m.role "  # noqa: S608
         "FROM public.spunto_membership m JOIN public.spunto_account a ON a.id=m.user_id "
         "LEFT JOIN public.spunto_local_credential c ON c.user_id=a.id "
         "WHERE m.workspace_id=%s ORDER BY m.role,a.display_name",
@@ -152,9 +153,11 @@ async def change_member_role(workspace_id: str, user_id: str, body: GrantRole, r
 
 @router.delete("/workspaces/{workspace_id}/members/{user_id}", status_code=204)
 async def remove_member(workspace_id: str, user_id: str, request: Request):
+    """The owner removes a member, or a member leaves."""
     manager, account, _ = context(request)
-    await manager.accounts.require_owner(account["id"], workspace_id)
-    if user_id == account["id"]:
+    if user_id != account["id"]:
+        await manager.accounts.require_owner(account["id"], workspace_id)
+    elif (await manager.accounts.workspace(account["id"], workspace_id))["role"] == "owner":
         raise Problem(409, "owner_membership", "The owner's membership cannot be removed.")
     async with manager.accounts.transaction() as conn:
         await conn.execute(
@@ -177,7 +180,8 @@ async def shares(note_id: str, request: Request):
     manager, _, workspace, _ = await owned_note(request, note_id)
     return {
         "shares": await manager.accounts.all(
-            "SELECT a.id AS user_id,a.email,a.display_name,c.username,s.role,s.expires_at "
+            f"SELECT a.id AS user_id,{CONTACT_EMAIL},a.display_name,c.username,"  # noqa: S608
+            "s.role,s.expires_at "
             "FROM public.spunto_note_share s "
             "JOIN public.spunto_account a ON a.id=s.grantee_id "
             "LEFT JOIN public.spunto_local_credential c ON c.user_id=a.id "
@@ -383,8 +387,8 @@ async def outgoing(
     scope = "sent:" + workspace["id"]
     stamp, note, user = boundary(cursor, scope, 2)
     rows = await manager.accounts.all(
-        "SELECT s.note_id,s.grantee_id AS user_id,s.role,s.expires_at,s.created_at,"
-        "a.email,a.display_name,c.username FROM public.spunto_note_share s "
+        "SELECT s.note_id,s.grantee_id AS user_id,s.role,s.expires_at,s.created_at,"  # noqa: S608
+        f"{CONTACT_EMAIL},a.display_name,c.username FROM public.spunto_note_share s "
         "JOIN public.spunto_account a ON a.id=s.grantee_id "
         "LEFT JOIN public.spunto_local_credential c ON c.user_id=a.id "
         "WHERE s.workspace_id=%s AND (%s::bigint IS NULL OR "
@@ -455,6 +459,20 @@ async def edit_shared(
     return await shared_note(request, grant)
 
 
+@router.delete("/shared-notes/{note_id}", status_code=204)
+async def leave_shared(note_id: str, request: Request):
+    """The recipient gives up their own grant; the note and its owner are untouched."""
+    manager, account, _ = context(request)
+    grant = await grant_for(request, note_id)
+    async with manager.accounts.transaction() as conn:
+        await conn.execute(
+            "DELETE FROM public.spunto_note_share WHERE workspace_id=%s AND note_id=%s "
+            "AND grantee_id=%s",
+            (grant["workspace_id"], note_id, account["id"]),
+        )
+    return Response(status_code=204)
+
+
 @router.get("/shared-notes/{note_id}/attachments/{attachment_id}")
 async def shared_attachment(note_id: str, attachment_id: str, request: Request):
     grant = await grant_for(request, note_id)
@@ -475,7 +493,7 @@ async def shared_attachment(note_id: str, attachment_id: str, request: Request):
     return FileResponse(
         path,
         media_type=rows[0]["mime"] if inline else "application/octet-stream",
-        filename=None if inline else "attachment",
+        filename=rows[0]["filename"] or "attachment",
         content_disposition_type="inline" if inline else "attachment",
         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
     )

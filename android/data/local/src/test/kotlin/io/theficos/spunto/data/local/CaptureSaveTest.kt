@@ -260,13 +260,34 @@ class CaptureSaveTest {
   }
   val oversized=runCatching {images.add(lease,"image/png") {unlimited}}.exceptionOrNull() as LocalOperationException
   assertEquals(LocalOperationProblem.ImageTooLarge,oversized.problem)
-  assertEquals(IMAGE_IMPORT_LIMIT+1,bytesRead)
+  assertEquals(LEGACY_UPLOAD_LIMIT+1,bytesRead)
   assertTrue(directory.listFiles().orEmpty().isEmpty())
   repeat(10) {pick(lease)}
   val tooMany=runCatching {pick(lease)}.exceptionOrNull() as LocalOperationException
   assertEquals(LocalOperationProblem.DraftImageLimit,tooMany.problem)
   assertEquals(10,notes.dao.draftImageSnapshots("capture").size)
   assertEquals(10,directory.listFiles().orEmpty().size)
+ }
+
+ @Test fun imagesAreAcceptedUpToTheServersOwnLimit()=runBlocking {
+  val photo=ByteArray(7_000_000)
+  val lease=notes.beginEditor(null)
+  val file=File(directory,"shared").apply {writeBytes(photo)}
+  val note=notes.create("Photo")
+  notes.dao.putState(SyncStateEntity(maxUploadBytes=5_000_000))
+  for(attempt in listOf<suspend ()->Unit>({images.add(lease,"image/jpeg") {photo.inputStream()}},{notes.queueImage(note,file.path,"image/jpeg")})) {
+   val refused=runCatching {attempt()}.exceptionOrNull() as LocalOperationException
+   assertEquals(LocalOperationProblem.ImageTooLarge,refused.problem)
+   assertEquals(5_000_000L,refused.maximumBytes)
+  }
+  notes.dao.putState(SyncStateEntity(maxUploadBytes=20_000_000))
+  images.add(lease,"image/jpeg") {photo.inputStream()}
+  assertEquals(7_000_000L,File(notes.dao.draftImageSnapshots("capture").single().localPath).length())
+  notes.queueImage(note,file.path,"image/jpeg")
+  assertEquals(1,notes.dao.attachments(note).first().size)
+  // The uploader sends at most 10 MB, whatever the server allows.
+  val refused=runCatching {images.add(lease,"image/jpeg") {ByteArray(10_000_001).inputStream()}}.exceptionOrNull() as LocalOperationException
+  assertEquals(10_000_000L,refused.maximumBytes)
  }
 
  @Test fun privateDraftAndDisabledJournalSurviveRestartAndFirstCreation()=runBlocking {

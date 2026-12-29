@@ -90,3 +90,20 @@ async def test_empty_trash_requires_review_of_exact_membership(server):
         assert attempt.status_code == 409 and attempt.json()["code"] == "trash_changed"
         assert (await notes.get(second["id"], include_trashed=True))["trashed"]
     assert (await notes.get(first["id"]))["body"] == "One"
+
+
+@pytest.mark.anyio
+async def test_old_ai_statistics_are_pruned(server):
+    store = server.services.store
+    now = 1_790_000_000_000  # 2026-09-21
+    async with store.write() as conn:
+        for day in ("2025-08-16", "2025-08-17", "2026-09-21"):
+            await conn.execute(
+                "INSERT INTO ai_stat(day,plugin_id,capability,outcome,n) "
+                "VALUES(?,'ask','chat','ok',1)",
+                (day,),
+            )
+    await maintenance.prune(store, server.services.settings, now=now)
+    async with store.read() as conn:
+        rows = await conn.execute_fetchall("SELECT day FROM ai_stat ORDER BY day")
+    assert [row[0] for row in rows] == ["2025-08-17", "2026-09-21"]

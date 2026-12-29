@@ -19,13 +19,30 @@ import {
   appearanceReady,
   canonicalThemeId,
   resolvedAppearance,
+  useFailedPack,
   type DeviceAppearance,
 } from "./Appearance";
 import { colorRoles } from "../../scripts/theme-contrast.mjs";
 import ux from "./SettingsUX.module.css";
 import { fold } from "../lib/text";
+import { ErrorLine } from "./SettingsParts";
 import styles from "./Feature.module.css";
 import "../styles/theme-previews.css";
+
+function readStored(key: string) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function store(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // The current choice still works when browser storage is unavailable.
+  }
+}
 
 export function AppearancePanel() {
   useLanguage();
@@ -50,11 +67,10 @@ export function AppearancePanel() {
   }, []);
   const [device, setDevice] = useState(readDeviceAppearance);
   const [face, setFace] = useState(
-    () =>
-      device.reading ?? localStorage.getItem("spunto-reading-face") ?? "serif",
+    () => device.reading ?? readStored("spunto-reading-face") ?? "serif",
   );
   const [size, setSize] = useState(
-    () => device.size ?? localStorage.getItem("spunto-text-size") ?? "m",
+    () => device.size ?? readStored("spunto-text-size") ?? "m",
   );
   const [systemDark, setSystemDark] = useState(
     () => matchMedia("(prefers-color-scheme: dark)").matches,
@@ -70,6 +86,7 @@ export function AppearancePanel() {
   );
   const active = cards.find((card) => card.id === selected.theme);
   const offered = cards.filter((card) => !card.retired);
+  const failedPack = useFailedPack();
   const [themeSearch, setThemeSearch] = useState("");
   const paletteOptions =
     offered.length > 8
@@ -97,14 +114,15 @@ export function AppearancePanel() {
       client.setQueryData(["settings"], data);
     },
   });
+  const show = () =>
+    applyAppearance(
+      selected.theme,
+      device.mode,
+      selected.accent,
+      manifest.data?.plugins_rev,
+    );
   useEffect(() => {
-    if (query.data && ready)
-      applyAppearance(
-        selected.theme,
-        device.mode,
-        selected.accent,
-        manifest.data?.plugins_rev,
-      );
+    if (query.data && ready) show();
     else document.documentElement.dataset.mode = device.mode;
   }, [
     query.data,
@@ -140,12 +158,12 @@ export function AppearancePanel() {
   const setReading = (next: Pick<DeviceAppearance, "reading" | "size">) => {
     if (next.reading) {
       setFace(next.reading);
-      localStorage.setItem("spunto-reading-face", next.reading);
+      store("spunto-reading-face", next.reading);
       document.documentElement.dataset.reading = next.reading;
     }
     if (next.size) {
       setSize(next.size);
-      localStorage.setItem("spunto-text-size", next.size);
+      store("spunto-text-size", next.size);
       document.documentElement.dataset.size = next.size;
     }
     storeDevice({ ...device, ...next });
@@ -165,6 +183,19 @@ export function AppearancePanel() {
             theme: defaultTheme.name,
           })}
         </p>
+      )}
+      {failedPack === selected.theme && (
+        <div className={styles.between}>
+          <p className="error" role="alert">
+            {t("appearancepanel.pack_not_loaded", {
+              name: active?.name ?? selected.theme,
+              theme: defaultTheme.name,
+            })}
+          </p>
+          <button type="button" onClick={show}>
+            {t("app.try_again")}
+          </button>
+        </div>
       )}
       <h2>{t("appearance.background_style")}</h2>
       <p className="muted">{t("appearance.background_help")}</p>
@@ -359,6 +390,7 @@ export function AppearancePanel() {
           </div>
         </>
       )}
+      <ErrorLine error={save.error} />
       <h2>{t("appearancepanel.mode")}</h2>
       <div
         className={`${styles.segments} ${ux.choice}`}
@@ -445,11 +477,7 @@ export function AppearancePanel() {
         <br />
         {t("appearancepanel.leave_room_for_the_next_thought")}
       </p>
-      {(save.error ?? query.error) && (
-        <p className="error" role="alert">
-          {(save.error ?? query.error)?.message}
-        </p>
-      )}
+      <ErrorLine error={query.error} onRetry={query.refetch} />
     </>
   );
 }

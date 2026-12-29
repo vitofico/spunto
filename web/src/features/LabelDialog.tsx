@@ -2,6 +2,7 @@ import { labelKey } from "../lib/text";
 import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
+import { failure } from "../components/core/NoteCard";
 import { useToast } from "../components/core/Toast";
 import { api, queryClient, useLabels, useRenameLabel } from "../lib";
 import { t, useLanguage } from "../lib/i18n";
@@ -69,7 +70,7 @@ export default function LabelDialog({
   const formId = useId();
   async function submit() {
     setSubmitted(true);
-    if (problem || count === undefined || !count) return;
+    if (problem || !count) return;
     let result;
     try {
       result = await rename.mutateAsync({
@@ -94,13 +95,16 @@ export default function LabelDialog({
         : {
             actionLabel: t("settingsplugins.undo"),
             onAction: () =>
-              void api.renameLabel(path, label).then(() => {
-                void queryClient.invalidateQueries();
-                navigate("/l/" + label, {
-                  replace: true,
-                  state: history.state,
-                });
-              }),
+              void api
+                .renameLabel(path, label)
+                .then(() => {
+                  void queryClient.invalidateQueries();
+                  navigate("/l/" + label, {
+                    replace: true,
+                    state: history.state,
+                  });
+                })
+                .catch((error) => toast.show({ message: failure(error) })),
           }),
     });
   }
@@ -123,7 +127,8 @@ export default function LabelDialog({
             className="primary"
             type="submit"
             form={formId}
-            disabled={rename.isPending || (impact.isPending && !problem)}
+            aria-describedby={formId + "-help"}
+            disabled={rename.isPending || (!problem && !count)}
           >
             {exists && !problem
               ? t("timeline.merge_into_value1", { value1: path })
@@ -151,7 +156,10 @@ export default function LabelDialog({
             list={merge ? formId + "-labels" : undefined}
             aria-invalid={!!error || undefined}
             aria-describedby={formId + "-help"}
-            onChange={(event) => setTarget(event.target.value)}
+            onChange={(event) => {
+              setTarget(event.target.value);
+              if (rename.isError) rename.reset();
+            }}
           />
           {merge && (
             <datalist id={formId + "-labels"}>
@@ -204,6 +212,16 @@ export default function LabelDialog({
                         ? t("timeline.its_child_labels_are_renamed_too")
                         : ""))}
         </p>
+        {!problem && impact.isError && (
+          <button
+            type="button"
+            className="button"
+            disabled={impact.isFetching}
+            onClick={() => void impact.refetch()}
+          >
+            {t("app.try_again")}
+          </button>
+        )}
       </form>
     </Dialog>
   );

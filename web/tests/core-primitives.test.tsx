@@ -4,11 +4,14 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
 } from "@testing-library/react";
 import { ToastProvider, useToast } from "../src/components/core/Toast";
 import { useConfirm } from "../src/components/core/ConfirmDialog";
 import { formatShortcut, modKey } from "../src/lib/platform";
+import { copyText } from "../src/features/copy";
+import { useModalFocus } from "../src/components/core/useModalFocus";
 import { useDocumentTitle } from "../src/lib/useDocumentTitle";
 import { followThemeColor } from "../src/lib/theme-color";
 
@@ -79,6 +82,34 @@ it("closes after its timeout unless the pointer or focus holds it", () => {
   fireEvent.blur(screen.getByRole("button", { name: "Undo" }));
   act(() => vi.advanceTimersByTime(1000));
   expect(toast().hasAttribute("data-open")).toBe(false);
+});
+
+it("leaves a toast with an action open for twelve seconds", () => {
+  vi.useFakeTimers();
+  function Show({ actionLabel }: { actionLabel?: string }) {
+    const toast = useToast();
+    return (
+      <button onClick={() => toast.show({ message: "Saved", actionLabel })}>
+        {actionLabel ?? "Plain"}
+      </button>
+    );
+  }
+  render(
+    <ToastProvider>
+      <Show />
+      <Show actionLabel="Undo" />
+    </ToastProvider>,
+  );
+  const open = () =>
+    screen.getByRole("status").firstElementChild!.hasAttribute("data-open");
+  fireEvent.click(screen.getByRole("button", { name: "Plain" }));
+  act(() => vi.advanceTimersByTime(6000));
+  expect(open()).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  act(() => vi.advanceTimersByTime(11000));
+  expect(open()).toBe(true);
+  act(() => vi.advanceTimersByTime(1000));
+  expect(open()).toBe(false);
 });
 
 it("is a no-op outside the provider", () => {
@@ -191,4 +222,30 @@ it("keeps the theme-color meta on the chrome token", () => {
   listeners.forEach((listener) => listener());
   expect(meta?.content).toBe("#E4DFD7");
   document.documentElement.style.removeProperty("--chrome");
+});
+
+it("copies from inside an open modal dialog, where the rest of the page is inert", async () => {
+  const dialog = document.createElement("dialog");
+  dialog.open = true;
+  document.body.append(dialog);
+  const parents: unknown[] = [];
+  document.execCommand = () => {
+    parents.push(document.querySelector("textarea")?.parentElement);
+    return true;
+  };
+  expect(await copyText("in a dialog")).toBe(true);
+  dialog.remove();
+  expect(await copyText("on the page")).toBe(true);
+  expect(parents).toEqual([dialog, document.body]);
+  expect(document.querySelector("textarea")).toBeNull();
+});
+
+it("leaves an overlay open when Escape only cancels an input method's composition", () => {
+  const close = vi.fn();
+  const container = { current: document.body };
+  renderHook(() => useModalFocus(container, true, close, { current: null }));
+  fireEvent.keyDown(document.body, { key: "Escape", isComposing: true });
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(close).toHaveBeenCalledOnce();
 });

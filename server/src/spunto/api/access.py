@@ -130,7 +130,10 @@ async def _job_progress(store, now: int) -> list[dict]:
             "CASE WHEN run_after>created_at THEN run_after ELSE created_at END END) "
             "AS oldest_runnable_at,"
             "min(CASE WHEN status='queued' AND attempts>0 AND run_after>? "
-            "THEN run_after END) AS next_retry_at "
+            "THEN run_after END) AS next_retry_at,"
+            "(SELECT e.last_error FROM job e WHERE e.plugin_id=job.plugin_id "
+            "AND e.last_error IS NOT NULL AND e.last_error!='plugin_removed' "
+            "ORDER BY e.updated_at DESC,e.id DESC LIMIT 1) AS last_error "
             "FROM job GROUP BY plugin_id ORDER BY plugin_id",
             (now, now, now, now),
         )
@@ -159,6 +162,7 @@ async def _job_progress(store, now: int) -> list[dict]:
                 if oldest is not None
                 else None,
                 "next_retry_at": iso(item.get("next_retry_at")),
+                "last_error": item.get("last_error"),
             }
         )
     return result
@@ -190,6 +194,7 @@ class JobProgress(BaseModel):
     oldest_runnable_age_seconds: int | None
     last_success_at: str | None
     next_retry_at: str | None
+    last_error: str | None = None
 
 
 class JobCount(BaseModel):
@@ -262,8 +267,9 @@ async def status(request: Request, services: ServicesDep):
             )
         )[0]
         credentials = await conn.execute_fetchall(
-            "SELECT id,kind,name,scope,last_used_at,last_sync_at FROM credential WHERE "
-            "revoked_at IS NULL ORDER BY created_at DESC"
+            "SELECT id,kind,name,scope,last_used_at,last_sync_at FROM credential "  # noqa: S608
+            f"WHERE {sessions.LIVE} ORDER BY created_at DESC",
+            sessions.live_args(now_ms()),
         )
         meta = dict(await conn.execute_fetchall("SELECT key,value FROM meta"))
         jobs = await conn.execute_fetchall(

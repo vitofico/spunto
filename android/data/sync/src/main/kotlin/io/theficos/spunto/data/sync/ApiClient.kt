@@ -32,6 +32,8 @@ import java.util.concurrent.TimeUnit
 @Serializable data class ReconcileResponse(val epoch:String,@SerialName("restore_ids") val restoreIds:List<String>,@SerialName("workspace_role") val workspaceRole:String?=null,@SerialName("unverified_ids") val unverifiedIds:List<String> = emptyList())
 /** [detail] is the problem document's safe sentence; [retryAfter] the seconds a rate limit asks to wait. */
 class ApiException(val status:Int,val code:String,val detail:String="",val retryAfter:Long?=null,val contentLanguage:String?=null):Exception("HTTP $status: $code")
+/** Sync stopped for a reason on this phone or its account, not because of the connection. */
+internal class SyncStoppedException(val code:String):IllegalStateException(code)
 internal val ApiException.readOnlyWorkspace get()=status==403 && code=="read_only_space"
 private val defaultApiHttpClient=OkHttpClient.Builder().callTimeout(40,TimeUnit.SECONDS).readTimeout(35,TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
 // Generation can outlive an ordinary sync request, including operator-installed tools.
@@ -40,9 +42,11 @@ data class ApiPayload(val body:JsonElement,val contentLanguage:String?)
 class ApiClient(val config:AuthConfig, client:OkHttpClient=defaultApiHttpClient,
  private val language:()->String?={null},private val authority:suspend ()->Boolean={true}) {
  fun guarded(check:suspend ()->Boolean)=ApiClient(config,client,language,check)
- private suspend fun checkAuthority() {check(authority()) {"credentials_changed"}}
+ private suspend fun checkAuthority() {if(!authority()) throw SyncStoppedException("credentials_changed")}
  private val client=client.newBuilder().followRedirects(false).followSslRedirects(false).build()
  private val extendedCommandClient by lazy { this.client.newBuilder().readTimeout(240,TimeUnit.SECONDS).callTimeout(240,TimeUnit.SECONDS).build() }
+ // A large file on a slow connection takes as long as it needs; a stalled one still fails on the read and write timeouts.
+ private val transferClient by lazy { this.client.newBuilder().callTimeout(0,TimeUnit.SECONDS).build() }
  private fun requestClient(path:String,method:String):OkHttpClient = when {
   method=="POST" && (pluginCommandPath.matches(path) || path=="/api/v1/ai/check") -> extendedCommandClient
   // Saving choices verifies changed providers and may probe a new embedding model.
@@ -139,11 +143,11 @@ class ApiClient(val config:AuthConfig, client:OkHttpClient=defaultApiHttpClient,
   require(maximumBytes in 1..1_000_000_000L)
   require(!target.exists()) {"Use a new private cache file."}
   target.parentFile?.mkdirs()
-  val temporary=File.createTempFile("spunto-download-",".partial",target.parentFile)
+  val temporary=io.theficos.spunto.data.local.newDownloadFile(target.parentFile)
   val context=currentCoroutineContext()
   try {
    val request=Request.Builder().url(config.serverUrl.trimEnd('/')+"/a/$id").header("Authorization","Bearer ${config.token}").build()
-   client.newCall(request).awaitDecodedResponse {response ->
+   transferClient.newCall(request).awaitDecodedResponse {response ->
     if(!response.isSuccessful) throw ApiException(response.code,"attachment_failed")
     val body=response.body?:throw ApiException(502,"attachment_empty")
     if(body.contentLength()>maximumBytes) throw ApiException(413,"attachment_too_large")
@@ -167,7 +171,7 @@ class ApiClient(val config:AuthConfig, client:OkHttpClient=defaultApiHttpClient,
     if(recordingNoteId!=null) recordingLanguage?.let {header("X-Spunto-Recording-Language",it)}
    }
    .post(body).build()
-  val result=client.newCall(request).awaitDecodedResponse { response -> val content=response.body?.string().orEmpty(); if(!response.isSuccessful) throw problem(response,content,"attachment_failed"); json.parseToJsonElement(content).jsonObject }
+  val result=transferClient.newCall(request).awaitDecodedResponse { response -> val content=response.body?.string().orEmpty(); if(!response.isSuccessful) throw problem(response,content,"attachment_failed"); json.parseToJsonElement(content).jsonObject }
   checkAuthority();result
  }
 }

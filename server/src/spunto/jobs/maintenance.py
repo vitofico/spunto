@@ -1,7 +1,8 @@
-"""Core retention: trash, old revisions and idempotency results."""
+"""Core retention: trash, old revisions, idempotency results and AI statistics."""
 
 import asyncio
 import logging
+from datetime import UTC, datetime, timedelta
 
 from spunto.auth.tokens import Principal
 from spunto.config import Settings
@@ -10,6 +11,7 @@ from spunto.store.db import Store, now_ms
 
 log = logging.getLogger(__name__)
 DAY_MS = 86_400_000
+AI_STAT_DAYS = 400
 
 
 async def prune(store: Store, settings: Settings, now: int | None = None) -> dict:
@@ -51,6 +53,11 @@ async def prune(store: Store, settings: Settings, now: int | None = None) -> dic
                 "UPDATE suggestion SET status='expired',change_seq=? WHERE id=?",
                 (await sequence(conn), item[0]),
             )
+        today = datetime.fromtimestamp(now / 1000, UTC).date()
+        await conn.execute(
+            "DELETE FROM ai_stat WHERE day<?",
+            ((today - timedelta(days=AI_STAT_DAYS)).isoformat(),),
+        )
         return {
             "notes": len(rows),
             "revisions": revisions.rowcount,

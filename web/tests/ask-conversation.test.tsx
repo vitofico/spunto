@@ -7,11 +7,13 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import AskConversation from "../src/features/AskConversation";
 import { api } from "../src/lib/api";
+import { ApiError } from "../src/lib/errors";
 import { askContinuation } from "../src/features/askConversationData";
 
 const answer = (
@@ -45,6 +47,7 @@ const answer = (
 });
 let client: QueryClient;
 beforeEach(() => {
+  Element.prototype.scrollIntoView = vi.fn();
   client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -480,4 +483,144 @@ it("removes stale retry when a failed question is edited", async () => {
     target: { value: "A changed question" },
   });
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+});
+
+it("refreshes the allowance after an answer and leaves note lists alone", async () => {
+  vi.spyOn(api, "request").mockResolvedValue(answer(2, "Second answer"));
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  open();
+  send();
+  await screen.findByText("Second answer");
+  expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
+    ["ai-estimate"],
+  ]);
+});
+
+it("shows the failure, not the previous answer, when a follow-up fails on the Ask page", async () => {
+  vi.spyOn(api, "request").mockRejectedValue(new Error("Unavailable"));
+  render(
+    wrap(<AskConversation value={answer()} question="First question?" page />),
+  );
+  const scroll = vi.mocked(Element.prototype.scrollIntoView);
+  send();
+  const alert = await screen.findByRole("alert");
+  expect(scroll.mock.contexts.at(-1)).toBe(alert);
+});
+it.each([
+  ["ask_conversation_expired", "That conversation expired."],
+  ["ask_conversation_changed", "The conversation changed."],
+])(
+  "offers a new conversation instead of a retry that can't work after %s",
+  async (code, detail) => {
+    const request = vi
+      .spyOn(api, "request")
+      .mockRejectedValueOnce(new ApiError(409, code, undefined, detail))
+      .mockResolvedValueOnce(answer(1, "Fresh answer", "allocated"));
+    open();
+    send();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(detail);
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    fireEvent.click(
+      within(alert).getByRole("button", { name: "New conversation" }),
+    );
+    const field = screen.getByLabelText("Your message") as HTMLTextAreaElement;
+    expect(field.value).toBe("What happens next?");
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByText("Fresh answer");
+    expect(request.mock.calls[1][1]?.body).toMatchObject({
+      conversation_id: "allocated",
+      after_turn: 0,
+    });
+  },
+);
+it("says an answer is being written and keeps the composer focused", async () => {
+  let finish!: (value: unknown) => void;
+  vi.spyOn(api, "request").mockImplementationOnce(
+    () => new Promise((resolve) => (finish = resolve as typeof finish)),
+  );
+  open();
+  const field = screen.getByLabelText("Your message") as HTMLTextAreaElement;
+  field.focus();
+  fireEvent.change(field, { target: { value: "Why?" } });
+  fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+  expect(screen.getByText("Writing an answer…")).toBeTruthy();
+  expect(field.disabled).toBe(false);
+  expect(field.readOnly).toBe(true);
+  // This server can't drop a single question.
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  await act(async () => finish(answer(2, "Second answer")));
+  expect(document.activeElement).toBe(field);
+  expect(field.readOnly).toBe(false);
+});
+it("stops one question, keeps the conversation and asks the next from its current turn", async () => {
+  client.setQueryData(["manifest"], (prior: { plugins: object[] }) => ({
+    ...prior,
+    plugins: prior.plugins.map((p) => ({ ...p, version: "1.4.0" })),
+  }));
+  let finish!: (value: unknown) => void;
+  const request = vi
+    .spyOn(api, "request")
+    .mockImplementationOnce(
+      () => new Promise((resolve) => (finish = resolve as typeof finish)),
+    )
+    .mockResolvedValueOnce(answer(3, "Next answer"));
+  vi.mocked(api.command).mockResolvedValue(answer(2, ""));
+  open();
+  send("A mistyped question");
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  const field = screen.getByLabelText("Your message") as HTMLTextAreaElement;
+  await waitFor(() => expect(field.value).toBe("A mistyped question"));
+  expect(document.activeElement).toBe(field);
+  expect(request.mock.calls[0][1]?.signal?.aborted).toBe(true);
+  await act(async () => finish(answer(2, "Late answer")));
+  expect(screen.queryByText("Late answer")).toBeNull();
+  expect(screen.getByText("First answer")).toBeTruthy();
+  expect(api.command).toHaveBeenCalledExactlyOnceWith(
+    "ask",
+    "clear-conversation",
+    { conversation_id: "temporary", stop: true },
+  );
+  send("The right question");
+  await screen.findByText("Next answer");
+  expect(request.mock.calls[1][1]?.body).toMatchObject({
+    conversation_id: "temporary",
+    after_turn: 2,
+  });
+});
+it("shows and copies only the answer, and says when copying failed", async () => {
+  const value = answer();
+  value.items.splice(2, 0, {
+    type: "text",
+    text: "Save as note is available for 15 minutes.",
+  } as never);
+  // The transport adds these beside the vocabulary items.
+  const response = {
+    ...value,
+    answer_save_expires_at: new Date(Date.now() + 60_000).toISOString(),
+    retrieval: { semantic: "available" },
+  };
+  const write = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText: write } });
+  vi.useFakeTimers();
+  try {
+    render(wrap(<AskConversation value={response} />));
+    expect(screen.getByText("First answer")).toBeTruthy();
+    expect(screen.queryByText(/available for 15 minutes/)).toBeNull();
+    expect(screen.getByText(/^Save available until/)).toBeTruthy();
+    const copy = screen.getByRole("button", { name: "Copy text" });
+    await act(async () => fireEvent.click(copy));
+    expect(write).toHaveBeenCalledExactlyOnceWith("First answer");
+    expect(copy.textContent).toBe("Copied");
+    act(() => void vi.advanceTimersByTime(2000));
+    expect(copy.textContent).toBe("Copy text");
+    write.mockRejectedValue(new Error("denied"));
+    await act(async () => fireEvent.click(copy));
+    expect(copy.textContent).toBe("Copy text");
+    expect(screen.getByText(/Couldn’t copy/)).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
 });

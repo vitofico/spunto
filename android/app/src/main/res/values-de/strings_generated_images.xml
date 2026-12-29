@@ -17,6 +17,7 @@
     <string name="image_unconfigured">Keine Bildmodelle verfügbar. Bitte den Eigentümer, ein Modell auf dem Server einzurichten.</string>
     <string name="image_generation_failed">Die Bilderzeugung ist auf diesem Server nicht verfügbar. Deine Notiz bleibt unverändert.</string>
     <string name="image_invalid">Das erhaltene Bild ist ungültig oder zu groß.</string>
+    <string name="image_rejected">Das Bildmodell hat diese Beschreibung nicht angenommen. Ändere sie und versuche es erneut.</string>
     <string name="image_changed">Das Bildmodell wurde geändert. Prüfe vor dem erneuten Senden die aktualisierte Auswahl.</string>
     <string name="image_quota">Das Bildlimit ist erreicht. Versuche es später erneut.</string>
     <string name="image_editor_changed">Die Notiz wurde geändert. Schließe die Vorschau und öffne den Editor erneut.</string>

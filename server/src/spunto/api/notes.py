@@ -1,6 +1,7 @@
 """The M1 core REST API. All writes call the shared note service."""
 
 import asyncio
+import os
 import re
 import uuid
 from datetime import date, datetime
@@ -479,13 +480,29 @@ async def remove_label(
     }
 
 
-async def _chunks(path: Path):
-    try:
-        with path.open("rb") as source:
-            while chunk := await asyncio.to_thread(source.read, 64 * 1024):
-                yield chunk
-    finally:
-        await asyncio.to_thread(path.unlink, missing_ok=True)
+async def _chunks(source):
+    with source:
+        while chunk := await asyncio.to_thread(source.read, 64 * 1024):
+            yield chunk
+
+
+def zip_download(path: Path, filename: str, headers: dict[str, str] | None = None):
+    """Stream a finished temporary archive that disappears with its open handle.
+
+    Unlinking first leaves no copy of the library behind when the client is gone
+    before the first chunk, because the generator's cleanup then never runs.
+    """
+    source = path.open("rb")
+    path.unlink()
+    return StreamingResponse(
+        _chunks(source),
+        media_type="application/zip",
+        headers={
+            "Content-Length": str(os.fstat(source.fileno()).st_size),
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            **(headers or {}),
+        },
+    )
 
 
 @router.get("/export", response_class=StreamingResponse)
@@ -509,13 +526,12 @@ async def export(principal: PrincipalDep, services: ServicesDep, exclude_private
             exclude_private=exclude_private,
             summary=summary,
         )
-    return StreamingResponse(
-        _chunks(path),
-        media_type="application/zip",
-        headers={
+    return zip_download(
+        path,
+        "spunto-notes.zip",
+        {
             "X-Spunto-Export-Partial": str(bool(summary["missing_attachments"])).lower(),
             "X-Spunto-Missing-Attachments": str(summary["missing_attachments"]),
             "X-Spunto-Excluded-Private": str(summary["excluded_private"]),
-            "Content-Disposition": 'attachment; filename="spunto-notes.zip"',
         },
     )

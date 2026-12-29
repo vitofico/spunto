@@ -793,3 +793,18 @@ async def test_first_hosted_route_reuses_startup_dimension_only_once(tmp_path):
             assert gateway.dimension.await_count == 1
         finally:
             await pool.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("crowd", [0, 60])
+async def test_long_note_finds_neighbours_behind_similar_chunks(tmp_path, crowd):
+    async with indexed(tmp_path) as (notes, store, index, gateway, _):
+        body = "\n\n".join("coffee " + str(i) + " " + "a" * 900 for i in range(40))
+        seed = await notes.create(body)
+        # Another long note can fill the first answer as well.
+        long = await notes.create("\n\n".join(["coffee " + "b" * 900] * crowd)) if crowd else None
+        other = await notes.create("Tea about something close")
+        await index.sync_routes({"related": "local"})
+        await index.backfill()
+        found = [row["id"] for row in await index.nearest(note_id=seed["id"], k=5)]
+        assert found == [*([long["id"]] if long else []), other["id"]]

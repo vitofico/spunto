@@ -1,5 +1,7 @@
 package io.theficos.spunto.core.plugins
 
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -36,6 +38,7 @@ class ComponentResultTest {
   listOf("-","2.5","0","4").forEach { input -> assertTrue(runCatching { formArguments(schema,buildJsonObject { put("count",input) }) }.isFailure) }
   assertTrue(runCatching { formArguments(schema,buildJsonObject { put("ratio","NaN") }) }.isFailure)
   assertEquals(JsonPrimitive(2),formArguments(schema,buildJsonObject { put("count","2") })["count"])
+  assertEquals("count",(runCatching { formArguments(schema,buildJsonObject { put("count","9") }) }.exceptionOrNull() as FormInputError).key)
  }
  @Test fun listsNormalizeOnlyStringItemsAndSecretsNeverLeaveForm() {
   val schema=json("""{"type":"object","properties":{"labels":{"type":"array","items":{"type":"string"}},"token":{"type":"string","x-secret":true}}}""").jsonObject
@@ -48,5 +51,24 @@ class ComponentResultTest {
   assertTrue(runCatching { formArguments(schema,buildJsonObject { put("on","true") }) }.isFailure)
   assertTrue(runCatching { formArguments(schema,buildJsonObject { put("at","24:00") }) }.isFailure)
   assertEquals("😀",formArguments(schema,buildJsonObject { put("name","😀") }).string("name"))
+ }
+ @Test fun savedAnswersReturnOnlyToTheSameNoteAndVersion() {
+  fun form(note:String,version:Int,request:String)=json("""{"type":"object","properties":{"note_id":{"type":"string","default":"$note"},"base_version":{"type":"integer","default":$version},
+   "request_id":{"type":"string","default":"$request"},"brief":{"type":"string","default":""}}}""").jsonObject
+  val first=form("a",1,"one")
+  val saved=JsonObject(formInitialValues(first,JsonObject(emptyMap()),true)+("brief" to JsonPrimitive("Half written")))
+  fun brief(schema:JsonObject)=restoredFormValues(saved,schema,formInitialValues(schema,JsonObject(emptyMap()),true),commandFormHiddenFields(schema))
+  assertEquals(saved,brief(first))
+  assertEquals(saved,brief(form("a",1,"two")))
+  assertEquals("",brief(form("b",1,"one")).string("brief"))
+  assertEquals(JsonPrimitive(2),brief(form("a",2,"one"))["base_version"])
+  assertEquals(emptySet<String>(),brief(json("""{"type":"object","properties":{}}""").jsonObject).keys)
+ }
+ @Test fun keyboardFollowsTheKindOfAnswer() {
+  fun keyboard(field:String,last:Boolean=false)=fieldKeyboard(json(field).jsonObject,last).let {it.keyboardType to it.imeAction}
+  assertEquals(KeyboardType.Number to ImeAction.Next,keyboard("""{"type":"integer"}"""))
+  assertEquals(KeyboardType.Decimal to ImeAction.Done,keyboard("""{"type":"number"}""",last=true))
+  assertEquals(KeyboardType.Text to ImeAction.Next,keyboard("""{"type":"string","maxLength":80}"""))
+  assertEquals(KeyboardType.Text to ImeAction.Default,keyboard("""{"type":"string","maxLength":1500}""",last=true))
  }
 }

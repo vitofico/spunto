@@ -37,6 +37,9 @@ async def test_spa_theme_assets_and_api_boundaries(server, tmp_path):
     (root / "index.html").write_text('<!doctype html><html lang="en"><body>Spunto</body></html>')
     (root / "assets").mkdir()
     (root / "assets" / "app-12345678.js").write_text("export{}")
+    (root / "fonts").mkdir()
+    (root / "fonts" / "inter-roman.cb91e4a081bc.woff2").write_bytes(b"font")
+    (root / "spunto-woodgrain.webp").write_bytes(b"image")
     (root / ".env").write_text("never serve this")
     (root / "escape.js").symlink_to(tmp_path / "outside.js")
     (tmp_path / "outside.js").write_text("private")
@@ -51,6 +54,11 @@ async def test_spa_theme_assets_and_api_boundaries(server, tmp_path):
         assert "script-src 'self'" in result.headers["content-security-policy"]
     asset = await server.client.get("/assets/app-12345678.js")
     assert asset.status_code == 200 and "immutable" in asset.headers["cache-control"]
+    font = await server.client.get("/fonts/inter-roman.cb91e4a081bc.woff2")
+    assert font.status_code == 200 and "immutable" in font.headers["cache-control"]
+    # A long plain name is not a content hash: a redrawn image must reach people.
+    image = await server.client.get("/spunto-woodgrain.webp")
+    assert image.status_code == 200 and image.headers["cache-control"] == "public, max-age=3600"
     for path in ("/.env", "/escape.js", "/assets/missing.js", "/api/v1/missing", "/a/missing"):
         assert (await server.client.get(path)).status_code in (401, 404)
     assert (await server.client.post("/mcp", json={})).status_code in (401, 404)

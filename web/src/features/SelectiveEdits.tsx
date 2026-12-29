@@ -12,6 +12,7 @@ export function SelectiveEdits({
   before: string;
   after: string;
   version: number;
+  /** Null when every change is unticked: there is nothing to apply. */
   onChange: (edit: AcceptedEdit | null) => void;
 }) {
   const parts = useMemo(() => bodyParts(before, after), [before, after]);
@@ -23,9 +24,9 @@ export function SelectiveEdits({
   );
   const body = assembleBody(parts, selection);
   useEffect(() => {
-    onChange({ body, version });
+    onChange(body === before ? null : { body, version });
     return () => onChange(null);
-  }, [body, version, onChange]);
+  }, [before, body, version, onChange]);
   return (
     <>
       <fieldset>

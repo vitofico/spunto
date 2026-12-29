@@ -256,3 +256,20 @@ it("sends an expired hosted cookie to sign-in, not to an unreachable screen", as
   const { result } = renderHook(useAuth, { wrapper });
   await waitFor(() => expect(result.current.status).toBe("anonymous"));
 });
+
+it("tells a failing session check apart from being signed out", async () => {
+  vi.spyOn(api, "meta").mockResolvedValue({ setup_pending: false } as Awaited<
+    ReturnType<typeof api.meta>
+  >);
+  const session = vi
+    .spyOn(api, "session")
+    .mockRejectedValue(new ApiError(503, "storage_unavailable"));
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  );
+  const { result } = renderHook(useAuth, { wrapper });
+  await waitFor(() => expect(result.current.status).toBe("unreachable"));
+  session.mockResolvedValue({ owner_id: "owner" });
+  act(() => result.current.reconnect());
+  await waitFor(() => expect(result.current.status).toBe("authenticated"));
+});

@@ -7,6 +7,7 @@ import { ApiError, LocalizedError } from "../lib/errors";
 import { api } from "../lib/api";
 import type { AuthOptions } from "../lib/types";
 import { startSSO } from "../lib/query";
+import { useSSOProblem } from "../lib/ssoProblem";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
 
 const seconds = (count: number) => t("count.second", { count });
@@ -20,6 +21,7 @@ export default function AuthPage({
 }) {
   useLanguage();
   const auth = useAuth();
+  const ssoProblem = useSSOProblem();
   const search = useSearch();
   const [options, setOptions] = useState<AuthOptions | null>(null);
   const [optionsError, setOptionsError] = useState<Error | null>(null);
@@ -36,6 +38,8 @@ export default function AuthPage({
   // While the server's back-off lasts, the button waits and the line counts down.
   const [waitUntil, setWaitUntil] = useState(0);
   const [now, setNow] = useState(Date.now);
+  // The wait as first said: screen readers hear it once, not at every tick.
+  const [wait, setWait] = useState(0);
   const passwordField = useRef<HTMLInputElement>(null);
   const confirmationField = useRef<HTMLInputElement>(null);
   const [revealed, reveal] = useState(false);
@@ -104,12 +108,9 @@ export default function AuthPage({
         ? t("auth.create_your_account")
         : t("auth.sign_in"),
   );
-  const message =
-    waiting > 0
-      ? t("auth.too_many_tries_try_again_in_value1", {
-          value1: seconds(waiting),
-        })
-      : (error?.message ?? auth.error?.message ?? null);
+  const tooMany = (count: number) =>
+    t("auth.too_many_tries_try_again_in_value1", { value1: seconds(count) });
+  const message = error?.message ?? auth.error?.message;
   return (
     <main className="auth">
       <form
@@ -118,6 +119,7 @@ export default function AuthPage({
           if (waiting <= 0) {
             setInvalid(null);
             setError(null);
+            setWait(0);
           }
         }}
         onSubmit={async (event) => {
@@ -126,6 +128,7 @@ export default function AuthPage({
           reveal(false);
           setError(null);
           setInvalid(null);
+          setWait(0);
           if (registering && password !== confirmation) {
             setError(
               new LocalizedError("accountpanel.the_passwords_do_not_match"),
@@ -160,6 +163,7 @@ export default function AuthPage({
               failure.retryAfter
             ) {
               setNow(Date.now());
+              setWait(failure.retryAfter);
               setWaitUntil(Date.now() + failure.retryAfter * 1000);
             }
             setError(
@@ -264,6 +268,17 @@ export default function AuthPage({
         )}
         {passwordEnabled && (
           <>
+            {(setup || options?.mode === "local") && (
+              // Never sent: it only names the entry in a password manager.
+              <input
+                className="sr-only"
+                autoComplete="username"
+                value="owner"
+                readOnly
+                tabIndex={-1}
+                aria-hidden="true"
+              />
+            )}
             {hosted && (
               <label>
                 {t("accountpanel.username_2")}
@@ -356,9 +371,21 @@ export default function AuthPage({
               {revealed ? t("journey.hide") : t("journey.show")}
             </button>
             {/* Always rendered, so a message never pushes the button down. */}
-            <p id="auth-message" className="error auth-message" role="alert">
-              {message}
-            </p>
+            <div className="error auth-message">
+              {waiting > 0 && (
+                <span aria-hidden="true">{tooMany(waiting)}</span>
+              )}
+              <p id="auth-message" role="alert">
+                {waiting > 0 ? (
+                  <span className="sr-only">{tooMany(wait)}</span>
+                ) : (
+                  (message ??
+                  (wait > 0 && (
+                    <span className="sr-only">{t("auth.try_again_now")}</span>
+                  )))
+                )}
+              </p>
+            </div>
             <button
               aria-live="polite"
               className="button primary"
@@ -373,6 +400,11 @@ export default function AuthPage({
                     : t("auth.sign_in")}
             </button>
           </>
+        )}
+        {ssoProblem && !message && (
+          <p className="error" role="alert">
+            {ssoProblem}
+          </p>
         )}
         {oidc && (
           <a

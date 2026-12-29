@@ -12,6 +12,9 @@
     <string name="plugin_check_secrets">Plug-in-Geheimnisse sind nicht verfügbar. Prüfe die Umgebung.</string>
     <string name="plugin_needs_index">Der Suchindex für Notizen ist nicht verfügbar. Prüfe die Indexierung in den KI-Einstellungen.</string>
     <string name="plugin_last_run_failed">Die letzte Ausführung ist fehlgeschlagen.</string>
+    <string name="plugin_imap_auth_failed">Der Mailserver hat die Anmeldung abgelehnt. Prüfe Benutzername und Passwort.</string>
+    <string name="plugin_telegram_other_receiver">Eine andere App oder ein Webhook empfängt bereits die Nachrichten dieses Bots. Beende sie, um fortzufahren.</string>
+    <string name="plugin_telegram_token_rejected">Telegram hat das Bot-Token abgelehnt. Prüfe es in der Umgebung.</string>
     <string name="plugin_working">Wird ausgeführt…</string>
     <string name="plugin_collision">Ideen verbinden</string>
     <string name="plugin_builds_on">Baut auf</string>

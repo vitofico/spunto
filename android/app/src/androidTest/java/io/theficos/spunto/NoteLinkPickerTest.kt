@@ -80,6 +80,27 @@ class NoteLinkPickerTest {
   compose.runOnIdle {assertEquals(2,attempts.get());assertEquals(1,closes.get())}
  }
 
+ @Test fun tooLongSearchStaysInTheFieldAndSaysSoWithoutSearching() {
+  val searches=mutableListOf<String>()
+  compose.setContent {
+   SpuntoTheme("carta","light") {
+    NoteLinkPicker("source",true,search={query,_ ->searches+=query;hits(note("west","West wing",""))},insert={error("Nothing is selected")},
+     reportError={_,_->"Search failed"},onClose={},onInserted={})
+   }
+  }
+  compose.waitUntil(5_000) {compose.onAllNodesWithText("West wing").fetchSemanticsNodes().isNotEmpty()}
+  val query="a".repeat(501)
+  compose.onNode(hasSetTextAction()).performTextReplacement(query)
+  compose.onNodeWithText("Shorten your search to 500 characters.").assertIsDisplayed()
+  compose.onNode(hasSetTextAction()).assertTextContains(query)
+  compose.onNodeWithText("West wing").assertDoesNotExist()
+  compose.onNodeWithText("No notes match",substring=true).assertDoesNotExist()
+  compose.onNode(hasSetTextAction()).performTextReplacement(query.dropLast(1))
+  compose.waitUntil(5_000) {compose.onAllNodesWithText("West wing").fetchSemanticsNodes().isNotEmpty()}
+  compose.onNodeWithText("Shorten your search to 500 characters.").assertDoesNotExist()
+  compose.runOnIdle {assertEquals(listOf("",query.dropLast(1)),searches)}
+ }
+
  private fun hits(vararg notes:JsonObject)=buildJsonObject {put("hits",JsonArray(notes.toList()))}
 
  private fun note(id:String,title:String,excerpt:String)=buildJsonObject {

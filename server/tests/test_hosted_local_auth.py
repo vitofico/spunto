@@ -17,9 +17,10 @@ from test_oidc import ISSUER, provider  # noqa: F401 (shared signed-provider fix
 from spunto.auth import accounts as account_module
 from spunto.auth.accounts import OIDCTransactions, digest
 from spunto.auth.backoff import Backoff
-from spunto.auth.oidc import OIDCClient, OIDCSettings
+from spunto.auth.oidc import OIDCClient, OIDCError, OIDCSettings
 from spunto.config import Settings
 from spunto.hosted import create_hosted_app, hosted_startup
+from spunto.store.db import now_ms
 
 pytestmark = [pytest.mark.anyio, pytest.mark.postgres]
 ORIGIN = "http://127.0.0.1:18081"
@@ -118,6 +119,13 @@ class Browser:
         session = await self.request("GET", "/api/v1/auth/session", token=token)
         assert session.status_code == 200
         return {**session.json(), "token": token, "subject": subject}
+
+
+def stopped(response):
+    """Where a failed sign-in sent the browser, which must not be signed in by it."""
+    assert response.status_code == 303 and response.headers["cache-control"] == "no-store"
+    assert "session" not in response.cookies
+    return response.headers["location"]
 
 
 @pytest.fixture
@@ -623,6 +631,21 @@ async def test_exact_username_space_and_note_grants_revoke_without_third_user_ac
         )
         assert granted.status_code == 200 and granted.json()["user_id"] == bob["user_id"]
         assert granted.json()["username"] == bob["username"]
+        # Knowing a username must not reveal the address behind it.
+        await browser.accounts.one(
+            "UPDATE public.spunto_account SET email='bob@synthetic.invalid' WHERE id=%s "
+            "RETURNING id",
+            (bob["user_id"],),
+        )
+        again = await browser.request(
+            "POST",
+            member_path,
+            token=alice["token"],
+            json={"username": bob["username"], "role": "editor"},
+        )
+        members = await browser.request("GET", member_path, token=alice["token"])
+        assert bob["username"] in members.text and again.json()["email"] is None
+        assert "bob@synthetic.invalid" not in again.text + members.text
         scoped = {"X-Spunto-Workspace": space_id}
         assert (
             await browser.request(
@@ -660,6 +683,10 @@ async def test_exact_username_space_and_note_grants_revoke_without_third_user_ac
             json={"username": bob["username"], "role": "viewer"},
         )
         assert granted.status_code == 200 and granted.json()["user_id"] == bob["user_id"]
+        for path in (shares, "/api/v1/note-shares/outgoing"):
+            listed = await browser.request("GET", path, token=alice["token"])
+            assert bob["username"] in listed.text and "synthetic.invalid" not in listed.text
+        assert granted.json()["email"] is None
         shared = "/api/v1/shared-notes/" + note_id
         assert (await browser.request("GET", shared, token=bob["token"])).status_code == 200
         assert (await browser.request("GET", shared, token=carol["token"])).status_code == 404
@@ -721,12 +748,15 @@ async def test_first_sso_password_requires_fresh_same_identity_and_session(brows
             if failure == "stale_time"
             else time.time(),
         )
-        assert response.status_code == (400 if failure in {"missing_time", "stale_time"} else 403)
-        assert (
-            await browser.finish_oidc(
-                transaction, alice["subject"], token=alice["token"], auth_time=time.time()
-            )
-        ).status_code == 400
+        code = {
+            "different_subject": "identity_mismatch",
+            "different_session": "reauthentication_required",
+        }.get(failure, "sso_failed")
+        assert stopped(response) == "/settings/account?sign_in=" + code
+        reused = await browser.finish_oidc(
+            transaction, alice["subject"], token=alice["token"], auth_time=time.time()
+        )
+        assert stopped(reused) == "/settings/account?sign_in=sso_failed"
         for user in (alice, bob):
             security = await browser.request(
                 "GET", "/api/v1/auth/account/security", token=user["token"]
@@ -812,11 +842,10 @@ async def test_explicit_oidc_link_is_bound_to_local_account_not_email_or_other_b
     open_browser, _ = browsers
     async with open_browser(oidc=True, registration=True) as browser:
         alice, bob = await browser.register(), await browser.register()
-        assert (
-            await browser.request(
-                "GET", "/api/v1/auth/oidc/start?reauth=oidc-link", token=alice["token"]
-            )
-        ).status_code == 403
+        unproven = await browser.request(
+            "GET", "/api/v1/auth/oidc/start?reauth=oidc-link", token=alice["token"]
+        )
+        assert stopped(unproven) == "/settings/account?sign_in=reauthentication_required"
         wrong = await browser.request(
             "POST",
             "/api/v1/auth/account/oidc-link",
@@ -833,11 +862,10 @@ async def test_explicit_oidc_link_is_bound_to_local_account_not_email_or_other_b
         assert proof.status_code == 200
         transaction = await browser.start_oidc(token=alice["token"], purpose="oidc-link")
         subject = uuid.uuid4().hex
-        assert (
-            await browser.finish_oidc(
-                transaction, subject, token=bob["token"], auth_time=time.time()
-            )
-        ).status_code == 403
+        stolen = await browser.finish_oidc(
+            transaction, subject, token=bob["token"], auth_time=time.time()
+        )
+        assert stopped(stolen) == "/settings/account?sign_in=reauthentication_required"
         transaction = await browser.start_oidc(token=alice["token"], purpose="oidc-link")
         assert (
             await browser.finish_oidc(
@@ -874,18 +902,17 @@ async def test_link_cannot_take_existing_sso_identity_or_use_expired_local_proof
         denied = await browser.finish_oidc(
             transaction, sso["subject"], token=local["token"], auth_time=time.time()
         )
-        assert denied.status_code == 409 and denied.json()["code"] == "link_unavailable"
+        assert stopped(denied) == "/settings/account?sign_in=link_unavailable"
         assert (await browser.oidc_login(sso["subject"]))["user_id"] == sso["user_id"]
         async with browser.accounts.transaction() as conn:
             await conn.execute(
                 "UPDATE public.spunto_account_reauthentication SET expires_at=0 WHERE user_id=%s",
                 (local["user_id"],),
             )
-        assert (
-            await browser.request(
-                "GET", "/api/v1/auth/oidc/start?reauth=oidc-link", token=local["token"]
-            )
-        ).status_code == 403
+        expired = await browser.request(
+            "GET", "/api/v1/auth/oidc/start?reauth=oidc-link", token=local["token"]
+        )
+        assert stopped(expired) == "/settings/account?sign_in=reauthentication_required"
         assert not (
             await browser.request("GET", "/api/v1/auth/account/security", token=local["token"])
         ).json()["oidc_linked"]
@@ -1143,3 +1170,82 @@ async def test_new_identity_tables_deny_runtime_and_public_without_domain_contro
             )
         ).fetchall()
         assert rows == []
+
+
+async def test_failed_sso_returns_to_sign_in_and_logs_only_the_reason(
+    browsers, monkeypatch, caplog
+):
+    open_browser, _ = browsers
+    async with open_browser(oidc=True) as browser:
+        state, binding = await browser.start_oidc()
+        missed = await browser.finish_oidc((state, "another-browser"), "fixture-subject")
+        assert stopped(missed) == "/?sign_in=sso_failed"
+        assert (
+            "oidc=" in missed.headers["set-cookie"] and "Max-Age=0" in missed.headers["set-cookie"]
+        )
+        cancelled = await browser.request(
+            "GET",
+            "/api/v1/auth/oidc/callback?error=access_denied&error_description=provider-text",
+            headers={"Cookie": "oidc=" + binding},
+        )
+        assert stopped(cancelled) == "/?sign_in=sso_failed"
+        assert "code=sso_failed reason=" in caplog.text
+        for private in (state, binding, "synthetic-authorization-code", "provider-text"):
+            assert private not in caplog.text
+
+        async def offline(*args, **kwargs):
+            raise OIDCError("Discovery failed.") from httpx.ConnectError("provider-secret")
+
+        monkeypatch.setattr(browser.services.hosted.oidc, "begin", offline)
+        start = await browser.request("GET", "/api/v1/auth/oidc/start")
+        assert stopped(start) == "/?sign_in=sso_unavailable"
+        assert "code=sso_unavailable reason=Discovery failed. cause=ConnectError" in caplog.text
+        assert "provider-secret" not in caplog.text
+
+
+async def test_old_sessions_and_expired_pairing_codes_are_deleted(browsers):
+    open_browser, _ = browsers
+    async with open_browser(registration=True) as browser:
+        user = await browser.register()
+        day = 86_400_000
+        rows = {
+            "expired": (now_ms() - 31 * day, None),
+            "revoked-long-ago": (now_ms() + day, now_ms() - 31 * day),
+            "revoked-yesterday": (now_ms() + day, now_ms() - day),
+            "current": (now_ms() + day, None),
+        }
+        prefix = uuid.uuid4().hex + "-"
+        async with browser.accounts.transaction() as conn:
+            for name, (expires, revoked) in rows.items():
+                await conn.execute(
+                    "INSERT INTO public.spunto_login_session"
+                    "(token_hash,user_id,expires_at,revoked_at) VALUES (%s,%s,%s,%s)",
+                    (prefix + name, user["user_id"], expires, revoked),
+                )
+        assert (await browser.login(user["username"])).status_code == 204
+        kept = await browser.accounts.all(
+            "SELECT token_hash FROM public.spunto_login_session WHERE token_hash LIKE %s",
+            (prefix + "%",),
+        )
+        assert {row["token_hash"].removeprefix(prefix) for row in kept} == {
+            "revoked-yesterday",
+            "current",
+        }
+
+        async def pair():
+            response = await browser.request(
+                "POST", "/api/v1/auth/pairing", token=user["token"], json={"name": "Phone"}
+            )
+            assert response.is_success, response.text
+            return await browser.accounts.all(
+                "SELECT code_hash FROM public.spunto_pairing WHERE user_id=%s", (user["user_id"],)
+            )
+
+        [first] = await pair()
+        async with browser.accounts.transaction() as conn:
+            await conn.execute(
+                "UPDATE public.spunto_pairing SET expires_at=%s WHERE user_id=%s",
+                (now_ms() - 1, user["user_id"]),
+            )
+        [second] = await pair()
+        assert first != second

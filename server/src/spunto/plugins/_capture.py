@@ -1,5 +1,6 @@
 """Bounded text and identities shared by the capture plugins; no network or SQL."""
 
+import codecs
 import hashlib
 import io
 import json
@@ -26,6 +27,13 @@ def clean(value, maximum=4000):
         for char in value
         if char in "\n\t" or 32 <= ord(char) != 127 and not 0xD800 <= ord(char) <= 0xDFFF
     )[:maximum]
+
+
+def input_refused(error):
+    """The AI cannot use this attachment. An outage or an ineligible note stops the whole job."""
+    return error.code != "ai_note_refused" and (
+        error.rejected or error.category in {"validation", "refused"}
+    )
 
 
 def bounded(value, maximum=12000):
@@ -178,7 +186,7 @@ def _ogg_opus_duration(data):
         if not page_audio and packet_index > 2 and pending and not unknown:
             return None
         if not unknown:
-            if granule < last or granule - skip > 3600 * 48000:
+            if granule < last:
                 return None
             last = granule
         eos = bool(flags & 4)
@@ -186,7 +194,7 @@ def _ogg_opus_duration(data):
             return None
         offset = end
         sequence += 1
-    if eos and audio_packets and not pending and 0 < last - skip <= 3600 * 48000:
+    if eos and audio_packets and not pending and last > skip:
         return (last - skip) / 48000
     return None
 
@@ -210,17 +218,24 @@ class Page(HTMLParser):
         self.count = 0
         self.words = 0
         self.in_title = False
+        self.titles = 0
+        self.graphics = 0
         self.hidden = 0
 
     def handle_starttag(self, tag, attrs):
         if tag in {"script", "style", "noscript", "template"}:
             self.hidden += 1
+        if tag == "svg":
+            self.graphics += 1
         if tag == "title":
             self.in_title = True
+            self.titles += not self.graphics
 
     def handle_endtag(self, tag):
         if tag in {"script", "style", "noscript", "template"}:
             self.hidden = max(0, self.hidden - 1)
+        if tag == "svg":
+            self.graphics = max(0, self.graphics - 1)
         if tag == "title":
             self.in_title = False
 
@@ -228,7 +243,8 @@ class Page(HTMLParser):
         if self.hidden:
             return
         if self.in_title:
-            if sum(map(len, self.title)) < 500:
+            # Later titles, and those that name an icon, are not the page's title.
+            if not self.graphics and self.titles == 1 and sum(map(len, self.title)) < 500:
                 self.title.append(data[:500])
             return
         self.words += len(data.split())
@@ -238,9 +254,48 @@ class Page(HTMLParser):
             self.count += len(part) + 1
 
 
-def page_details(data):
+CHARSET = re.compile(r"""charset\s*=\s*["']?\s*([\w.:-]+)""", re.IGNORECASE)
+META_CHARSET = re.compile(
+    rb"""<meta\b[^>]{0,300}?\b(charset\s*=\s*["']?\s*[\w.:-]+)""", re.IGNORECASE
+)
+# Python also registers codecs that are not page encodings, some of them slow on long input.
+PAGE_CODECS = frozenset(
+    "utf-8 utf-16 utf-16-le utf-16-be cp866 cp874 cp932 cp949 cp1250 cp1251 cp1252 cp1253 cp1254 "
+    "cp1255 cp1256 cp1257 cp1258 iso8859-2 iso8859-3 iso8859-4 iso8859-5 iso8859-6 iso8859-7 "
+    "iso8859-8 iso8859-10 iso8859-13 iso8859-14 iso8859-15 iso8859-16 koi8-r koi8-u mac-roman "
+    "mac-cyrillic gb2312 gbk gb18030 big5 big5hkscs euc_jp iso2022_jp shift_jis euc_kr".split()
+)
+# Browsers read these as their Windows superset.
+WINDOWS_SUPERSETS = {
+    "ascii": "cp1252",
+    "iso8859-1": "cp1252",
+    "iso8859-9": "cp1254",
+    "iso8859-11": "cp874",
+    "tis-620": "cp874",
+}
+
+
+def _page_codec(declaration):
+    match = CHARSET.search(declaration)
+    try:
+        name = codecs.lookup(match[1]).name if match else ""
+    except LookupError, ValueError:
+        return None
+    name = WINDOWS_SUPERSETS.get(name, name)
+    return name if name in PAGE_CODECS else None
+
+
+def page_encoding(data, content_type=""):
+    """The declared character set of a page, from its header or its first bytes."""
+    meta = META_CHARSET.search(data[:1024])
+    declared = _page_codec(content_type) or (_page_codec(meta[1].decode("ascii")) if meta else None)
+    # Readable ASCII markup cannot be UTF-16, whatever it says.
+    return "utf-8" if declared is None or (meta and declared.startswith("utf-16")) else declared
+
+
+def page_details(data, content_type=""):
     page = Page()
-    page.feed(data.decode("utf-8", errors="replace"))
+    page.feed(data.decode(page_encoding(data, content_type), errors="replace"))
     return (
         clean(" ".join(" ".join(page.title).split()), 80),
         clean(" ".join(page.parts), 20_000),

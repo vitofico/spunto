@@ -171,6 +171,34 @@ class AttachmentUploaderTest {
   assertTrue(SyncEngine(repo,{config}).sync() is SyncStatus.Complete)
   assertEquals(1,generateSequence {server.takeRequest(50,java.util.concurrent.TimeUnit.MILLISECONDS)}.count {it.requestUrl!!.encodedPath=="/api/v1/attachments"})
  }
+ @Test fun temporaryUploadFailureHoldsOnlyItsOwnNoteAndAsksForAnotherPass()=runBlocking {
+  val item=item();val voiceCatalog=repo.dao.state()!!.catalog;val outgoing=repo.create("Unrelated outgoing words");val incoming=uuidV7()
+  val second=repo.create("Second file");repo.queueImage(second,File(folder,"second.png").apply {writeBytes(byteArrayOf(1,2,3))}.path,"image/png")
+  val remote=uuidV7();val pushed=mutableListOf<JsonObject>();var failing=true
+  server.dispatcher=object:Dispatcher() {override fun dispatch(request:RecordedRequest):MockResponse=when(request.requestUrl!!.encodedPath) {
+   "/api/v1/meta" -> MockResponse().setBody("""{"sync_epoch":"e","max_upload_bytes":20000000}""")
+   "/api/v1/plugins/manifest" -> MockResponse().setBody("""{"plugins":[]}""")
+   "/api/v1/plugins" -> MockResponse().setBody(voiceCatalog)
+   "/api/v1/attachments" -> if(failing && request.getHeader("X-Spunto-Recording-Note")!=null) MockResponse().setResponseCode(503).setBody("""{"code":"storage_unavailable"}""") else response(remote)
+   "/api/v1/sync/push" -> {
+    val ops=Json.parseToJsonElement(request.body.readUtf8()).jsonObject.getValue("ops").jsonArray.map {it.jsonObject}
+    pushed+=ops
+    MockResponse().setBody(buildJsonObject {put("epoch","e");put("results",JsonArray(ops.map {op ->buildJsonObject {put("op_id",op.getValue("op_id"));put("status","applied");put("version",1)}}))}.toString())
+   }
+   "/api/v1/sync/pull" -> MockResponse().setBody("""{"epoch":"e","cursor":"e.3","has_more":false,"plugins_rev":0,"items":[{"kind":"note","change_seq":3,"data":{"id":"$incoming","body":"Incoming server words","version":1}}]}""")
+   else -> MockResponse().setResponseCode(404)
+  }}
+  fun pushedNotes()=pushed.map {it.getValue("note_id").jsonPrimitive.content}.toSet()
+  assertEquals(SyncStatus.Waiting("storage_unavailable"),SyncEngine(repo,{config}).sync())
+  assertEquals("failed",repo.dao.attachment(item.id)!!.status)
+  assertEquals(setOf(outgoing,second),pushedNotes())
+  assertEquals("Incoming server words",repo.dao.get(incoming)!!.body)
+  assertTrue(repo.dao.get(item.noteId)!!.pending)
+  failing=false
+  assertEquals(SyncStatus.Complete(0),SyncEngine(repo,{config}).sync())
+  assertTrue(item.noteId in pushedNotes())
+  assertTrue(pushed.none {"[recording:" in it.toString() || "[image:" in it.toString()})
+ }
  @Test fun smallAndZeroAccountUploadCapsAreAcceptedAndDoNotPreventNoteSync()=runBlocking {
   for(maximum in listOf(0L,500_000L)) {
    val item=item();repo.dao.putAttachment(item.copy(kind="image",mime="image/jpeg"))

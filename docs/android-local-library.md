@@ -5,7 +5,8 @@ phone library** without a server. Export explicitly includes private notes and
 unfinished drafts, so its confirmation asks the owner to choose a trusted
 location. The archive is readable ZIP, not encrypted. Android account storage,
 device tokens, server configuration, plugin settings and authentication keys
-are never copied.
+are never copied. Android's own backup and phone-to-phone setup transfer skip
+all app data, so this archive is the only way a library moves.
 
 The archive contains `library.json` with format `spunto-local-library`, version
 `1`, core note metadata, local drafts and revisions, note plugin outputs, image

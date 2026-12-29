@@ -12,6 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -416,7 +417,7 @@ private fun proposalKind(resources:Resources,action:String)=when(action) { "add_
  LazyColumn(contentPadding=PaddingValues(SpuntoSpacing.s20),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s16)) {
   if(proposals.isEmpty()) item { Text(resources.getString(R.string.settings_all_caught_up),style=MaterialTheme.typography.titleLarge) }
   proposals.groupBy { proposalKind(resources,payload(it.payload).string("action")) }.forEach { (kind,group) ->
-   item { Text(kind,style=MaterialTheme.typography.titleMedium) }
+   item { Text(kind,Modifier.semantics { heading() },style=MaterialTheme.typography.titleMedium) }
    items(if(expanded[kind]==true) group else group.take(3),key={it.id}) { item ->
     val data=proposalData(item)
     Surface(color=MaterialTheme.colorScheme.surfaceContainer,shape=MaterialTheme.shapes.medium) {
@@ -455,7 +456,7 @@ private fun proposalKind(resources:Resources,action:String)=when(action) { "add_
  if(!loaded.second) return
  val note=loaded.first?.takeUnless {it.trashed}
  if(note==null) Text(resources.getString(R.string.settings_note_unavailable),style=MaterialTheme.typography.bodySmall)
- else ResultNoteLink(note.title.ifBlank {note.body.lineSequence().firstOrNull().orEmpty().take(100).ifBlank {resources.getString(R.string.settings_open_note)}},reason) {onNote(id)}
+ else ResultNoteLink(LocalContext.current.imageLabel(note.title).ifBlank {note.body.lineSequence().firstOrNull().orEmpty().take(100).ifBlank {resources.getString(R.string.settings_open_note)}},reason) {onNote(id)}
 }
 
 internal fun withoutRepeatedResultHeading(component:JsonObject,header:String):JsonObject {
@@ -469,7 +470,8 @@ internal fun withoutRepeatedResultHeading(component:JsonObject,header:String):Js
 /** One renderer for bare arrays, stored payloads and live command envelopes. */
 @Composable fun RenderOutput(model:SpuntoViewModel,data:JsonElement,onNote:(String)->Unit,onResult:((JsonObject)->Unit)?=null,commandScope:CoroutineScope?=null,onProposalOpen:()->Unit={},hideSuggestion:String="",onRunning:(Boolean)->Unit={},headingShown:String="") {
  val catalog by model.catalog.collectAsState()
- val resources=LocalContext.current.resources
+ val context=LocalContext.current
+ val resources=context.resources
  val online by model.online.collectAsState()
  val outputs by model.outputs.collectAsState()
  val canWrite by model.workspaceCanWrite.collectAsState()
@@ -543,7 +545,7 @@ internal fun withoutRepeatedResultHeading(component:JsonObject,header:String):Js
    }
    if(journal) when(component.string("type")) {
     "text" -> if(command=="journal") {
-     Text(localizedJournalLabel(resources,component.string("text")))
+     Text(localizedJournalLabel(context,component.string("text")))
      return@forEachIndexed
     }
     "form" -> {
@@ -584,7 +586,7 @@ internal fun withoutRepeatedResultHeading(component:JsonObject,header:String):Js
     onForm=if(canWrite && command.isNotBlank()) { args -> run(command,sourcePicker?.update(args) ?: JsonObject(initial+args)) } else null,
     formInitial=if(sourcePicker!=null) sourcePicker.args else initial,
     formHidden=if(sourcePicker!=null) setOf("selected_ids","max_sources") else initial.keys.filter { it=="note_id" }.toSet(),
-    noteReference={id,reason -> RoomReference(model,id,if(journal && command=="journal") localizedJournalLabel(resources,reason) else reason,onNote)},proposalPill=if(!canWrite) null else { pill ->
+    noteReference={id,reason -> RoomReference(model,id,if(journal && command=="journal") localizedJournalLabel(context,reason) else reason,onNote)},proposalPill=if(!canWrite) null else { pill ->
      val id=pill.string("suggestion_id")
      val proposal=outputs.firstOrNull {it.id==id && it.kind=="suggestion"}?.let(::proposalData)
      val pending=proposal?.takeIf {it.string("status")=="pending" && it.string("plugin")==plugin}
@@ -637,6 +639,10 @@ internal fun commandReviewMatches(result:JsonObject,proposal:JsonObject?,note:No
    proposal.string("note_id")==note.id && note.id==args.string("note_id") &&
    note.serverRev.toLong()==version && (diff==null || diff.pluginLong("base_version")==version)
 }
+
+/** Keeps an open result, and the form in it, when the phone turns. Android refuses very large saved state, so a long result closes instead. */
+internal val CommandResultSaver=Saver<JsonObject?,String>(
+ save={result ->result?.toString()?.takeIf {it.length<=50_000}},restore={Json.parseToJsonElement(it).jsonObject})
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable fun CommandResultSheet(model:SpuntoViewModel,result:JsonObject,onNote:(String)->Unit,onResult:(JsonObject)->Unit,onClose:()->Unit,onReview:(()->Unit)?=null) {
@@ -841,7 +847,7 @@ internal fun commandReviewMatches(result:JsonObject,proposal:JsonObject?,note:No
   else if(loadingLink) Text(resources.getString(R.string.core_loading),modifier=Modifier.semantics {liveRegion=LiveRegionMode.Polite})
   else linkPreview?.let { target ->
    Text(resources.getString(R.string.settings_destination),style=MaterialTheme.typography.labelLarge)
-   Text(target.title.ifBlank {resources.getString(R.string.core_untitled)},style=MaterialTheme.typography.titleMedium)
+   Text(LocalContext.current.displayTitle(target),style=MaterialTheme.typography.titleMedium)
    searchSnippet(target.body,emptyList())?.let { Text(it,style=MaterialTheme.typography.bodySmall) }
   }
   if(labelRename) when {

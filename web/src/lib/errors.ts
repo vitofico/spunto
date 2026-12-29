@@ -1,6 +1,6 @@
 import { t } from "./i18n";
 // Codes whose wording depends on what this client does next (drafts, sign-in), so
-// the client's sentence wins. Every other failure shows the server's own detail.
+// the client's sentence wins, and faults that need no detail. Every other failure shows the server's own detail.
 const messages: () => Record<string, string> = () => ({
   identity_changed: t("errors.your_account_or_space_changed_reopen_this_note"),
   draft_recovery_required: t(
@@ -11,6 +11,10 @@ const messages: () => Record<string, string> = () => ({
   wrong_setup_code: t("errors.that_setup_code_didn_t_work"),
   setup_required: t("errors.finish_setup_first"),
   setup_done: t("errors.setup_is_complete_sign_in"),
+  internal_error: t("errors.the_server_could_not_complete_this_action_try"),
+  storage_unavailable: t(
+    "errors.the_server_could_not_complete_this_action_try",
+  ),
   version_conflict: t("errors.your_edit_was_preserved_as_a_conflict_copy"),
   permissions_changed: t("errors.the_permission_list_changed_review_it_again"),
   pinned_by_environment: t(
@@ -55,6 +59,9 @@ export class ApiError extends Error {
     this.name = "ApiError";
   }
   get message() {
+    // Only a note save keeps a conflict copy. A stale plugin form raises the same code without one.
+    if (this.code === "version_conflict" && !this.conflictId)
+      return this.detail ?? t("errors.changed_since_opened");
     return messages()[this.code] ?? this.detail ?? fallback(this.status);
   }
   get retryable() {
@@ -105,6 +112,10 @@ export function problem(
     detail,
     wait > 0 ? Math.ceil(wait) : undefined,
   );
+}
+/** The server answered that this item cannot be had, as opposed to a request that may work later. */
+export function isUnavailable(error: unknown) {
+  return error instanceof ApiError && !error.retryable;
 }
 export function safeError(error: unknown) {
   return error instanceof ApiError ? error : new ApiError(0, "unreachable");

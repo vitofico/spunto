@@ -33,4 +33,6 @@
     <string name="fmt_select">Select some text first.</string>
     <string name="fmt_rest">Other tools</string>
     <string name="fmt_none">No draft text is sent.</string>
+    <string name="edits_discard_title">Discard unsaved changes?</string>
+    <string name="edits_keep">Keep editing</string>
 </resources>

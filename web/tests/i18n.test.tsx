@@ -1,6 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api } from "../src/lib/api";
-import { localizePluginSchema } from "../src/features/pluginDiagnostics";
+import {
+  localizePluginSchema,
+  pluginDiagnostic,
+} from "../src/features/pluginDiagnostics";
 import CommandResult from "../src/features/CommandResult";
 import { NotePanel } from "../src/features/NotePluginPanel";
 import { useManifest } from "../src/lib/query";
@@ -257,12 +260,29 @@ it("keeps the current language and saved preference when an optional catalog chu
   });
   try {
     const isolated = await import("../src/lib/i18n");
-    await isolated.setLanguage("en");
+    await isolated.setLanguage("en", true);
     await expect(isolated.setLanguage("fr")).resolves.toBe(false);
     expect(isolated.getLanguage()).toBe("en");
     expect(localStorage.getItem(languageStorageKey)).toBe("en");
   } finally {
     vi.doUnmock("../src/locales/fr.json");
+    vi.resetModules();
+  }
+});
+
+it("follows the browser language without storing it, until a language is picked", async () => {
+  localStorage.clear();
+  vi.spyOn(navigator, "languages", "get").mockReturnValue(["fr"]);
+  vi.resetModules();
+  try {
+    const isolated = await import("../src/lib/i18n");
+    await isolated.languageReady;
+    expect(isolated.getLanguage()).toBe("fr");
+    expect(localStorage.getItem(languageStorageKey)).toBeNull();
+    await isolated.setLanguage("it", true);
+    expect(localStorage.getItem(languageStorageKey)).toBe("it");
+  } finally {
+    vi.restoreAllMocks();
     vi.resetModules();
   }
 });
@@ -323,6 +343,20 @@ it("localizes compact manifest UI through trusted catalog provenance without cha
     client.getQueryData<{ plugins: Plugin[] }>(["manifest"])?.plugins[0],
   ).toBe(plugin);
   client.clear();
+});
+
+it("names the cause of a refused inbound connection in every language", async () => {
+  const plugin = { id: "telegram", origin: "bundled" } as Plugin;
+  expect(pluginDiagnostic(plugin, "telegram_token_rejected")).toContain(
+    "rejected the bot token",
+  );
+  await setLanguage("de");
+  expect(pluginDiagnostic(plugin, "telegram_other_receiver")).toContain(
+    "Webhook",
+  );
+  expect(pluginDiagnostic(plugin, "telegram_poll_failed")).toBe(
+    "telegram_poll_failed",
+  );
 });
 
 it("translates an editable bundled schema without changing values or an operator schema", async () => {

@@ -1,21 +1,26 @@
 import { SelectiveEdits, type AcceptedEdit } from "./SelectiveEdits";
 import { t, useLanguage } from "../lib/i18n";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { NoteDiff } from "../components/core/NoteDiff";
 import type { Note, Suggestion } from "../lib/types";
 import { NoteReference } from "./Vocabulary";
+import { ErrorLine } from "./SettingsParts";
 import styles from "./Feature.module.css";
 import { useLabelChangeImpact } from "./labelChange";
 export { suggestionTitle } from "./suggestionTitle";
+/** What was compared and may be applied, with the chosen edits of a rewrite. */
+export type ReviewedSuggestion = { edit?: AcceptedEdit };
 export function SuggestionPreview({
   suggestion: s,
   baseNote,
-  onEdit,
+  onReview,
 }: {
   suggestion: Suggestion;
   baseNote?: Note;
-  onEdit?: (edit: AcceptedEdit | null) => void;
+  /** Null until both sides are on screen, still match the suggestion and leave something to apply. */
+  onReview?: (reviewed: ReviewedSuggestion | null) => void;
 }) {
   useLanguage();
   const note = useQuery({
@@ -29,6 +34,23 @@ export function SuggestionPreview({
     enabled: s.action === "merge_notes",
   });
   const impact = useLabelChangeImpact(s);
+  const [edit, setEdit] = useState<AcceptedEdit | null>(null);
+  const base = baseNote ?? note.data;
+  const mergeable =
+    base?.version === s.payload.target_version &&
+    source.data?.version === s.payload.source_version;
+  const ready =
+    s.action === "label_change"
+      ? !!impact.data
+      : s.action === "replace_body"
+        ? !!edit
+        : s.action === "merge_notes"
+          ? !!base && !!source.data && mergeable
+          : true;
+  useEffect(() => {
+    onReview?.(ready ? { edit: edit ?? undefined } : null);
+    return () => onReview?.(null);
+  }, [ready, edit, onReview]);
   if (s.action === "label_change")
     return (
       <div>
@@ -89,7 +111,6 @@ export function SuggestionPreview({
       </div>
     );
   if (s.action === "replace_body") {
-    const base = baseNote ?? note.data;
     const proposed = String(s.payload.body ?? "");
     const labels = {
       before: t("suggestionpreview.before"),
@@ -101,13 +122,13 @@ export function SuggestionPreview({
           {t("suggestionpreview.version", { version: s.note_version ?? "" })}
         </p>
         {base && base.id === s.note_id && base.version === s.note_version ? (
-          onEdit ? (
+          onReview ? (
             <SelectiveEdits
               key={s.id + ":" + base.version}
               before={base.body}
               after={proposed}
               version={base.version}
-              onChange={onEdit}
+              onChange={setEdit}
             />
           ) : (
             <NoteDiff before={base.body} after={proposed} labels={labels} />
@@ -116,11 +137,11 @@ export function SuggestionPreview({
           <div className={styles.diff}>
             <div>
               <h3>{labels.before}</h3>
-              <p>
-                {t(
-                  base ? "note.accept_stale" : "suggestionpreview.loading_note",
-                )}
-              </p>
+              {base && !note.isFetching ? (
+                <p>{t("note.accept_stale")}</p>
+              ) : (
+                <NoteLoading query={note} />
+              )}
             </div>
             <div>
               <h3>{labels.after}</h3>
@@ -142,18 +163,26 @@ export function SuggestionPreview({
         <div className={styles.diff}>
           <div>
             <h3>{t("suggestionpreview.destination")}</h3>
-            <pre>
-              {(baseNote ?? note.data)?.body ??
-                t("suggestionpreview.loading_note")}
-            </pre>
+            {base ? <pre>{base.body}</pre> : <NoteLoading query={note} />}
           </div>
           <div>
             <h3>{t("suggestionpreview.source")}</h3>
-            <pre>
-              {source.data?.body ?? t("suggestionpreview.loading_note")}
-            </pre>
+            {source.data ? (
+              <pre>{source.data.body}</pre>
+            ) : (
+              <NoteLoading query={source} />
+            )}
           </div>
         </div>
+        {base &&
+          source.data &&
+          !mergeable &&
+          !note.isFetching &&
+          !source.isFetching && (
+            <p className="error" role="alert">
+              {t("note.accept_stale")}
+            </p>
+          )}
       </div>
     );
   if (s.action === "append_text")
@@ -162,4 +191,11 @@ export function SuggestionPreview({
     );
   if (s.note_id) return <NoteReference id={s.note_id} />;
   return <p>{s.reason}</p>;
+}
+function NoteLoading({ query }: { query: UseQueryResult<Note> }) {
+  return query.error ? (
+    <ErrorLine error={query.error} onRetry={query.refetch} />
+  ) : (
+    <p>{t("suggestionpreview.loading_note")}</p>
+  );
 }

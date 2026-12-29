@@ -2,8 +2,14 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient } from "./lib";
-import App from "./App";
-import { t, useLanguage, useLanguageFailure, setLanguage } from "./lib/i18n";
+import App, { LoadBoundary } from "./App";
+import {
+  languageReady,
+  retryLanguage,
+  t,
+  useLanguage,
+  useLanguageFailure,
+} from "./lib/i18n";
 
 import { ToastProvider } from "./components/core/Toast";
 import { followBackgroundStyle } from "./lib/background-style";
@@ -21,7 +27,7 @@ function LanguageNotice() {
       <span lang={choice.code}>
         {choice.unavailable.replace("{name}", choice.nativeName)}
       </span>{" "}
-      <button className="button" onClick={() => void setLanguage(choice.code)}>
+      <button className="button" onClick={() => void retryLanguage()}>
         {t("language.retry")} · <span lang={choice.code}>{choice.retry}</span>
       </button>
     </aside>
@@ -31,12 +37,21 @@ function LanguageNotice() {
 followBackgroundStyle();
 followNotesLayout();
 followThemeColor();
+// Open in the reader's language, but never wait long for a slow catalog.
+if (languageReady)
+  await Promise.race([
+    languageReady,
+    new Promise((resolve) => setTimeout(resolve, 1000)),
+  ]);
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
         <LanguageNotice />
-        <App />
+        {/* The last resort: any failure above the page's own boundaries. */}
+        <LoadBoundary location="" onRetry={() => location.reload()}>
+          <App />
+        </LoadBoundary>
       </ToastProvider>
     </QueryClientProvider>
   </StrictMode>,

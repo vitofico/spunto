@@ -21,6 +21,7 @@ from spunto.core.plugin_notes import PluginNotes
 from spunto.core.suggestions import decide, pending
 from spunto.host import ContextError, Ctx, Host, validate_output
 from spunto.host.language import use_language
+from spunto.host.testing import FakeClock
 from spunto.plugins import (
     develop,
     digest,
@@ -600,10 +601,10 @@ async def test_translation_preserves_inherited_note_links_and_previews_complete_
 
     fake = "/n/0192f3c4-1111-7000-8000-123456789012"
     provider.override = json.dumps({"body": f"{body}\n\n[fake]({fake})"})
-    with pytest.raises(ValueError, match="translation_changed_labels_or_links"):
+    with pytest.raises(AIError, match="ai_invalid_output"):
         await run()
     provider.override = json.dumps({"body": f"{body}\n\nFake reference {fake}"})
-    with pytest.raises(ValueError, match="undeclared_citation"):
+    with pytest.raises(AIError, match="ai_invalid_output"):
         await run()
 
 
@@ -978,7 +979,7 @@ async def test_existing_unsupplied_citations_fail_before_machine_creation(wave, 
         operation = develop.develop(ctx(host, id), seed["id"])
     with pytest.raises(AIError):
         await operation
-    with pytest.raises(ValueError, match="citations_outside"):
+    with pytest.raises(AIError, match="ai_invalid_output"):
         await write_machine(
             ctx(host, id), "Unsupported claim.", [unrelated["id"]], [seed], "outside"
         )
@@ -1193,3 +1194,127 @@ async def test_link_command_returns_stable_transport_outcome(wave):
     args["base_version"] = (await notes.get(source["id"]))["version"]
     second = await host.invoke_command("links", "link", args, principal=OWNER)
     assert second["outcome"] == "already_linked"
+
+
+async def test_long_notes_do_not_fail_background_tidy_and_duplicates(wave):
+    host, _, notes = wave
+    note = await notes.create("synthetic " * 2500, source={"kind": "android", "ref": "dictation"})
+    neighbour = await notes.create("synthetic short neighbour")
+    await host.vectors.index_notes([note["id"], neighbour["id"]])
+    async with host.store.write() as conn:
+        await conn.execute("DELETE FROM job")
+    for _ in range(6):
+        for plugin_id in ("tidy", "duplicates"):
+            for note_id in (note["id"], neighbour["id"]):
+                await host._queue(
+                    plugin_id, "hook:note.saved", {"note_id": note_id}, note_id=note_id
+                )
+        while row := await host._claim():
+            await host._run(row)
+    async with host.store.read() as conn:
+        assert not await conn.execute_fetchall("SELECT id FROM job")
+    assert {host.states[id]["state"] for id in ("tidy", "duplicates")} == {"enabled"}
+    assert not await review(host)
+
+
+async def test_command_on_a_long_note_says_what_to_correct(wave):
+    host, provider, notes = wave
+    note = await notes.create("synthetic " * 2500)
+    with use_language("it"), pytest.raises(Problem) as failure:
+        await host.invoke_command(
+            "translate", "translate", {"note_id": note["id"], "language": "fr"}, principal=OWNER
+        )
+    assert (failure.value.status, failure.value.code) == (422, "note_too_long")
+    assert failure.value.detail == "Questo comando funziona con note fino a 20000 caratteri."
+    assert not [request for request in provider.requests if "messages" in request]
+
+
+async def test_dismissed_duplicate_pair_is_not_offered_again_after_an_edit(wave):
+    host, _, notes = wave
+    first = await notes.create("synthetic duplicate one")
+    second = await notes.create("synthetic duplicate two")
+    await host.vectors.index_notes([first["id"], second["id"]])
+    await duplicates.compare(ctx(host, "duplicates"), first["id"])
+    [offer] = await review(host)
+    await decide(host.store, OWNER, offer["id"], "dismiss")
+    await notes.edit(second["id"], "synthetic duplicate two!", base_version=second["version"])
+    third = await notes.create("synthetic duplicate three")
+    await host.vectors.index_notes([second["id"], third["id"]])
+    await duplicates.compare(ctx(host, "duplicates"), first["id"])
+    # Only the pair without an answer is offered.
+    pairs = [
+        {item["payload"]["source_id"], item["payload"]["target_id"]} for item in await review(host)
+    ]
+    assert pairs == [{first["id"], third["id"]}]
+
+
+async def test_scheduled_digest_covers_notes_after_an_early_manual_one(wave, monkeypatch):
+    host, provider, notes = wave
+    clock = FakeClock(1_795_219_200_000)  # Saturday 21 November 2026, so the week does not turn.
+    monkeypatch.setattr(host, "clock", clock)
+    for i in range(3):
+        await notes.create(f"Synthetic weekly theme {i}", created_at=clock() - 1000)
+    early = await digest.digest(ctx(host, "digest"))
+    assert await digest.weekly(ctx(host, "digest", unattended=True)) == early
+    clock.advance(3_600_000)
+    late = await notes.create("Synthetic later thought", created_at=clock() - 1000)
+    # The command keeps opening the digest that exists.
+    assert await digest.digest(ctx(host, "digest")) == early
+    provider.requests.clear()
+    full = await digest.weekly(ctx(host, "digest", unattended=True))
+    assert full != early and late["id"] in json.dumps(provider.requests)
+    assert await digest.weekly(ctx(host, "digest", unattended=True)) == full
+    assert await digest.digest(ctx(host, "digest")) == full
+    assert len([request for request in provider.requests if "messages" in request]) == 1
+
+
+async def test_tidy_note_is_sent_once_for_each_version(wave):
+    host, provider, notes = wave
+    note = await notes.create("Already tidy.")
+    provider.override = json.dumps({"body": note["body"], "meaning_preserved": True})
+    for _ in range(2):
+        answer = await tidy.tidy(ctx(host, "tidy"), note["id"])
+        assert answer["text"] == "The text is already tidy."
+    assert len(provider.requests) == 1
+    await notes.edit(note["id"], "Edited since.", note["version"])
+    await tidy.tidy(ctx(host, "tidy"), note["id"])
+    assert len(provider.requests) == 2
+
+
+@pytest.mark.parametrize("plugin_id", ["translate", "tidy", "develop"])
+async def test_badly_shaped_model_answer_is_not_called_an_invalid_request(wave, plugin_id):
+    from spunto.api.errors import Problem
+    from spunto.api.plugins import _call
+
+    host, provider, notes = wave
+    note = await notes.create("Synthetic source #kept")
+    related = await notes.create("Related source #kept")
+    provider.override = json.dumps(
+        {
+            "translate": {"body": "Fonte sintetica"},
+            "tidy": {"body": "Synthetic source", "meaning_preserved": True},
+            "develop": {"body": "Follow-up.", "citations": [related["id"]]},
+        }[plugin_id]
+    )
+    call = {
+        "translate": lambda c: translate.translate(c, note["id"], language="it"),
+        "tidy": lambda c: tidy.tidy(c, note["id"]),
+        "develop": lambda c: develop.develop(c, note["id"]),
+    }[plugin_id]
+    with pytest.raises(Problem) as failure:
+        await _call(call(ctx(host, plugin_id)))
+    assert (failure.value.status, failure.value.code) == (422, "ai_invalid_output")
+    assert failure.value.detail.startswith("The model returned an invalid answer.")
+
+
+async def test_translation_can_be_longer_than_its_source(wave):
+    host, provider, notes = wave
+    note = await notes.create("word " * 3_800)
+    body = ("parola " * 3_429)[:24_000].strip()
+    provider.override = json.dumps({"body": body})
+    preview = await host.invoke_command(
+        "translate", "translate", {"note_id": note["id"], "language": "it"}, principal=OWNER
+    )
+    assert "".join(i["text"] for i in preview["items"] if i["type"] == "markdown") == body
+    saved = await translate.save(ctx(host, "translate"), preview["items"][-1]["args"]["result_id"])
+    assert (await notes.get(saved["ids"][0]))["body"].startswith(body)

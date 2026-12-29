@@ -299,6 +299,8 @@ async def _serve(settings: Settings) -> None:
                 access_log=False,
                 proxy_headers=False,
                 server_header=False,
+                # Waiting clients hold a request for 25 seconds; Compose kills after 10.
+                timeout_graceful_shutdown=5,
             )
         )
         # uvicorn re-raises the stop signal once it has stopped serving. Catching it

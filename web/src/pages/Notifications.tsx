@@ -12,6 +12,8 @@ import {
   type CollaborationNotification,
 } from "../lib";
 import { getLanguage, t, useLanguage } from "../lib/i18n";
+import { isUnavailable } from "../lib/errors";
+import { Loading, LoadError } from "../components/core/PageState";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
 
 export default function NotificationsPage() {
@@ -20,6 +22,7 @@ export default function NotificationsPage() {
   const hosted = useHosted();
   const owner = useOwner();
   const feed = useNotificationPages();
+  const shown = !!feed.data && !isUnavailable(feed.error);
   const events = feed.data?.pages.flatMap((page) => page.notifications) ?? [];
   const [unread, setUnread] = useState(false);
   const [first, setFirst] = useState(false);
@@ -66,22 +69,18 @@ export default function NotificationsPage() {
   return (
     <>
       <h1 className="page-title">{t("notifications.title")}</h1>
+      {hosted && feed.error && (
+        <LoadError
+          error={feed.error}
+          busy={feed.isFetching}
+          retry={feed.isFetchNextPageError ? feed.fetchNextPage : feed.refetch}
+        />
+      )}
       {!hosted ? (
         <p>{t("notifications.hosted")}</p>
-      ) : feed.error ? (
-        <p className="error" role="alert">
-          {feed.error.message}{" "}
-          <button
-            className="button"
-            disabled={feed.isFetching}
-            onClick={() => void feed.refetch()}
-          >
-            {t("app.try_again")}
-          </button>
-        </p>
       ) : feed.isPending ? (
-        <p role="status">{t("notifications.loading")}</p>
-      ) : (
+        <Loading query={feed}>{t("notifications.loading")}</Loading>
+      ) : shown ? (
         <>
           <div className={styles.tools}>
             {!!events.length && (
@@ -222,8 +221,8 @@ export default function NotificationsPage() {
             </ul>
           )}
         </>
-      )}
-      {hosted && !feed.error && feed.hasNextPage && (
+      ) : null}
+      {hosted && shown && feed.hasNextPage && (
         <button
           className="button"
           disabled={feed.isFetching || open.isPending}

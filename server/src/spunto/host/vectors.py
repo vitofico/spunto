@@ -1,6 +1,7 @@
 """Embedding access bound to the plugin generation, route and caller scope."""
 
 from spunto.ai.errors import AIError
+from spunto.ai.passages import unfenced
 from spunto.host.plugin import ContextError
 
 
@@ -13,7 +14,7 @@ class ScopedVectors:
     ):
         ctx, host = self.ctx, self.ctx._host
         ctx.check("ai.embed")
-        if text is not None and any(body and body in text for body in ctx._borrowed_notes.values()):
+        if text is not None and any(unfenced(body, text) for body in ctx._borrowed_notes.values()):
             raise AIError("refused", "ai_unfenced_note")
         if host.vectors is None or host.gateway is None:
             raise ContextError("ai_unavailable")

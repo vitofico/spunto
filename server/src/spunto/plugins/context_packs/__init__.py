@@ -195,7 +195,11 @@ def markdown(pack, states, *, show_titles=False):
         lines.append(tr("No source notes selected."))
     result = "\n\n".join(lines)
     if len(result) > 4000:
-        raise ValueError("context pack exceeds the 4000-character brief budget")
+        raise Problem(
+            422,
+            "context_pack_too_long",
+            tr("This context pack is too long. Shorten its text or remove a source."),
+        )
     if show_titles:
         length = len(result)
         for i, item in enumerate(states, first_source):
@@ -792,9 +796,13 @@ async def sources(
                 409, "version_conflict", tr("That source changed. Search again before adding it.")
             )
         if any(item["id"] == note["id"] for item in selected):
-            raise ValueError("source already selected")
+            raise Problem(422, "source_already_selected", tr("That note is already selected."))
         if len(selected) == 10:
-            raise ValueError("context packs support at most ten source notes")
+            raise Problem(
+                422,
+                "source_limit_reached",
+                tr("You can select at most {maximum} notes. Remove one first.", maximum=10),
+            )
         selected.append(source(note))
         source_versions = {note["id"]: note["version"]}
         private |= bool(note["private"])

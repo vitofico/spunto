@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import PUBLIC_URL
@@ -396,6 +397,48 @@ async def test_long_poll_wakes_on_plugin_switch(plugin_server):
     ).status_code == 422
 
 
+async def test_long_poll_keeps_a_change_made_while_another_client_starts(
+    plugin_server, monkeypatch
+):
+    server = plugin_server
+    await setup(server)
+    initial = (await server.client.get("/api/v1/changes/wait", params={"timeout": 0})).json()
+    store, slow = server.services.store, None
+    read, was_read, resume = store.read, asyncio.Event(), asyncio.Event()
+
+    def wait(cursor, seconds):
+        # Called without the route's sign-in, so its first read is the one that looks for changes.
+        return asyncio.create_task(
+            plugins.changes(
+                server.services,
+                SimpleNamespace(kind="session"),
+                cursor,
+                initial["plugins_rev"],
+                seconds,
+            )
+        )
+
+    @asynccontextmanager
+    async def slow_read():
+        async with read() as conn:
+            yield conn
+        if asyncio.current_task() is slow:
+            was_read.set()
+            await resume.wait()
+
+    monkeypatch.setattr(store, "read", slow_read)
+    slow = wait(initial["cursor"], 20)
+    await asyncio.wait_for(was_read.wait(), 5)
+    saved = await server.client.post("/api/v1/notes", json={"body": "Change"}, headers=ORIGIN)
+    assert saved.status_code == 201
+    await asyncio.sleep(0.2)  # Let the work this save started finish its own writes.
+    ahead = wait(initial["cursor"].rsplit(".", 1)[0] + ".999", 0.5)
+    await asyncio.sleep(0.1)
+    resume.set()
+    assert (await asyncio.wait_for(slow, 5))["changed"] is True
+    await ahead
+
+
 async def test_enabled_dispatch_placeholder_and_token_access(plugin_server):
     server = plugin_server
     await setup(server)
@@ -548,3 +591,35 @@ async def test_catalog_includes_valid_uncategorized_and_unavailable_plugins(
     entries = result.json()["plugins"]
     assert entries[0]["category"] == entries[1]["category"] == "data"
     assert entries[1]["name"] == "Unavailable operator plugin"
+
+
+@pytest.mark.anyio
+async def test_owner_retries_dead_core_jobs(plugin_server):
+    client, host = plugin_server.client, plugin_server.services.host
+    path, runs = "/api/v1/jobs/core/retry", []
+    assert (await client.post(path, headers=ORIGIN)).status_code == 401
+    await setup(plugin_server)
+    assert (await client.post(path)).status_code == 403
+    assert (await client.post("/api/v1/jobs/absent/retry", headers=ORIGIN)).status_code == 404
+
+    async def recovered():
+        runs.append(True)
+
+    host.register_core("synthetic", recovered)
+    now = host.clock()
+    async with host.store.write() as conn:
+        await conn.execute(
+            "INSERT INTO job(plugin_id,kind,args,priority,status,attempts,last_error,"
+            "run_after,created_at,updated_at) "
+            "VALUES('core','synthetic','{}',0,'dead',5,'ai_provider_timeout',?,?,?)",
+            (now + 1_800_000, now, now),
+        )
+    before = (await client.get("/api/v1/status")).json()["job_progress"]
+    assert next(j for j in before if j["plugin_id"] == "core")["last_error"] == (
+        "ai_provider_timeout"
+    )
+    response = await client.post(path, headers=ORIGIN)
+    assert response.status_code == 200 and response.json() == {"queued": 1}
+    async with asyncio.timeout(3):
+        while not runs:  # noqa: ASYNC110
+            await asyncio.sleep(0.005)

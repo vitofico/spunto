@@ -16,6 +16,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.lifecycle.Lifecycle
@@ -32,6 +33,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.delay
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import io.theficos.spunto.data.sync.ApiClient
 import io.theficos.spunto.data.sync.AuthConfig
@@ -62,6 +64,8 @@ import io.theficos.spunto.core.design.SpuntoSpacing
  LaunchedEffect(url,consent) {
   hosted=auth?.hosted==true && auth?.serverUrl?.trimEnd('/')==url
   if(url!=null && (url.startsWith("https://") || consent)) {
+   // Half-typed addresses can belong to someone else, so contact only the one left standing.
+   delay(500)
    val options=runCatching {ApiClient(AuthConfig(url,"","",name,consent)).get("/api/v1/auth/options")}.getOrNull()
    val login=browserLoginOptions(options,hosted)
    hosted=login.hosted
@@ -121,7 +125,7 @@ import io.theficos.spunto.core.design.SpuntoSpacing
    if(reauth) Text(resources.getString(R.string.settings_your_device_token_expired_or_was_revoked),style=MaterialTheme.typography.bodyMedium) else Text(resources.getString(R.string.settings_a_quiet_place_for_loose_ideas_sign),style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
    SignInTextField(server,{server=it;consent=false;revealed=false;edited(SignInField.Server)},resources.getString(R.string.settings_server_address),problem,SignInField.Server,enabled=!lockedServer && !busy,keyboard=KeyboardOptions(keyboardType=KeyboardType.Uri,autoCorrectEnabled=false,imeAction=ImeAction.Next))
    if(!hosted) {
-    SignInTextField(password,{password=it;edited(SignInField.Password)},resources.getString(R.string.settings_owner_password),problem,SignInField.Password,enabled=!busy,secret=!revealed,keyboard=KeyboardOptions(keyboardType=KeyboardType.Password,imeAction=ImeAction.Go),onGo=::submit)
+    SignInTextField(password,{password=it;edited(SignInField.Password)},resources.getString(R.string.settings_owner_password),problem,SignInField.Password,enabled=!busy,secret=!revealed,autofill=ContentType.Password,keyboard=KeyboardOptions(keyboardType=KeyboardType.Password,imeAction=ImeAction.Go),onGo=::submit)
     TextButton(onClick={revealed=!revealed},enabled=!busy && code.isBlank()) {
      Text(resources.getString(if (revealed) R.string.journey_hide else R.string.journey_show))
     }
@@ -170,12 +174,12 @@ import io.theficos.spunto.core.design.SpuntoSpacing
  }
 }
 /** A single-line field whose problem, when it has one, is the sentence under it. */
-@Composable private fun SignInTextField(value:String,onValue:(String)->Unit,label:String,problem:SignInProblem?,field:SignInField,enabled:Boolean=true,secret:Boolean=false,hint:String?=null,keyboard:KeyboardOptions,onGo:()->Unit={}) {
+@Composable private fun SignInTextField(value:String,onValue:(String)->Unit,label:String,problem:SignInProblem?,field:SignInField,enabled:Boolean=true,secret:Boolean=false,hint:String?=null,autofill:ContentType?=null,keyboard:KeyboardOptions,onGo:()->Unit={}) {
  val resources=LocalContext.current.resources
  val message=problem?.takeIf {it.field==field}?.message
  val focus = remember {FocusRequester()}
  LaunchedEffect(message,enabled) { if(message!=null && enabled) focus.requestFocus() }
- OutlinedTextField(value,onValue,Modifier.fillMaxWidth().focusRequester(focus),enabled=enabled,label={Text(label)},
+ OutlinedTextField(value,onValue,Modifier.fillMaxWidth().focusRequester(focus).semantics {autofill?.let {contentType=it}},enabled=enabled,label={Text(label)},
   placeholder=if(field==SignInField.Server) ({Text("https://spunto.example.org")}) else null,
   singleLine=true,isError=message!=null,visualTransformation=if(secret) PasswordVisualTransformation() else VisualTransformation.None,keyboardOptions=keyboard,keyboardActions=KeyboardActions(onGo={onGo()}),
   supportingText=(message ?: hint)?.let {text -> {Text(text,modifier=if(message!=null) Modifier.semantics {liveRegion=LiveRegionMode.Polite} else Modifier)}})

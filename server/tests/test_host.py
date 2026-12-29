@@ -960,3 +960,202 @@ async def test_plugin_note_pages_batch_metadata_and_keep_borrowed_sources(
         assert page["notes"][0]["import_key"] == "synthetic-import"
         assert all(note["labels"] == ["label"] and not note["private"] for note in page["notes"])
         assert ctx._borrowed_notes == {note["id"]: note["body"] for note in page["notes"]}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("step", ["_schedules", "_claim", "read"])
+async def test_worker_survives_a_transient_database_error(tmp_path, monkeypatch, caplog, step):
+    import sqlite3
+
+    monkeypatch.setattr("spunto.host.runtime._WORKER_RETRY_SECONDS", 0.01)
+    plugin, done = Plugin("example"), asyncio.Event()
+
+    @plugin.job("work")
+    async def work(ctx):
+        done.set()
+
+    settings = SimpleNamespace(data_dir=tmp_path, plugins="", tz="UTC")
+    async with harness(tmp_path, settings, catalog=[bind(monkeypatch, plugin)]) as host:
+        await host.enable("example", [])
+        target = host.store if step == "read" else host
+        original, failed = getattr(target, step), []
+
+        def broken(*args, **kwargs):
+            if not failed:
+                failed.append(True)
+                raise sqlite3.OperationalError("database is locked: private canary")
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(target, step, broken)
+        await host.start()
+        async with asyncio.timeout(3):
+            while not failed:  # noqa: ASYNC110
+                await asyncio.sleep(0.005)
+            await host.enqueue("example", "work")
+            await done.wait()
+        await finish(host)
+        assert caplog.text.count("operation=worker") == 1
+        assert "error=OperationalError" in caplog.text and "canary" not in caplog.text
+
+
+@pytest.mark.anyio
+async def test_job_whose_outcome_was_not_recorded_runs_again(tmp_path, monkeypatch):
+    monkeypatch.setattr("spunto.host.runtime._ORPHAN_RETRY_SECONDS", 0)
+    plugin, runs = Plugin("example"), []
+
+    @plugin.job("work")
+    async def work(ctx):
+        runs.append(True)
+
+    settings = SimpleNamespace(data_dir=tmp_path, plugins="", tz="UTC")
+    async with harness(tmp_path, settings, catalog=[bind(monkeypatch, plugin)]) as host:
+        await host.enable("example", [])
+        original = host.store.write
+
+        def unavailable():
+            # Only the running job loses the database; the queue and its worker keep it.
+            if runs and len(runs) == 1 and asyncio.current_task() is not host._worker:
+                raise OSError("disk is briefly unavailable")
+            return original()
+
+        monkeypatch.setattr(host.store, "write", unavailable)
+        await host.enqueue("example", "work")
+        await host.start()
+        async with asyncio.timeout(3):
+            while len(runs) < 2:  # noqa: ASYNC110
+                await asyncio.sleep(0.005)
+        await finish(host)
+        async with host.store.read() as conn:
+            assert not await conn.execute_fetchall("SELECT id FROM job")
+        assert not host.claim_receipts
+
+
+@pytest.mark.anyio
+async def test_interrupted_twins_become_one_queued_job(tmp_path, monkeypatch):
+    # A job can queue its own next run, which starts before the first one is recorded as done.
+    plugin = Plugin("example")
+    settings = SimpleNamespace(data_dir=tmp_path, plugins="", tz="UTC")
+    async with harness(tmp_path, settings, catalog=[bind(monkeypatch, plugin)]) as host:
+        async with host.store.write() as conn:
+            for name, note, updated in (
+                ("older", None, 1),
+                ("newer", None, 2),
+                ("other", "note", 1),
+                ("live", None, 3),
+            ):
+                await conn.execute(
+                    "INSERT INTO job(plugin_id,kind,note_id,args,priority,status,run_after,"
+                    "created_at,updated_at) VALUES('example','job:work',?,?,0,'running',0,0,?)",
+                    (note, json.dumps({"name": name}), updated),
+                )
+            rows = await conn.execute_fetchall("SELECT id,args FROM job")
+            live = next(row["id"] for row in rows if json.loads(row["args"])["name"] == "live")
+            host.claim_receipts[live] = "receipt"
+            await host._requeue_orphans(conn)
+            jobs = await conn.execute_fetchall("SELECT args,status FROM job")
+        host.claim_receipts.clear()
+        assert {json.loads(row["args"])["name"]: row["status"] for row in jobs} == {
+            "newer": "queued",
+            "other": "queued",
+            "live": "running",
+        }
+
+
+@pytest.mark.anyio
+async def test_failed_job_keeps_its_stable_code(tmp_path, monkeypatch):
+    from spunto.ai.errors import AIError
+    from spunto.api.access import _job_progress
+    from spunto.net.fetch import FetchError
+
+    plugin, clock = Plugin("example"), FakeClock()
+    errors = [
+        (AIError("validation", "ai_output_truncated"), "ai_output_truncated"),
+        (FetchError("fetch_timeout"), "fetch_timeout"),
+        (RuntimeError("private canary"), "plugin_job_failed"),
+    ]
+
+    @plugin.job("fail")
+    async def fail(ctx, index):
+        raise errors[index][0]
+
+    settings = SimpleNamespace(data_dir=tmp_path, plugins="", tz="UTC")
+    async with harness(
+        tmp_path, settings, catalog=[bind(monkeypatch, plugin)], clock=clock
+    ) as host:
+        await host.enable("example", [])
+        for index, (_, code) in enumerate(errors):
+            job_id = await host.enqueue("example", "fail", {"index": index})
+            await host._run(await host._claim())
+            clock.advance(3_600_000)
+            async with host.store.read() as conn:
+                rows = await conn.execute_fetchall(
+                    "SELECT status,last_error FROM job WHERE id=?", (job_id,)
+                )
+            assert tuple(rows[0]) == ("dead" if index == 0 else "queued", code)
+            progress = await _job_progress(host.store, clock())
+            assert next(p for p in progress if p["plugin_id"] == "example")["last_error"] == code
+
+
+@pytest.mark.anyio
+async def test_retry_requeues_the_newest_dead_job_of_each_key(tmp_path, monkeypatch):
+    plugin, values, broken = Plugin("example"), [], True
+
+    @plugin.job("work")
+    async def work(ctx, value):
+        if broken:
+            raise ValueError("invalid")
+        values.append(value)
+
+    settings = SimpleNamespace(data_dir=tmp_path, plugins="", tz="UTC")
+    async with harness(tmp_path, settings, catalog=[bind(monkeypatch, plugin)]) as host:
+        await host.enable("example", [])
+        for value in ("old", "new"):
+            await host.enqueue("example", "work", {"value": value})
+            await host._run(await host._claim())
+        assert not await host._claim()
+        broken = False
+        assert await host.retry_dead_jobs("example") == 1
+        await host._run(await host._claim())
+        assert values == ["new"]
+        assert await host.retry_dead_jobs("example") == 0
+
+
+@pytest.mark.anyio
+async def test_unreadable_secret_file_affects_only_its_plugin(tmp_path, monkeypatch):
+    schema = {"type": "object", "properties": {"token": {"type": "string", "x-secret": True}}}
+    monkeypatch.setenv("SPUNTO_PLUGIN_EXAMPLE_TOKEN_FILE", str(tmp_path / "missing"))
+    settings = SimpleNamespace(data_dir=tmp_path, plugins="", tz="UTC")
+    async with harness(
+        tmp_path,
+        settings,
+        catalog=[manifest(settings=schema, default="on"), manifest("second", default="on")],
+    ) as host:
+        cards = {item["id"]: item for item in host.catalog()}
+        reason = "Plugin secrets are unavailable; check the environment."
+        assert cards["example"]["availability_reason"] == reason
+        assert not cards["example"]["can_enable"] and cards["example"]["state"] == "waiting"
+        assert cards["second"]["state"] == "enabled"
+
+
+@pytest.mark.anyio
+async def test_plugin_load_and_manifest_failures_are_logged(tmp_path, monkeypatch, caplog):
+    plugin = Plugin("example")
+    value = bind(monkeypatch, plugin)
+    monkeypatch.delattr(sys.modules["spunto.plugins.example"], "plugin")
+    absent = manifest("absent", entry="spunto.plugins.not_installed:plugin")
+    settings = SimpleNamespace(data_dir=tmp_path, plugins="", tz="UTC")
+    async with harness(
+        tmp_path, settings, catalog=[value, absent, manifest("invalid", toolbar="x")]
+    ) as host:
+        for plugin_id in ("example", "absent"):
+            await host.enable(plugin_id, [])
+            assert host.states[plugin_id]["last_error"] == "plugin_load_failed"
+    lines = [record.getMessage() for record in caplog.records]
+    assert [line.split(" sqlstate")[0] for line in lines if "operation=activate" in line] == [
+        "plugin=example operation=activate code=plugin_call_failed error=AttributeError",
+        "plugin=absent operation=activate code=plugin_call_failed error=ModuleNotFoundError",
+    ]
+    assert (
+        "plugin=invalid code=plugin_manifest_invalid "
+        "reason=manifest has unknown fields or is not an object"
+    ) in lines

@@ -1,7 +1,11 @@
 @file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class,androidx.compose.foundation.ExperimentalFoundationApi::class,androidx.compose.material3.ExperimentalMaterial3Api::class)
 package io.theficos.spunto
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.text.format.DateFormat
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -37,6 +41,10 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.util.lerp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
@@ -50,9 +58,21 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 import java.time.*
 import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeFormatterBuilder
+import java.time.format.FormatStyle
 import java.time.temporal.ChronoUnit
 
-fun noteTime(at:Long,locale:java.util.Locale=java.util.Locale.getDefault())=Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM · HH:mm",locale))
+/** The phone's 12 or 24-hour clock, for every time shown. */
+internal fun clockPattern(context:Context)=if(DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm a"
+/** A full date with the phone's clock, for one exact moment. */
+internal fun momentFormat(context:Context):DateTimeFormatter=DateTimeFormatterBuilder().append(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
+ .appendPattern(" · "+clockPattern(context)).toFormatter(context.resources.configuration.locales[0])
+fun noteTime(context:Context,at:Long,today:LocalDate=LocalDate.now(),zone:ZoneId=ZoneId.systemDefault())=datedTime(context,at,"d MMM",today,zone)
+/** The year is shown only when it is not the current one. */
+internal fun datedTime(context:Context,at:Long,day:String,today:LocalDate,zone:ZoneId):String {
+ val time=Instant.ofEpochMilli(at).atZone(zone)
+ return time.format(DateTimeFormatter.ofPattern((if(time.year==today.year) day else "$day yyyy")+" · "+clockPattern(context),context.resources.configuration.locales[0]))
+}
 fun payload(raw:String):JsonObject=runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrDefault(JsonObject(emptyMap()))
 
 /** Day headers (03 A1): Today, Yesterday, the weekday for the rest of the week, then one header per month. */
@@ -67,12 +87,24 @@ internal fun timelineGroup(context:Context,at:Long,today:LocalDate=LocalDate.now
 /** Under a day header an entry shows only its time; under a month or Pinned it shows the date too. */
 internal fun entryTime(context:Context,at:Long,group:String?,today:LocalDate=LocalDate.now(),zone:ZoneId=ZoneId.systemDefault()):String {
  val created=Instant.ofEpochMilli(at).atZone(zone)
- val pattern=when {
-  group!=null && group!=context.getString(R.string.core_pinned) && ChronoUnit.DAYS.between(created.toLocalDate(),today) in 0L..6L -> "HH:mm"
-  created.year!=today.year -> "d MMM yyyy · HH:mm"
-  else -> "d MMM · HH:mm"
+ val underDay=group!=null && group!=context.getString(R.string.core_pinned) && ChronoUnit.DAYS.between(created.toLocalDate(),today) in 0L..6L
+ return if(underDay) created.format(DateTimeFormatter.ofPattern(clockPattern(context),context.resources.configuration.locales[0])) else noteTime(context,at,today,zone)
+}
+/** The start of today in the phone's time zone, renewed when the day, clock or zone changes and when the screen comes back. */
+@Composable internal fun rememberToday(now:()->ZonedDateTime={ZonedDateTime.now()}):ZonedDateTime {
+ val context=LocalContext.current
+ val lifecycle=LocalLifecycleOwner.current.lifecycle
+ var today by remember {mutableStateOf(now().truncatedTo(ChronoUnit.DAYS))}
+ DisposableEffect(context,lifecycle) {
+  fun renew() {today=now().truncatedTo(ChronoUnit.DAYS)}
+  val receiver=object:BroadcastReceiver() {override fun onReceive(context:Context,intent:Intent) {renew()}}
+  val filter=IntentFilter().apply {listOf(Intent.ACTION_DATE_CHANGED,Intent.ACTION_TIME_CHANGED,Intent.ACTION_TIMEZONE_CHANGED).forEach(::addAction)}
+  ContextCompat.registerReceiver(context,receiver,filter,ContextCompat.RECEIVER_NOT_EXPORTED)
+  val observer=LifecycleEventObserver {_,event -> if(event==Lifecycle.Event.ON_RESUME) renew()}
+  lifecycle.addObserver(observer)
+  onDispose {lifecycle.removeObserver(observer);context.unregisterReceiver(receiver)}
  }
- return created.format(DateTimeFormatter.ofPattern(pattern,context.resources.configuration.locales[0]))
+ return today
 }
 internal data class TimelineRow(val header:String?,val index:Int,val group:String?)
 /** Headers go before the first entry of each group; pinned notes, which the list puts first, form their own group. */
@@ -88,7 +120,7 @@ internal fun timelineRows(context:Context,notes:List<Note>,grouped:Boolean,today
 internal fun entryDescription(context:Context,note:Note,time:String):String {
  val tasks=taskMarkers(note.body)
  return buildList {
-  add(context.getString(R.string.core_entry_description,time,context.imageLabel(note.title).ifBlank { context.getString(R.string.core_untitled) }))
+  add(context.getString(R.string.core_entry_description,time,context.displayTitle(note)))
   labels(note.body).map { it.path.replace('/',' ') }.distinct().takeIf { it.isNotEmpty() }?.let { add(context.getString(R.string.core_entry_labels,it.joinToString(", "))) }
   if(note.pinned) add(context.getString(R.string.core_pinned))
   if(tasks.isNotEmpty()) add(context.getString(R.string.core_tasks_done,tasks.count { it.checked },tasks.size))
@@ -220,16 +252,17 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
 }
 
 /** The day's slip (03 §5, S5): its date, the note, Archive, and × for context.getString(R.string.core_not_today). */
-@Composable private fun DailySlip(model:SpuntoViewModel,output:PluginOutputEntity,note:Note,onNote:(String)->Unit,onHide:()->Unit) {
+@Composable internal fun DailySlip(model:SpuntoViewModel,output:PluginOutputEntity,note:Note,onNote:(String)->Unit,onHide:()->Unit) {
  val context=LocalContext.current
  val locale=androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
  val feedback=LocalFeedback.current
  val writable by model.workspaceCanWrite.collectAsState()
+ val online by model.online.collectAsState()
  Surface(color=MaterialTheme.colorScheme.surfaceVariant,contentColor=MaterialTheme.colorScheme.onSurface,shape=MaterialTheme.shapes.medium) {
   Column(Modifier.fillMaxWidth().clickable(onClickLabel=context.getString(R.string.core_open_note)) { onNote(note.id) }.padding(start=SpuntoSpacing.s16,bottom=SpuntoSpacing.s8)) {
    Row(verticalAlignment=Alignment.CenterVertically) {
     Text(context.getString(R.string.core_from_notes,Instant.ofEpochMilli(note.createdAt).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMMM yyyy",locale))).uppercase(),Modifier.weight(1f).padding(top=SpuntoSpacing.s12),style=SpuntoType.overline,color=SpuntoColors.ink3)
-    if(writable) IconButton(onClick={ onHide();model.request("/api/v1/slip/dismiss","POST",buildJsonObject { put("plugin_id",payload(output.payload).string("plugin"));put("note_id",note.id) }) },modifier=Modifier.semantics { contentDescription=context.getString(R.string.core_not_today) }) { Text("×",color=SpuntoColors.ink3) }
+    if(writable) IconButton(onClick={ onHide();if(online) model.request("/api/v1/slip/dismiss","POST",buildJsonObject { put("plugin_id",payload(output.payload).string("plugin"));put("note_id",note.id) }) },modifier=Modifier.semantics { contentDescription=context.getString(R.string.core_not_today) }) { Text("×",color=SpuntoColors.ink3) }
    }
    Box(Modifier.padding(end=SpuntoSpacing.s16)) { Markdown(note.body.take(600)) }
    if(writable) TextButton(onClick={ model.flags(note.id,archived=true);feedback.show(context.getString(R.string.core_archived),context.getString(R.string.core_undo)) { model.flags(note.id,archived=false) } },modifier=Modifier.heightIn(min=48.dp)) { Text(context.getString(R.string.core_archive)) }
@@ -245,7 +278,8 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
  // Rows and the notes they point at come from one snapshot, so a shrinking list never leaves a row past its end.
  val snapshot=page.itemSnapshotList.items
  val notes=remember(snapshot) { snapshot.map { it.note() } }
- val rows=remember(notes,grouped) { timelineRows(context,notes,grouped) }
+ val today=rememberToday()
+ val rows=remember(notes,grouped,today) { timelineRows(context,notes,grouped,today.toLocalDate(),today.zone) }
  val modifier=Modifier.fillMaxSize().then(if(notebook) Modifier.testTag("notebook-feed") else Modifier)
  LazyColumn(modifier,state=listState,contentPadding=PaddingValues(start=SpuntoSpacing.s20,end=SpuntoSpacing.s20,bottom=bottomPadding),verticalArrangement=Arrangement.spacedBy(0.dp)) {
   lead()
@@ -269,7 +303,7 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
      style=SpuntoType.overline.copy(fontWeight=FontWeight.SemiBold,letterSpacing=2.sp),color=MaterialTheme.colorScheme.secondary)
    } else item(key=note.id,contentType="entry") {
     if(row.index<page.itemCount) page[row.index] // tells the pager how far the reader has got, so the next page loads
-    NoteEntry(model,note,onNote,entryTime(context,note.createdAt,row.group),onActions={ actionsFor=note.id },restore=restore,paneStart=row.index==0 || rows.any {it.header!=null && it.index==row.index},paneEnd=row.index==notes.lastIndex || rows.any {it.header!=null && it.index==row.index+1},notebook=notebook)
+    NoteEntry(model,note,onNote,entryTime(context,note.createdAt,row.group,today.toLocalDate(),today.zone),onActions={ actionsFor=note.id },restore=restore,paneStart=row.index==0 || rows.any {it.header!=null && it.index==row.index},paneEnd=row.index==notes.lastIndex || rows.any {it.header!=null && it.index==row.index+1},notebook=notebook)
    }
   }
   if(notes.size>=12 && page.loadState.append.endOfPaginationReached) item(key="reading-top") {
@@ -283,7 +317,6 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
 
 @Composable fun NoteEntry(model:SpuntoViewModel,note:Note,onNote:(String)->Unit,time:String?=null,onActions:(()->Unit)?=null,restore:Boolean=false,paneStart:Boolean=true,paneEnd:Boolean=true,notebook:Boolean=false) {
  val context=LocalContext.current
- val locale=androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
  val outputs by model.outputs.collectAsState()
  val meta=entryMetaText(outputs,note.id,model.container.manifest.plugins(),context.resources)
  val nav=LocalNavigator.current
@@ -301,7 +334,7 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
  }
  val entry=@Composable {
   Column(Modifier.fillMaxWidth().padding(end=gutter).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerLow).combinedClickable(role=Role.Button,onClickLabel=context.getString(R.string.core_open),onLongClickLabel=context.getString(R.string.core_more_actions),onLongClick=onActions,onClick={ onNote(note.id) }).semantics {
-   contentDescription=entryDescription(context,note,time ?: noteTime(note.createdAt,locale))
+   contentDescription=entryDescription(context,note,time ?: noteTime(context,note.createdAt))
    customActions=(if(writable) listOf(
     CustomAccessibilityAction(if(note.pinned) context.getString(R.string.core_unpin) else context.getString(R.string.core_pin)) { model.flags(note.id,pinned=!note.pinned);true },
     CustomAccessibilityAction(if(note.archived) context.getString(R.string.core_unarchive) else context.getString(R.string.core_archive)) { archive(!note.archived);true },
@@ -312,14 +345,14 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
    val previewActions=@Composable {
     if(note.pinned) Icon(painterResource(R.drawable.ic_pin),contentDescription=null,modifier=Modifier.size(14.dp),tint=SpuntoColors.ink3)
     if(note.pending) Text("◯",style=MaterialTheme.typography.labelSmall,color=SpuntoColors.ink3)
-    if(onActions!=null) IconButton(onClick=onActions,modifier=Modifier.size(48.dp).semantics {stateDescription=context.imageLabel(note.title).ifBlank {context.getString(R.string.core_untitled)}}) {Icon(painterResource(R.drawable.ic_more),contentDescription=context.getString(R.string.core_more_actions),modifier=Modifier.size(18.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
+    if(onActions!=null) IconButton(onClick=onActions,modifier=Modifier.size(48.dp).semantics {stateDescription=context.displayTitle(note)}) {Icon(painterResource(R.drawable.ic_more),contentDescription=context.getString(R.string.core_more_actions),modifier=Modifier.size(18.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
    }
    val previewType=SpuntoType.copy(reading=SpuntoType.reading.copy(fontFamily=readingFont(),fontSize=17.sp,lineHeight=26.sp),readingSmall=SpuntoType.readingSmall.copy(fontSize=15.sp,lineHeight=22.sp))
    val hasPreviewTasks=remember(preview.body) {taskMarkers(preview.body).isNotEmpty()}
    val previewBody=@Composable {
     if(preview.body.isNotBlank()) CompositionLocalProvider(LocalSpuntoType provides previewType,LocalCompactMarkdown provides true) {
      val openPreviewLink:(String)->Unit={if(it.startsWith("/n/")) onNote(it.substringAfter("/n/")) else if(it.startsWith("/a/")) onNote(note.id)}
-     if(hasPreviewTasks) FoldedBody(preview.body) {text -> Markdown(text,note.machine,onLink=openPreviewLink,onLabel={nav.filter("label:$it")},hideLabels=true,onToggle=if(writable && !note.trashed) ({model.toggleTask(note,it+preview.bodyStartLine)}) else null)}
+     if(hasPreviewTasks) FoldedBody(preview.body,MaterialTheme.colorScheme.surfaceContainerLow) {text -> Markdown(text,note.machine,onLink=openPreviewLink,onLabel={nav.filter("label:$it")},hideLabels=true,onToggle=if(writable && !note.trashed) ({model.toggleTask(note,it+preview.bodyStartLine)}) else null)}
      else Markdown(preview.body.take(1200),note.machine,onLink=openPreviewLink,onLabel={nav.filter("label:$it")},maxLines=if(notebook && preview.title!=null) 1 else 2,hideLabels=true)
     }
    }
@@ -383,13 +416,13 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
  }) { entry() }
 }
 
-/** 03 §5.1: a long note folds after 8 lines, fading out, and context.getString(R.string.core_show_more) in ink-3 unfolds it in place (the note page never folds). Folded, only the first 1,200 characters are laid out. */
-@Composable internal fun FoldedBody(body:String,lines:Int=8,showToggle:Boolean=true,content:@Composable (String)->Unit) {
+/** 03 §5.1: a long note folds after 8 lines, fading into the [container] it sits on, and context.getString(R.string.core_show_more) in ink-3 unfolds it in place (the note page never folds). Folded, only the first 1,200 characters are laid out. */
+@Composable internal fun FoldedBody(body:String,container:Color,lines:Int=8,showToggle:Boolean=true,content:@Composable (String)->Unit) {
  val context=LocalContext.current
  var expanded by rememberSaveable { mutableStateOf(false) };var overflows by remember { mutableStateOf(false) }
- val line=with(LocalDensity.current) { SpuntoType.reading.lineHeight.toPx() };val paper=MaterialTheme.colorScheme.background
+ val line=with(LocalDensity.current) { SpuntoType.reading.lineHeight.toPx() }
  // Clip and fade outside the height cut, so they see the folded size.
- Box(Modifier.clipToBounds().drawWithContent { drawContent();if(overflows && !expanded) drawRect(Brush.verticalGradient(listOf(Color.Transparent,paper),startY=size.height-2*line,endY=size.height)) }.layout { measurable,constraints ->
+ Box(Modifier.clipToBounds().drawWithContent { drawContent();if(overflows && !expanded) drawRect(Brush.verticalGradient(listOf(Color.Transparent,container),startY=size.height-2*line,endY=size.height)) }.layout { measurable,constraints ->
   val full=measurable.measure(constraints.copy(maxHeight=Constraints.Infinity));val limit=(lines*line).roundToInt()
   overflows=body.length>1200 || full.height>limit
   layout(full.width,if(expanded) full.height else minOf(full.height,limit)) { full.place(0,0) }

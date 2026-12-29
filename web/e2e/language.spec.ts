@@ -97,3 +97,43 @@ test("language changes on sign-in and Settings persist across reloads and preser
   ).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
 });
+
+test.describe("in an Italian browser", () => {
+  test.use({ locale: "it-IT" });
+  const catalog =
+    /\/(?:assets\/it-[^/]+\.json|src\/locales\/it\.json(?:\?import)?)$/;
+
+  test("never shows English before the catalog arrives", async ({ page }) => {
+    await page.route("**/api/v1/**", (route) => route.abort());
+    await page.route(catalog, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await route.continue();
+    });
+    await page.addInitScript(() => {
+      const seen: string[] = [];
+      Object.assign(window, { seen });
+      new MutationObserver(() => {
+        const text = document.getElementById("root")?.innerText.trim();
+        if (text) seen.push(document.documentElement.lang);
+      }).observe(document, { childList: true, subtree: true });
+    });
+    await page.goto("/");
+    await expect(page.locator("#root")).not.toBeEmpty();
+    await expect(page.locator("html")).toHaveAttribute("lang", "it");
+    const seen = await page.evaluate(
+      () => (window as unknown as { seen: string[] }).seen,
+    );
+    expect(new Set(seen)).toEqual(new Set(["it"]));
+    expect(
+      await page.evaluate(() => localStorage.getItem("spunto:language")),
+    ).toBeNull();
+  });
+
+  test("opens in English when the catalog never arrives", async ({ page }) => {
+    await page.route("**/api/v1/**", (route) => route.abort());
+    await page.route(catalog, () => {});
+    await page.goto("/", { waitUntil: "commit" });
+    await expect(page.locator("#root")).not.toBeEmpty();
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  });
+});

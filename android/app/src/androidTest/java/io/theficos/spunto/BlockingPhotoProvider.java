@@ -12,17 +12,20 @@ import java.io.IOException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 // The provider runs in the test APK's own process, outside the app's Kotlin runtime.
 public final class BlockingPhotoProvider extends ContentProvider {
     private volatile CountDownLatch release = new CountDownLatch(1);
     private final AtomicBoolean started = new AtomicBoolean();
+    private final AtomicLong written = new AtomicLong();
 
     @Override public boolean onCreate() { return true; }
     @Override public String getType(Uri uri) { return "image/png"; }
 
     @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
-        if (!"/synthetic".equals(uri.getPath()) || !"r".equals(mode)) {
+        boolean large = "/large".equals(uri.getPath());
+        if (!large && !"/synthetic".equals(uri.getPath()) || !"r".equals(mode)) {
             throw new FileNotFoundException("Only the synthetic image is available");
         }
         final ParcelFileDescriptor[] pipe;
@@ -35,6 +38,15 @@ public final class BlockingPhotoProvider extends ContentProvider {
         Thread writer = new Thread(() -> {
             try (var output = new ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])) {
                 started.set(true);
+                if (large) {
+                    // Far more than any image the app accepts; the reader is expected to hang up.
+                    byte[] block = new byte[64 * 1024];
+                    while (written.get() < 40_000_000L) {
+                        output.write(block);
+                        written.addAndGet(block.length);
+                    }
+                    return;
+                }
                 if (gate.await(20, TimeUnit.SECONDS)) {
                     output.write(new byte[]{1, 2, 3, 4});
                 }
@@ -54,11 +66,13 @@ public final class BlockingPhotoProvider extends ContentProvider {
             release.countDown();
             release = new CountDownLatch(1);
             started.set(false);
+            written.set(0);
         } else if ("release".equals(method)) {
             release.countDown();
         }
         Bundle result = new Bundle();
         result.putBoolean("started", started.get());
+        result.putLong("written", written.get());
         return result;
     }
 

@@ -104,6 +104,7 @@ export function TimelinePages({
   notes,
   hasNext,
   loading,
+  failed,
   fetchNext,
   tasks,
 }: {
@@ -111,6 +112,8 @@ export function TimelinePages({
   notes: Note[];
   hasNext: boolean;
   loading: boolean;
+  /** The last request for more failed: the next one waits for the reader. */
+  failed: boolean;
   fetchNext: () => Promise<unknown>;
 }) {
   useLanguage();
@@ -184,7 +187,7 @@ export function TimelinePages({
   }, [manual, pages.length]);
   useEffect(() => {
     const el = sentinel.current;
-    if (!el || manual || !hasNext) return;
+    if (!el || manual || !hasNext || failed) return;
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (entry.isIntersecting && !loading) void fetchNext();
@@ -193,7 +196,7 @@ export function TimelinePages({
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [manual, hasNext, loading, fetchNext]);
+  }, [manual, hasNext, loading, failed, fetchNext]);
   const move = (index: number) => {
     if (!pages[index]) return;
     focusAfter.current = pages[index][0].id;

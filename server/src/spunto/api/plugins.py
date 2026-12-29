@@ -90,18 +90,28 @@ async def _call(awaitable):
         wait = {"Retry-After": str(math.ceil(error.retry_after))}
         detail = error.detail
         if language() != "en":
+            message = (
+                "{action} is not included in your plan. Notes and search keep working."
+                if error.limit == 0
+                else "{action} has reached today's limit ({limit}). It resumes on {date}. "
+                "Notes and search keep working."
+                if error.resource == "ask_daily"
+                else "{action} has reached its limit ({limit}). It resumes on {date}. "
+                "Notes and search keep working."
+            )
             detail = tr(
-                "{action} has reached its limit ({limit}). It resumes on {date}. "
-                "Notes and search keep working.",
+                message,
                 action=tr(TITLES[error.action]),
-                limit=error.limit,
+                limit=error.amount,
                 date=error.resets_at.date().isoformat(),
             )
         raise Problem(429, error.code, detail, wait) from None
     except AIError as error:
         if error.code == "ai_source_changed":
             raise Problem(409, error.code, tr(error.detail)) from None
-        status = {"validation": 422, "refused": 403}.get(error.category, 503)
+        status = (
+            422 if error.rejected else {"validation": 422, "refused": 403}.get(error.category, 503)
+        )
         detail = tr(error.detail)
         headers = None
         if status == 503 and error.retry_after:
@@ -675,9 +685,9 @@ async def changes(
                 422, "validation_failed", "cursor must be sync_epoch.change_seq."
             ) from None
     deadline = asyncio.get_running_loop().time() + wait_seconds
-    event = services.store.change_event
+    signal = services.store.change_event
     while True:
-        event.clear()
+        seen = signal.count
         async with services.store.read() as conn:
             rows = await conn.execute_fetchall(
                 "SELECT key,value FROM meta WHERE key IN ('sync_epoch','change_seq','plugins_rev')"
@@ -701,7 +711,7 @@ async def changes(
             return result
         try:
             async with asyncio.timeout(remaining):
-                await event.wait()
+                await signal.wait_beyond(seen)
         except TimeoutError:
             continue
 
@@ -710,6 +720,21 @@ class CaptureReviewBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str = Field(pattern=r"^[0-9a-f]{64}$")
     action: Literal["skip", "retry"]
+
+
+class RetriedJobs(BaseModel):
+    queued: int
+
+
+@router.post("/jobs/{plugin_id}/retry", response_model=RetriedJobs)
+async def retry_jobs(
+    plugin_id: str, session: SessionDep, services: ServicesDep, principal: PrincipalDep
+):
+    """Queue the failed background jobs of one plugin, or of the core, once more."""
+    if principal.workspace_role != "owner":
+        raise Problem(403, "owner_required", tr("Only the space owner can manage this setting."))
+    host = _host(services, None if plugin_id == "core" else plugin_id)
+    return {"queued": await _call(host.retry_dead_jobs(plugin_id))}
 
 
 @router.get("/plugins/{plugin_id}/operations")

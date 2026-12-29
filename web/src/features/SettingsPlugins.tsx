@@ -6,10 +6,11 @@ import { isBundledPlugin, localizeCatalog } from "../lib/localizePlugins";
 import { getLanguage, t, useLanguage } from "../lib/i18n";
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "wouter";
+import { Link, useLocation, useSearch } from "wouter";
 import { api } from "../lib/api";
 import { fold } from "../lib/text";
 import { safeError } from "../lib/errors";
+import { useWorkspaceRole } from "../lib/query";
 import { useToast } from "../components/core/Toast";
 import type { Args, Plugin, AICapability } from "../lib/types";
 import { SchemaForm } from "./SchemaForm";
@@ -445,9 +446,17 @@ function aiSummary(plugins: Plugin[]) {
   if (!parts.length) return null;
   const hosts = new Set(parts.map((part) => part.host));
   return hosts.size === 1
-    ? `${parts.map((part) => `${part.title} ${part.model}`).join(" · ")} · at ${parts[0].host}`
+    ? t("settingsplugins.models_at_host", {
+        model: parts.map((part) => `${part.title} ${part.model}`).join(" · "),
+        host: parts[0].host,
+      })
     : parts
-        .map((part) => `${part.title} ${part.model} at ${part.host}`)
+        .map((part) =>
+          t("settingsplugins.models_at_host", {
+            model: `${part.title} ${part.model}`,
+            host: part.host,
+          }),
+        )
         .join(" · ");
 }
 /** Switching off asks nothing; one toast offers Undo for a few seconds (03 §6.4). */
@@ -517,21 +526,31 @@ export function PluginManager() {
     queryFn: api.catalog,
     select: (data) => localizeCatalog(data),
   });
-  const [filter, setFilter] = useState("");
+  const owner = useWorkspaceRole() === "owner";
+  const [, navigate] = useLocation();
+  // The filters live in the address, so coming back from a plugin finds the same list.
+  const address = useSearch();
+  const applied = new URLSearchParams(address);
+  const filter = applied.get("q") ?? "";
   const words = fold(filter.trim()).split(/\s+/);
-  const [state, setState] = useState("all");
-  const [category, setCategory] = useState("");
-  const [scope, setScope] = useState("");
-  const [alphabetical, setAlphabetical] = useState(false);
+  const state = applied.get("state") ?? "all";
+  const category = applied.get("category") ?? "";
+  const scope = applied.get("scope") ?? "";
+  const alphabetical = applied.get("sort") === "name";
+  const narrow = (changes: Record<string, string>) => {
+    const next = new URLSearchParams(window.location.search);
+    for (const [key, value] of Object.entries(changes))
+      if (value) next.set(key, value);
+      else next.delete(key);
+    navigate("/settings/plugins" + (next.size ? "?" + next : ""), {
+      replace: true,
+      state: history.state,
+    });
+  };
   const narrowed = Boolean(
     category || scope || state !== "all" || filter.trim(),
   );
-  const reset = () => {
-    setState("all");
-    setFilter("");
-    setCategory("");
-    setScope("");
-  };
+  const reset = () => narrow({ q: "", state: "", category: "", scope: "" });
   const categories = [
     "capture",
     "organize",
@@ -593,6 +612,7 @@ export function PluginManager() {
           "settingsplugins.everything_beyond_notes_labels_and_search_switch_one",
         )}
       </p>
+      {!owner && <p>{t("settings.owner_manages")}</p>}
       {aiOff ? (
         <p className="notice">
           {t("settingsplugins.ai_is_off_so_plugins_that_need_a")}{" "}
@@ -612,25 +632,34 @@ export function PluginManager() {
           type="search"
           className="field"
           value={filter}
-          onChange={(e) => setFilter(e.currentTarget.value)}
+          onChange={(e) => narrow({ q: e.currentTarget.value })}
         />
       </label>
       <div className={styles.segments}>
-        <button aria-pressed={state === "all"} onClick={() => setState("all")}>
+        <button
+          aria-pressed={state === "all"}
+          onClick={() => narrow({ state: "" })}
+        >
           {t("settingsplugins.all")}
           {filtered.length}
         </button>
-        <button aria-pressed={state === "on"} onClick={() => setState("on")}>
+        <button
+          aria-pressed={state === "on"}
+          onClick={() => narrow({ state: "on" })}
+        >
           {t("settingsplugins.on")}
           {enabled}
         </button>
-        <button aria-pressed={state === "off"} onClick={() => setState("off")}>
+        <button
+          aria-pressed={state === "off"}
+          onClick={() => narrow({ state: "off" })}
+        >
           {t("uxsettings.off")} {filtered.length - enabled}
         </button>
         {(state === "attention" || filtered.some(needsAttention)) && (
           <button
             aria-pressed={state === "attention"}
-            onClick={() => setState("attention")}
+            onClick={() => narrow({ state: "attention" })}
           >
             {t("uxsettings.attention")} {filtered.filter(needsAttention).length}
           </button>
@@ -646,7 +675,7 @@ export function PluginManager() {
           <select
             className="field"
             value={category}
-            onChange={(e) => setCategory(e.target.value)}
+            onChange={(e) => narrow({ category: e.target.value })}
           >
             <option value="">{t("uxsettings.all")}</option>
             {categories.map((group) => (
@@ -661,7 +690,7 @@ export function PluginManager() {
           <select
             className="field"
             value={scope}
-            onChange={(e) => setScope(e.target.value)}
+            onChange={(e) => narrow({ scope: e.target.value })}
           >
             <option value="">{t("uxsettings.all")}</option>
             <option value="device">Android</option>
@@ -674,7 +703,7 @@ export function PluginManager() {
           <input
             type="checkbox"
             checked={alphabetical}
-            onChange={(e) => setAlphabetical(e.target.checked)}
+            onChange={(e) => narrow({ sort: e.target.checked ? "name" : "" })}
           />
           {t("uxsettings.alpha")}
         </label>
@@ -720,7 +749,7 @@ export function PluginManager() {
                       <div>
                         <strong>
                           <Link
-                            href={`/settings/plugins/${encodeURIComponent(p.id)}`}
+                            href={`/settings/plugins/${encodeURIComponent(p.id)}${address && "?" + address}`}
                           >
                             {p.name}
                             {hasSettings && (
@@ -771,7 +800,7 @@ export function PluginManager() {
                                 ? t("settingsplugins.on_3")
                                 : t("aisettings.off")}
                             </span>
-                            {canReviewPinned(p) && (
+                            {owner && canReviewPinned(p) && (
                               <button
                                 disabled={action.isPending}
                                 aria-label={t("quiet.review_plugin", {
@@ -791,6 +820,8 @@ export function PluginManager() {
                           <span className={styles.facts}>
                             {t("settingsplugins.removed_off")}
                           </span>
+                        ) : !owner ? (
+                          <PluginSwitchState plugin={p} />
                         ) : (
                           <input
                             type="checkbox"
@@ -821,7 +852,7 @@ export function PluginManager() {
           </section>
         );
       })}
-      <ErrorLine error={query.error} />
+      <ErrorLine error={query.error} onRetry={query.refetch} />
       {canConfirmEnable && pendingEnable && (
         <PermissionDialog
           plugin={pendingEnable}
@@ -837,8 +868,16 @@ export function PluginManager() {
           }
         />
       )}
-      <PluginArrangement />
+      {owner && <PluginArrangement />}
     </>
+  );
+}
+/** What members of a shared space see where the owner has a switch. */
+function PluginSwitchState({ plugin }: { plugin: Plugin }) {
+  return (
+    <span className={styles.facts}>
+      {plugin.switch === "on" ? t("settingsplugins.on_3") : t("aisettings.off")}
+    </span>
   );
 }
 /** Plugins whose order or visibility matters: on, and filling a shared slot. */
@@ -866,8 +905,9 @@ function PluginArrangement() {
   const client = useQueryClient();
   const save = useMutation({
     mutationFn: api.saveSettings,
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ["settings"] });
+    onSuccess: (data) => {
+      // Lists are sent whole: the next change must start from the one just saved.
+      client.setQueryData(["settings"], data);
       void client.invalidateQueries({ queryKey: ["catalog"] });
       void client.invalidateQueries({ queryKey: ["manifest"] });
     },
@@ -971,11 +1011,13 @@ function PluginArrangement() {
 }
 export function PluginPage({ id }: { id: string }) {
   useLanguage();
+  const address = useSearch();
   const catalog = useQuery({
     queryKey: ["catalog"],
     queryFn: api.catalog,
     select: (data) => localizeCatalog(data),
   });
+  const owner = useWorkspaceRole() === "owner";
   const plugin = catalog.data?.plugins.find((p) => p.id === id);
   const removed = plugin?.state === "removed";
   const bundled = plugin && isBundledPlugin(plugin);
@@ -1031,7 +1073,13 @@ export function PluginPage({ id }: { id: string }) {
         throw new Error(t("settingsplugins.plugin_settings_are_unavailable"));
       return api.savePluginSettings(id, values);
     },
-    onSuccess: () => {
+    onSuccess: (_, values) => {
+      // The form measures later edits against what was saved, also before the refetch.
+      client.setQueryData<Awaited<ReturnType<typeof api.pluginSettings>>>(
+        ["plugin-settings", id],
+        (prior) =>
+          prior && { ...prior, values: { ...prior.values, ...values } },
+      );
       void client.invalidateQueries({ queryKey: ["plugin-settings", id] });
       void client.invalidateQueries({ queryKey: ["catalog"] });
     },
@@ -1065,7 +1113,10 @@ export function PluginPage({ id }: { id: string }) {
     />
   );
   const back = (
-    <Link href="/settings/plugins" className={styles.back}>
+    <Link
+      href={"/settings/plugins" + (address && "?" + address)}
+      className={styles.back}
+    >
       {t("settingsplugins.plugins")}
     </Link>
   );
@@ -1089,7 +1140,7 @@ export function PluginPage({ id }: { id: string }) {
   const recordCount = pluginCountKnown(plugin.data_count)
     ? plugin.data_count
     : undefined;
-  const canDelete = pluginCanDelete(plugin);
+  const canDelete = owner && pluginCanDelete(plugin);
   const usesAI = aiCapabilities(plugin).length > 0;
   const aiOff = aiIsOff([plugin]);
   const saveValues = (values: Args) => {
@@ -1104,7 +1155,14 @@ export function PluginPage({ id }: { id: string }) {
         device[key] = value;
       else server[key] = value;
     }
-    localStorage.setItem(`spunto-plugin-device-${id}`, JSON.stringify(device));
+    const key = `spunto-plugin-device-${id}`;
+    try {
+      if (Object.keys(device).length)
+        localStorage.setItem(key, JSON.stringify(device));
+      else localStorage.removeItem(key);
+    } catch {
+      // The other settings are still saved when browser storage is unavailable.
+    }
     setDeviceValues(device);
     save.mutate(server);
   };
@@ -1112,12 +1170,6 @@ export function PluginPage({ id }: { id: string }) {
     <>
       {page}
       {back}
-      {plugin.id === "decision-journal" && plugin.origin === "bundled" && (
-        <DueDecisionPreference />
-      )}
-      {plugin.id === "label-suggestions" && plugin.origin === "bundled" && (
-        <AutoLabelPreview enabled={plugin.state === "enabled"} />
-      )}
       <div className={styles.between}>
         <h1>{plugin.name}</h1>
         {plugin.pinned_by_env ? (
@@ -1128,7 +1180,7 @@ export function PluginPage({ id }: { id: string }) {
                 ? t("settingsplugins.on_3")
                 : t("aisettings.off")}
             </span>
-            {canReviewPinned(plugin) && (
+            {owner && canReviewPinned(plugin) && (
               <button
                 ref={pinnedReviewer}
                 disabled={action.isPending}
@@ -1145,6 +1197,8 @@ export function PluginPage({ id }: { id: string }) {
           <span className={styles.facts}>
             {t("settingsplugins.removed_off")}
           </span>
+        ) : !owner ? (
+          <PluginSwitchState plugin={plugin} />
         ) : (
           <input
             ref={enabler}
@@ -1168,6 +1222,7 @@ export function PluginPage({ id }: { id: string }) {
         )}
       </div>
       <p>{plugin.description}</p>
+      {!owner && <p>{t("settings.owner_manages")}</p>}
       <p className={styles.facts}>
         {t(
           `category.${["capture", "organize", "recall", "develop", "agents", "data", "look"].includes(plugin.category) ? plugin.category : "data"}`,
@@ -1226,9 +1281,12 @@ export function PluginPage({ id }: { id: string }) {
       {gardener && !removed && (
         <p>{t("settingsplugins.label_review_schedule")}</p>
       )}
+      {plugin.id === "decision-journal" && plugin.origin === "bundled" && (
+        <DueDecisionPreference />
+      )}
       {!removed && query.data && (
         <SchemaForm
-          key={`${id}-${JSON.stringify(query.data.values)}`}
+          key={id}
           schema={localizePluginSchema(plugin, query.data.schema)}
           optionLabel={(key, choice) => {
             if (!isBundledPlugin(plugin) || id === "semantic-search")
@@ -1243,6 +1301,8 @@ export function PluginPage({ id }: { id: string }) {
             id === "label-suggestions" ? "confidence_threshold" : undefined
           }
           onSave={saveValues}
+          onEdit={save.isSuccess ? save.reset : undefined}
+          readOnly={!owner}
           busy={save.isPending}
         />
       )}
@@ -1251,13 +1311,20 @@ export function PluginPage({ id }: { id: string }) {
           {t("settingsplugins.settings_saved")}
         </p>
       )}
+      <ErrorLine error={save.error} />
+      {!removed && <ErrorLine error={query.error} onRetry={query.refetch} />}
+      {owner &&
+        plugin.id === "label-suggestions" &&
+        plugin.origin === "bundled" && (
+          <AutoLabelPreview enabled={plugin.state === "enabled"} />
+        )}
       {!removed && usesAI && !aiOff && (
         <>
           <h2>{t("settings.ai")}</h2>
           <AIRouting plugin={plugin} />
         </>
       )}
-      {plugin.state === "enabled" && (canRun || settingsCommand) && (
+      {owner && plugin.state === "enabled" && (canRun || settingsCommand) && (
         <>
           <h2>
             {t(
@@ -1367,7 +1434,6 @@ export function PluginPage({ id }: { id: string }) {
           {t("settingsplugins.delete_this_plugin_s_data")}
         </button>
       )}
-      <ErrorLine error={(!removed ? query.error : null) ?? save.error} />
       {enable && canConfirmPlugin(plugin) && (
         <PermissionDialog
           plugin={plugin}

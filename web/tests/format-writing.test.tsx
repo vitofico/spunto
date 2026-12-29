@@ -92,12 +92,12 @@ it("inserts tasks and undoes formatting with direction preserved and no stale un
 });
 it("filters templates by content, resets empty results and waits for confirmation to remove", async () => {
   const key = localPreferenceKey("writer", "templates");
-  const saved = JSON.stringify([["Daily", "Think about {{date}}"]]);
+  const saved = JSON.stringify([["Daily", "Think about the café"]]);
   localStorage.setItem(key, saved);
   open();
   fireEvent.click(button("Templates"));
   const search = await screen.findByRole("searchbox");
-  fireEvent.change(search, { target: { value: "THINK" } });
+  fireEvent.change(search, { target: { value: "THINK ABOUT THE CAFE" } });
   fireEvent.click(button("Delete Daily"));
   expect(localStorage.getItem(key)).toBe(saved);
   fireEvent.click(button("Cancel"));
@@ -106,6 +106,27 @@ it("filters templates by content, resets empty results and waits for confirmatio
   fireEvent.click(button("Delete Daily"));
   fireEvent.click(button("Confirm removal · Daily"));
   expect(localStorage.getItem(key)).toBe("[]");
+});
+
+it("keeps templates another tab saved, shown or not", () => {
+  const key = localPreferenceKey("writer", "templates");
+  localStorage.setItem(key, JSON.stringify([["Daily", "Think"]]));
+  open();
+  fireEvent.click(button("Templates"));
+  const elsewhere = JSON.stringify([
+    ["Daily", "Think"],
+    ["Weekly", "Look back"],
+  ]);
+  localStorage.setItem(key, elsewhere);
+  fireEvent.click(button("Delete Daily"));
+  fireEvent.click(button("Confirm removal · Daily"));
+  expect(localStorage.getItem(key)).toBe(
+    JSON.stringify([["Weekly", "Look back"]]),
+  );
+  expect(button("Delete Weekly")).toBeTruthy();
+  localStorage.setItem(key, elsewhere);
+  fireEvent(window, new StorageEvent("storage", { key }));
+  expect(button("Delete Daily")).toBeTruthy();
 });
 
 it("never unwraps an identifier or part of a stronger emphasis run", () => {

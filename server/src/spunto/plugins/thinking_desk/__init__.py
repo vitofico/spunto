@@ -141,7 +141,11 @@ def summary(data, states, *, snapshot=True):
     if len(result) > 4000:
         if not snapshot:
             return summary(data, states)
-        raise ValueError("Desk exceeds its display budget; shorten your reflection or connections")
+        raise Problem(
+            422,
+            "desk_too_long",
+            tr("This desk is too long. Shorten your reflection or remove a connection."),
+        )
     return result
 
 
@@ -623,8 +627,14 @@ async def edit(
     }
     if not old:
         desk_id = identifier(request_id) if request_id else str(uuid.uuid4())
-        if await ctx.storage.records.get(COLLECTION, desk_id) is not None:
-            conflict()
+        saved = await ctx.storage.records.get(COLLECTION, desk_id)
+        if saved is not None:
+            # A repeated request, whose first answer was lost, opens the desk it created.
+            if saved.get("deleted") or any(
+                saved[name] != data[name] for name in ("title", "mode", "prompt", "thinking")
+            ):
+                conflict()
+            return await render(ctx, desk_id)
         if note_id:
             note = await ctx.notes.get(identifier(note_id))
             if note is None:
@@ -707,8 +717,14 @@ async def sources(
         if note is None or str(note["version"]) != str(version):
             conflict()
         maximum = 5 if old["mode"] == "collision" else 10
-        if len(selected) >= maximum or any(b["id"] == note_id for b in selected):
-            raise ValueError("source already selected or desk source limit reached")
+        if any(b["id"] == note_id for b in selected):
+            raise Problem(422, "source_already_selected", tr("That note is already selected."))
+        if len(selected) >= maximum:
+            raise Problem(
+                422,
+                "source_limit_reached",
+                tr("You can select at most {maximum} notes. Remove one first.", maximum=maximum),
+            )
         selected.append({**source(note), "created_at": note["created_at"]})
         if picker:
             source_versions = {note["id"]: note["version"]}
@@ -937,6 +953,10 @@ async def relate(
     links = [r for r in old["relations"] if r != link]
     if not remove:
         if len(links) >= 20:
-            raise ValueError("a history supports at most twenty connections")
+            raise Problem(
+                422,
+                "connection_limit_reached",
+                tr("You can save at most {maximum} connections. Remove one first.", maximum=20),
+            )
         links.append(link)
     return await save(ctx, desk_id, old, {**old, "relations": links})

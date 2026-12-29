@@ -1,6 +1,7 @@
 package io.theficos.spunto.data.local
 
 import androidx.room.withTransaction
+import io.theficos.spunto.core.model.LocalOperationException
 import io.theficos.spunto.core.model.LocalOperationProblem
 import io.theficos.spunto.core.model.requireLocal
 import io.theficos.spunto.core.model.uuidV7
@@ -41,7 +42,8 @@ class DraftImageStore(private val notes:NotesRepository,private val folder:File)
   val image=File(folder,"$id.image")
   try {
    // The provider may stream from cloud storage. No database writer is held during the read.
-   open().use {input -> copyPickedImage(input,partial)}
+   val limit=imageLimit(dao.state())
+   open().use {input -> copyPickedImage(input,partial,limit)}
    notes.editCaptureImages(lease) {draftId ->
     authorize()
     val position=dao.draftImageSnapshots(draftId).size
@@ -124,24 +126,25 @@ class DraftImageStore(private val notes:NotesRepository,private val folder:File)
  private companion object {
   const val MAX_DRAFT_IMAGES=10
   // Only a previous process's partial copies can be recovered as orphans.
-  val processSuffix=".${UUID.randomUUID()}.partial"
+  val processSuffix=".$processId.partial"
  }
 }
 
-suspend fun copyPickedImage(input:InputStream,file:File) {
+internal fun imageTooLarge(limit:Long)=LocalOperationException(LocalOperationProblem.ImageTooLarge,maximumBytes=limit)
+suspend fun copyPickedImage(input:InputStream,file:File,limit:Long) {
  val context=currentCoroutineContext()
  FileOutputStream(file).use {output ->
   val buffer=ByteArray(32*1024)
   var size=0L
   while(true) {
    context.ensureActive()
-   val count=input.read(buffer,0,minOf(buffer.size.toLong(),IMAGE_IMPORT_LIMIT-size+1).toInt())
+   val count=input.read(buffer,0,minOf(buffer.size.toLong(),limit-size+1).toInt())
    if(count<0) break
    size+=count
-   requireLocal(size<=IMAGE_IMPORT_LIMIT,LocalOperationProblem.ImageTooLarge)
+   if(size>limit) throw imageTooLarge(limit)
    output.write(buffer,0,count)
   }
-  requireLocal(size>0,LocalOperationProblem.ImageTooLarge)
+  if(size==0L) throw imageTooLarge(limit)
   output.fd.sync()
  }
 }

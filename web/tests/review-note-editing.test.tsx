@@ -8,7 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { api } from "../src/lib/api";
 import { queryClient, startSSO, useAuth, useOwner } from "../src/lib/query";
@@ -17,12 +17,15 @@ import { ApiError } from "../src/lib/errors";
 import { NoteCard } from "../src/components/core/NoteCard";
 import { ToastProvider } from "../src/components/core/Toast";
 import NotePage from "../src/pages/Note";
+import NotificationsPage from "../src/pages/Notifications";
+import SharedNotesPage from "../src/pages/SharedNotes";
 import type {
   Manifest,
   Note,
   NoteDetail,
   Revision,
   Session,
+  SharedNote,
   Suggestion,
 } from "../src/lib/types";
 
@@ -835,4 +838,206 @@ it("keeps restoration locked after closing and reopening history until the write
     expect(locked.getAttribute("aria-disabled")).toBe("false"),
   );
   expect(restore).toHaveBeenCalledTimes(1);
+});
+
+describe("loading, failing and coming back", () => {
+  const down = () => new ApiError(503, "request_failed");
+  /** Queries repeat a failed request twice before they report it. */
+  const failRefresh = async (key: string) => {
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        void queryClient.refetchQueries({ queryKey: [key] });
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+
+  it("returns focus to Edit after Done", async () => {
+    const note = fixture();
+    vi.spyOn(api, "note").mockResolvedValue(note);
+    render(<NotePage id={note.id} />, { wrapper: Wrapper });
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    field().focus();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Edit" }),
+    );
+  });
+
+  it("keeps the open note through a failed refresh but not through a refusal", async () => {
+    const note = fixture();
+    const load = vi.spyOn(api, "note").mockResolvedValue(note);
+    render(<NotePage id={note.id} />, { wrapper: Wrapper });
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const editor = field();
+    fireEvent.change(editor, { target: { value: "still typing" } });
+    load.mockRejectedValue(down());
+    await failRefresh("note");
+    const again = within(screen.getByRole("alert")).getByRole("button", {
+      name: "Try again",
+    });
+    expect(editor.isConnected).toBe(true);
+    expect(editor.value).toBe("still typing");
+    load.mockResolvedValue(note);
+    fireEvent.click(again);
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    load.mockRejectedValue(new ApiError(403, "forbidden"));
+    await failRefresh("note");
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(editor.isConnected).toBe(false);
+  });
+
+  it("says that a note waits for the connection, then opens it", async () => {
+    const note = fixture();
+    vi.spyOn(api, "note").mockResolvedValue(note);
+    onlineManager.setOnline(false);
+    try {
+      render(<NotePage id={note.id} />, { wrapper: Wrapper });
+      expect(
+        await screen.findByText("Connect to your server to continue."),
+      ).toBeTruthy();
+      expect(api.note).not.toHaveBeenCalled();
+    } finally {
+      act(() => onlineManager.setOnline(true));
+    }
+    expect(await screen.findByText("original")).toBeTruthy();
+  });
+
+  it("announces a history that did not load and loads it again", async () => {
+    const note = fixture();
+    vi.spyOn(api, "note").mockResolvedValue(note);
+    vi.mocked(api.history)
+      .mockRejectedValueOnce(new ApiError(400, "request_failed"))
+      .mockResolvedValue([]);
+    window.history.replaceState(null, "", "/?history=1");
+    render(<NotePage id={note.id} />, { wrapper: Wrapper });
+    fireEvent.click(
+      within(await screen.findByRole("alert")).getByRole("button", {
+        name: "Try again",
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(api.history).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps loaded notifications when loading more fails", async () => {
+    const event = {
+      id: "one",
+      kind: "note_created",
+      note_id: null,
+      workspace_id: "personal-alice",
+      workspace_name: "Garden",
+      created_at: "2026-10-18T12:00:00Z",
+      read: true,
+    };
+    const load = vi.spyOn(api, "notifications").mockResolvedValue({
+      notifications: [event],
+      next_cursor: "more",
+    } as never);
+    render(<NotificationsPage />, { wrapper: Wrapper });
+    const more = await screen.findByRole("button", {
+      name: "Load more results",
+    });
+    load.mockRejectedValueOnce(new ApiError(429, "rate_limited"));
+    load.mockRejectedValueOnce(new ApiError(429, "rate_limited"));
+    load.mockRejectedValueOnce(new ApiError(429, "rate_limited"));
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(more);
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+    } finally {
+      vi.useRealTimers();
+    }
+    const alert = screen.getByRole("alert");
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+    load.mockResolvedValue({
+      notifications: [{ ...event, id: "two" }],
+      next_cursor: null,
+    } as never);
+    fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.getAllByRole("listitem")).toHaveLength(2),
+    );
+    expect(load).toHaveBeenLastCalledWith("more");
+  });
+});
+
+describe("a note shared with me", () => {
+  const shared = (overrides: Partial<SharedNote> = {}) =>
+    ({
+      ...fixture(),
+      workspace_id: "team",
+      shared_by: "bob",
+      share_role: "editor",
+      ...overrides,
+    }) as SharedNote;
+
+  it("announces loading, offers a retry and names the list the same way", async () => {
+    const first = deferred<SharedNote>();
+    const load = vi
+      .spyOn(api, "sharedNote")
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue(shared());
+    render(<SharedNotesPage id="one" />, { wrapper: Wrapper });
+    expect(
+      (await screen.findByText("Opening note…")).getAttribute("role"),
+    ).toBe("status");
+    await act(async () => first.reject(new ApiError(404, "not_found")));
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("original")).toBeTruthy();
+    expect(load).toHaveBeenCalledTimes(2);
+    cleanup();
+    const list = deferred<never>();
+    vi.spyOn(api, "sharedNotes").mockReturnValue(list.promise);
+    render(<SharedNotesPage />, { wrapper: Wrapper });
+    expect(
+      (await screen.findByText("Opening shared notes…")).getAttribute("role"),
+    ).toBe("status");
+  });
+
+  it("can keep the saved version of a conflict instead of overwriting it", async () => {
+    const note = shared();
+    const latest = { ...note, body: "from Bob", version: 2 };
+    const load = vi.spyOn(api, "sharedNote").mockResolvedValue(note);
+    const update = vi
+      .spyOn(api, "updateSharedNote")
+      .mockRejectedValue(
+        new ApiError(409, "version_conflict", "conflict-copy"),
+      );
+    render(<SharedNotesPage id={note.id} />, { wrapper: Wrapper });
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "mine" },
+    });
+    load.mockRejectedValueOnce(new ApiError(0, "unreachable"));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    const review = await screen.findByRole("region", {
+      name: "Review conflicting edits",
+    });
+    load.mockResolvedValue(latest);
+    fireEvent.click(
+      await within(review).findByRole("button", { name: "Try again" }),
+    );
+    fireEvent.click(
+      await within(review).findByRole("button", { name: "Keep saved" }),
+    );
+    const question = await screen.findByRole("dialog");
+    fireEvent.click(
+      within(question).getByRole("button", { name: "Keep saved" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("region", { name: "Review conflicting edits" }),
+      ).toBeNull(),
+    );
+    expect(screen.getByText("from Bob")).toBeTruthy();
+    expect(screen.queryByText("mine")).toBeNull();
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(
+      Object.keys(localStorage).filter((key) => key.includes("shared-note")),
+    ).toEqual([]);
+  });
 });

@@ -1,6 +1,7 @@
 import { AIUsageEstimate } from "./AIUsageEstimate";
+import { ErrorLine, lastError } from "./SettingsParts";
 import { getLanguage, t, useLanguage } from "../lib/i18n";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { fold } from "../lib/text";
@@ -17,6 +18,7 @@ import type {
   AIQuota,
   AIStatus,
   Plugin,
+  VectorStatus,
 } from "../lib/types";
 import styles from "./Feature.module.css";
 
@@ -577,7 +579,8 @@ function AIAllowance({ quota }: { quota: AIQuota }) {
     timeZone: "UTC",
   });
   const paused = quota.actions.filter(
-    (row) => row.limit !== null && row.used >= row.limit,
+    // A limit of zero never renews: the plan does not include the action.
+    (row) => row.limit !== null && row.limit > 0 && row.used >= row.limit,
   );
   return (
     <>
@@ -597,10 +600,40 @@ function AIAllowance({ quota }: { quota: AIQuota }) {
             <dd>
               {row.limit === null
                 ? t("aisettings.used", { count: row.used })
-                : t("aisettings.used_limit", {
-                    count: row.used,
-                    limit: row.limit,
-                  })}
+                : row.limit === 0
+                  ? t("aisettings.not_in_plan")
+                  : t("aisettings.used_limit", {
+                      count: row.used,
+                      limit: row.limit,
+                    })}
+            </dd>
+          </div>
+        ))}
+        {quota.resources?.map((row) => (
+          <div key={row.resource}>
+            <dt>
+              {t(
+                row.resource === "ask_daily"
+                  ? "aisettings.ask_today"
+                  : "aisettings.transcription_time",
+              )}
+            </dt>
+            <dd>
+              {row.limit === 0
+                ? t("aisettings.not_in_plan")
+                : row.resource === "ask_daily"
+                  ? t("aisettings.used_until", {
+                      count: row.used,
+                      limit: row.limit,
+                      time: new Date(row.resets_at).toLocaleTimeString(
+                        getLanguage(),
+                        { hour: "numeric", minute: "2-digit" },
+                      ),
+                    })
+                  : t("aisettings.used_minutes", {
+                      count: Math.ceil(row.used / 60),
+                      limit: Math.floor(row.limit / 60),
+                    })}
             </dd>
           </div>
         ))}
@@ -618,6 +651,52 @@ export function AIOffHint() {
     <>{t("aisettings.ask_whoever_runs_the_server_to_set_up")}</>
   ) : (
     <>{t("aisettings.environment_setup")}</>
+  );
+}
+/** The counts change on every poll, so only the end of the work is announced. */
+function IndexProgress({ indexing }: { indexing: VectorStatus }) {
+  useLanguage();
+  const client = useQueryClient();
+  const working = indexing.routes.some((route) => route.indexed < route.total);
+  const wasWorking = useRef(working);
+  const [finished, setFinished] = useState(false);
+  useEffect(() => {
+    if (working) setFinished(false);
+    else if (wasWorking.current) {
+      setFinished(true);
+      void client.invalidateQueries({ queryKey: ["ai-estimate"] });
+    }
+    wasWorking.current = working;
+  }, [working, client]);
+  return (
+    <>
+      {indexing.routes.map((route) => (
+        <div key={route.profile} className={styles.indexStatus}>
+          <p>
+            {t("aisettings.index_progress", {
+              provider: route.profile,
+              indexed: route.indexed,
+              total: route.total,
+            })}
+            {route.active_key &&
+              route.active_key !== route.target_key &&
+              t("aisettings.the_previous_index_is_retained_until_the_new")}
+          </p>
+          {route.indexed < route.total && (
+            <progress
+              aria-label={`${t("aisettings.embedding_index")} · ${route.profile}`}
+              value={route.indexed}
+              max={route.total}
+            />
+          )}
+        </div>
+      ))}
+      <p role="status" className="sr-only">
+        {working && !indexing.available
+          ? t("aisettings.vector_index_unavailable")
+          : finished && t("aisettings.index_finished")}
+      </p>
+    </>
   );
 }
 const ImageSettings = lazy(() =>
@@ -643,6 +722,8 @@ export function AISettings() {
   const reindex = useMutation({
     mutationFn: api.reindexAI,
     onSuccess: () => void client.invalidateQueries({ queryKey: ["ai"] }),
+    onSettled: () =>
+      void client.invalidateQueries({ queryKey: ["ai-estimate"] }),
   });
   const ai = query.data;
   return (
@@ -720,7 +801,19 @@ export function AISettings() {
               ? t("aisettings.checking_providers")
               : t("aisettings.check_providers")}
           </button>
+          <p role="status" className="muted">
+            {check.data &&
+              t("aisettings.check_finished", {
+                ok: check.data.health.filter((row) => row.ok).length,
+                failed: check.data.health.filter((row) => !row.ok).length,
+              })}
+          </p>
           <AIHealthResults rows={check.data?.health ?? ai.health ?? []} />
+          {check.data?.refresh_error && (
+            <p role="alert" className="error">
+              {t("aisettings.refresh_failed")}
+            </p>
+          )}
           {ai.indexing && (
             <>
               <h2>{t("aisettings.embedding_index")}</h2>
@@ -732,24 +825,7 @@ export function AISettings() {
                     : t("aisettings.indexing_is_paused")}{" "}
                 {t("aisettings.chunks_count", { count: ai.indexing.chunks })}
               </p>
-              {ai.indexing.routes.map((route) => (
-                <p
-                  key={route.profile}
-                  role="status"
-                  className={styles.indexStatus}
-                >
-                  {t("aisettings.index_progress", {
-                    provider: route.profile,
-                    indexed: route.indexed,
-                    total: route.total,
-                  })}
-                  {route.active_key &&
-                    route.active_key !== route.target_key &&
-                    t(
-                      "aisettings.the_previous_index_is_retained_until_the_new",
-                    )}
-                </p>
-              ))}
+              <IndexProgress indexing={ai.indexing} />
               <AIUsageEstimate action="embed" />
               <button
                 disabled={
@@ -778,11 +854,8 @@ export function AISettings() {
             <ImageSettings />
           </Suspense>
         )}
-      {(query.error || check.error || reindex.error) && (
-        <p role="alert" className="error">
-          {(query.error ?? check.error ?? reindex.error)?.message}
-        </p>
-      )}
+      <ErrorLine error={query.error} onRetry={query.refetch} />
+      <ErrorLine error={lastError(check, reindex)} />
       {ai && !!ai.profiles.length && (
         <Link href="/status">{t("aisettings.server_status")}</Link>
       )}
@@ -798,12 +871,15 @@ export function AIRouting({ plugin }: { plugin: Plugin }) {
   const [routes, setRoutes] = useState<Partial<Record<AICapability, string>>>(
     plugin.ai_route ?? {},
   );
+  const [stored, setStored] = useState(routes);
   useEffect(() => {
     setRoutes(plugin.ai_route ?? {});
+    setStored(plugin.ai_route ?? {});
   }, [plugin.ai_route]);
   const save = useMutation({
-    mutationFn: () => api.saveAIRoute(plugin.id, routes),
-    onSuccess: () => {
+    mutationFn: (next: typeof routes) => api.saveAIRoute(plugin.id, next),
+    onSuccess: (_, next) => {
+      setStored(next);
       if (plugin.id === "ask")
         void client.resetQueries({ queryKey: ["ask-models"] });
       for (const key of ["catalog", "manifest", "ai", "plugin-panel", "search"])
@@ -821,11 +897,12 @@ export function AIRouting({ plugin }: { plugin: Plugin }) {
     return query.isPending ? (
       <p>{t("aisettings.loading_ai_routes")}</p>
     ) : (
-      <p role="alert" className="error">
-        {query.error?.message}
-      </p>
+      <ErrorLine error={query.error} onRetry={query.refetch} />
     );
   const ai = query.data;
+  const changed = used.some(
+    ([capability]) => (routes[capability] ?? "") !== (stored[capability] ?? ""),
+  );
   const stats = ai.stats?.filter((row) => row.plugin_id === plugin.id) ?? [];
   const calls = stats.reduce((total, row) => total + row.n, 0);
   const failures = stats
@@ -837,12 +914,15 @@ export function AIRouting({ plugin }: { plugin: Plugin }) {
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        save.mutate();
+        save.mutate(routes);
       }}
     >
       {used.map(([capability, title]) => {
         const selected = routes[capability] || ai.bindings[capability];
-        const profile = ai.profiles.find((item) => item.name === selected);
+        const profile = ai.profiles.find(
+          (item) => item.name === selected && item[`${capability}_model`],
+        );
+        const missing = !!routes[capability] && !profile;
         return (
           <div className={styles.formField} key={capability}>
             <label htmlFor={`ai-route-${plugin.id}-${capability}`}>
@@ -853,20 +933,29 @@ export function AIRouting({ plugin }: { plugin: Plugin }) {
               id={`ai-route-${plugin.id}-${capability}`}
               value={routes[capability] ?? ""}
               disabled={save.isPending || ai.can_manage === false}
-              onChange={(event) =>
+              onChange={(event) => {
+                const value = event.target.value;
                 setRoutes((previous) => {
                   const next = { ...previous };
-                  if (event.target.value) next[capability] = event.target.value;
+                  if (value) next[capability] = value;
                   else delete next[capability];
                   return next;
-                })
-              }
+                });
+                save.reset();
+              }}
             >
               <option value="">
                 {t("aisettings.default_profile_choice", {
                   profile: ai.bindings[capability] ?? t("aisettings.off"),
                 })}
               </option>
+              {missing && (
+                <option value={routes[capability]} disabled>
+                  {t("aisettings.route_unavailable", {
+                    profile: routes[capability]!,
+                  })}
+                </option>
+              )}
               {ai.profiles
                 .filter((item) => item[`${capability}_model`])
                 .map((item) => (
@@ -875,6 +964,7 @@ export function AIRouting({ plugin }: { plugin: Plugin }) {
                   </option>
                 ))}
             </select>
+            {missing && <small>{t("aisettings.route_unavailable_hint")}</small>}
             {profile && (
               <small>
                 {profile.base_url}
@@ -888,7 +978,7 @@ export function AIRouting({ plugin }: { plugin: Plugin }) {
       })}
       <button
         className="primary"
-        disabled={save.isPending || ai.can_manage === false}
+        disabled={!changed || save.isPending || ai.can_manage === false}
       >
         {save.isPending ? t("app.saving") : t("aisettings.save_ai_routes")}
       </button>

@@ -32,7 +32,8 @@ import {
 } from "../components/core/NoteCard";
 import { Icon } from "../components/core/Icon";
 import { NotFound } from "../components/core/NotFound";
-import { ApiError } from "../lib/errors";
+import { Loading, LoadError } from "../components/core/PageState";
+import { ApiError, isUnavailable } from "../lib/errors";
 import { MoreMenu } from "../components/core/Menu";
 import { DecisionNoteActions } from "../features/DecisionJournal";
 import { NoteAcceptance } from "../features/NoteAcceptance";
@@ -277,6 +278,20 @@ function NoteEditor({ note }: { note: NoteDetail }) {
     () =>
       !trashed && (history.state as { edit?: boolean } | null)?.edit === true,
   );
+  const page = useRef<HTMLDivElement>(null);
+  const wasEditing = useRef(editing);
+  useEffect(() => {
+    // The editor held the focus and is gone: reading goes on at Edit.
+    if (
+      wasEditing.current &&
+      !editing &&
+      (!document.activeElement || document.activeElement === document.body)
+    )
+      page.current
+        ?.querySelector<HTMLElement>("button[data-edit-note]")
+        ?.focus({ preventScroll: true });
+    wasEditing.current = editing;
+  }, [editing]);
   const [caret, setCaret] = useState<number>();
   const manifest = usePlugins();
   const role = useWorkspaceRole();
@@ -537,6 +552,7 @@ function NoteEditor({ note }: { note: NoteDetail }) {
       ];
   return (
     <div
+      ref={page}
       className="note-page"
       data-link-draft-blocked={linkDraftBlocked || undefined}
     >
@@ -558,7 +574,7 @@ function NoteEditor({ note }: { note: NoteDetail }) {
           <NoteAudience privateNote={note.private} />
         </div>
         <div className="row note-tools">
-          <ShareNote id={note.id} />
+          <ShareNote id={note.id} title={note.title} />
           {!trashed && !editing && !draft.conflict && (
             <button
               className="button"
@@ -797,16 +813,20 @@ function NoteEditor({ note }: { note: NoteDetail }) {
         {historyOpen && (
           <>
             {!trashed && <AppliedLabelChanges items={labelChanges} />}
-            {revisions.isPending ? (
-              <p className="muted" role="status">
-                {t("note.loading_history")}
-              </p>
-            ) : revisions.error ? (
-              <p className="error">{revisions.error.message}</p>
-            ) : (
+            {revisions.isPending && (
+              <Loading query={revisions}>{t("note.loading_history")}</Loading>
+            )}
+            {revisions.error && (
+              <LoadError
+                error={revisions.error}
+                busy={revisions.isFetching}
+                retry={revisions.refetch}
+              />
+            )}
+            {revisions.data && (
               <History
                 note={note}
-                revisions={revisions.data ?? []}
+                revisions={revisions.data}
                 restoring={restoring}
                 restore={restore}
               />
@@ -937,23 +957,32 @@ export default function NotePage({ id }: { id: string }) {
   useLanguage();
   const role = useWorkspaceRole();
   const note = useNote(id);
-  return note.isPending ? (
-    <p className="page-status" role="status" aria-live="polite">
-      {t("note.opening_note")}
-    </p>
-  ) : note.error instanceof ApiError && note.error.status === 404 ? (
-    <NotFound title={t("note.this_note_isn_t_here")} />
-  ) : note.isError ? (
-    <p className="error" role="alert">
-      {note.error.message} <Link href="/">{t("app.all_notes")}</Link>
-    </p>
-  ) : role === "viewer" ? (
-    <div className="note-page">
-      <Back />
-      <p className="muted">{t("collaboration.can_view")}</p>
-      <Viewer key={id} note={note.data} />
-    </div>
-  ) : (
-    <NoteEditor key={id} note={note.data} />
+  if (note.isPending)
+    return <Loading query={note}>{t("note.opening_note")}</Loading>;
+  if (note.error instanceof ApiError && note.error.status === 404)
+    return <NotFound title={t("note.this_note_isn_t_here")} />;
+  // A refresh that may work later leaves the open note; a refusal takes it away.
+  const shown = !isUnavailable(note.error) && note.data;
+  return (
+    <>
+      {note.error && (
+        <LoadError
+          error={note.error}
+          busy={note.isFetching}
+          retry={note.refetch}
+        >
+          {!shown && <Link href="/">{t("app.all_notes")}</Link>}
+        </LoadError>
+      )}
+      {!shown ? null : role === "viewer" ? (
+        <div className="note-page">
+          <Back />
+          <p className="muted">{t("collaboration.can_view")}</p>
+          <Viewer key={id} note={shown} />
+        </div>
+      ) : (
+        <NoteEditor key={id} note={shown} />
+      )}
+    </>
   );
 }

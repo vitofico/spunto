@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import AuthPage from "../src/pages/Auth";
 import { api } from "../src/lib/api";
@@ -31,6 +38,10 @@ it("explains the existing password-only owner login and submits only that passwo
   expect(screen.queryByRole("textbox")).toBeNull();
   const password = screen.getByLabelText("Password");
   expect(password.getAttribute("autocomplete")).toBe("current-password");
+  expect(
+    document.querySelector<HTMLInputElement>('input[autocomplete="username"]')
+      ?.value,
+  ).toBe("owner");
   expect(screen.queryByText(/Use at least/)).toBeNull();
   const user = userEvent.setup();
   await user.type(password, "correct horse battery");
@@ -214,15 +225,45 @@ it("says how long to wait when the server backs off", async () => {
   const user = userEvent.setup();
   await user.type(await screen.findByLabelText("Password"), "guess");
   await user.click(screen.getByRole("button", { name: "Sign in" }));
-  expect(
-    await screen.findByText("Too many tries. Try again in 42 seconds."),
-  ).toBeTruthy();
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Too many tries. Try again in 42 seconds.",
+    ),
+  );
   expect(
     screen.getByRole("button", { name: "Sign in" }).hasAttribute("disabled"),
   ).toBe(true);
   expect(screen.getByLabelText("Password").hasAttribute("aria-invalid")).toBe(
     false,
   );
+});
+
+it("announces the wait once and its end, not every second", async () => {
+  vi.useFakeTimers();
+  try {
+    auth.login.mockRejectedValueOnce(
+      new ApiError(429, "rate_limited", undefined, undefined, 5),
+    );
+    render(<AuthPage />);
+    await act(async () => {});
+    fireEvent.change(screen.getByLabelText("Password"), {
+      target: { value: "guess" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await act(async () => {});
+    const alert = screen.getByRole("alert");
+    const said = alert.textContent;
+    expect(said).toBe("Too many tries. Try again in 5 seconds.");
+    act(() => void vi.advanceTimersByTime(2000));
+    expect(
+      screen.getByText("Too many tries. Try again in 3 seconds."),
+    ).toBeTruthy();
+    expect(alert.textContent).toBe(said);
+    act(() => void vi.advanceTimersByTime(3000));
+    expect(alert.textContent).toBe("You can try again now.");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("shows the plain-HTTP band where the password is typed", async () => {
@@ -268,3 +309,29 @@ it("focuses mismatched confirmation and clears the stale warning while correctin
   expect(confirmation.hasAttribute("aria-invalid")).toBe(false);
   expect(screen.getByRole("alert").textContent).toBe("");
 });
+
+it.each([
+  ["sso_failed", /did not finish or took too long/],
+  ["sso_unavailable", /unavailable right now/],
+  ["provider<text>", /did not finish or took too long/],
+])(
+  "says once why single sign-on sent the browser back: %s",
+  async (code, text) => {
+    window.history.replaceState(
+      {},
+      "",
+      "/?register=1&sign_in=" + encodeURIComponent(code),
+    );
+    vi.mocked(api.authOptions).mockResolvedValue({
+      mode: "oidc",
+      login_url: "/api/v1/auth/oidc/start",
+    });
+    render(<AuthPage />);
+    expect((await screen.findByRole("alert")).textContent).toMatch(text);
+    expect(document.body.textContent).not.toContain("provider<text>");
+    expect(
+      await screen.findByRole("link", { name: "Continue with SSO" }),
+    ).toBeTruthy();
+    expect(window.location.search).toBe("?register=1");
+  },
+);

@@ -1,6 +1,7 @@
 import { fixtureStatus } from "./fixtures/status";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -437,6 +438,92 @@ it("reports enabled AI on server status rather than the M3 off placeholder", asy
   expect(screen.queryByText("Off.")).toBeNull();
 });
 
+it("shows readable ages on server status, and keeps the page when a refresh fails", async () => {
+  const status = vi.spyOn(api, "status").mockResolvedValue({
+    ...fixtureStatus,
+    backup: {
+      ...fixtureStatus.backup,
+      last_at: "2026-10-14T08:30:00Z",
+      age_hours: 0.2,
+    },
+    job_progress: [
+      {
+        plugin_id: "tasks",
+        runnable_count: 1,
+        scheduled_count: 0,
+        running_count: 0,
+        dead_count: 0,
+        oldest_runnable_age_seconds: 259200,
+        last_success_at: null,
+        next_retry_at: null,
+      },
+    ],
+  } as unknown as Awaited<ReturnType<typeof api.status>>);
+  wrap(<StatusPage />);
+  expect(await screen.findByText(/Last backup .* 12 minutes ago/)).toBeTruthy();
+  expect(screen.getByText("Oldest ready job has waited 3 days.")).toBeTruthy();
+  let fail!: () => void;
+  status.mockReturnValue(
+    new Promise((_, reject) => {
+      fail = () => reject(new Error("Server away"));
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
+  const busy = await screen.findByRole("button", { name: "Refreshing…" });
+  expect(busy.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(busy);
+  expect(status).toHaveBeenCalledTimes(2);
+  await act(async () => fail());
+  expect(await screen.findByText("Server away")).toBeTruthy();
+  expect(screen.getByText(/12 minutes ago/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Refresh status" })).toBeTruthy();
+});
+
+it("says why background jobs failed and lets the owner retry them", async () => {
+  const jobs = (plugin_id: string) => ({
+    plugin_id,
+    runnable_count: 0,
+    scheduled_count: 0,
+    running_count: 0,
+    dead_count: 2,
+    oldest_runnable_at: null,
+    oldest_runnable_age_seconds: null,
+    last_success_at: null,
+    next_retry_at: null,
+    last_error: "ai_output_truncated",
+  });
+  const status = vi.spyOn(api, "status").mockResolvedValue({
+    ...fixtureStatus,
+    plugins: [
+      {
+        id: "tasks",
+        switch: "on",
+        state: "failed",
+        last_run_at: null,
+        last_error: "plugin_circuit_open",
+      },
+    ],
+    job_progress: [jobs("core"), jobs("tasks")],
+  });
+  const retry = vi
+    .spyOn(api, "retryJobs")
+    .mockRejectedValueOnce(new Error("Server away"))
+    .mockResolvedValue({ queued: 2 });
+  wrap(<StatusPage />);
+  expect(
+    await screen.findAllByText("Latest failure: ai_output_truncated"),
+  ).toHaveLength(2);
+  // The failed plugin starts its jobs again from its own page.
+  const button = screen.getByRole("button", { name: "Retry failed jobs" });
+  fireEvent.click(button);
+  expect(await screen.findByText("Server away")).toBeTruthy();
+  expect(status).toHaveBeenCalledTimes(1);
+  fireEvent.click(button);
+  await waitFor(() => expect(status).toHaveBeenCalledTimes(2));
+  expect(retry.mock.calls.map(([id]) => id)).toEqual(["core", "core"]);
+  expect(screen.queryByText("Server away")).toBeNull();
+});
+
 it("counts note references and hides an empty wrapped live panel", async () => {
   const related: Plugin = {
     ...ask,
@@ -502,7 +589,22 @@ it("shows the monthly allowance and which AI actions wait for its renewal", asyn
       actions: [
         { action: "labels", used: 100, limit: 100 },
         { action: "ask", used: 3, limit: 20 },
+        { action: "vision", used: 0, limit: 0 },
         { action: "embed", used: 40, limit: null },
+      ],
+      resources: [
+        {
+          resource: "ask_daily",
+          used: 2,
+          limit: 5,
+          resets_at: "2026-10-20T00:00:00Z",
+        },
+        {
+          resource: "transcription_seconds_monthly",
+          used: 90,
+          limit: 3600,
+          resets_at: "2026-11-01T00:00:00Z",
+        },
       ],
     },
   });
@@ -515,6 +617,9 @@ it("shows the monthly allowance and which AI actions wait for its renewal", asyn
   ).toBeTruthy();
   expect(screen.getByText("3 of 20")).toBeTruthy();
   expect(screen.getByText("40 used")).toBeTruthy();
+  expect(screen.getByText("Not included in your plan")).toBeTruthy();
+  expect(screen.getByText(/^2 of 5, renews at \d/)).toBeTruthy();
+  expect(screen.getByText("2 of 60 min")).toBeTruthy();
 });
 
 it("shows the server's pause reason when Ask has used its allowance", async () => {
@@ -754,4 +859,109 @@ it("offers the image model chooser only with an eligible provider", async () => 
   await screen.findByRole("button", { name: "Choose image model" });
   update(ai.profiles.filter((profile) => profile.provider !== "openai"));
   await waitFor(() => expect(chooser()).toBeNull());
+});
+
+it("says how a provider check ended and announces an index only when it finishes", async () => {
+  vi.spyOn(api, "checkAI").mockResolvedValue({
+    health: [
+      { capability: "embed", profile: "local", ok: true },
+      { capability: "chat", profile: "cloud", ok: false },
+    ],
+  });
+  const spoken = () =>
+    screen.getAllByRole("status").map((region) => region.textContent);
+  const indexed = (count: number) =>
+    act(() => {
+      client.setQueryData<AIStatus>(["ai"], {
+        ...ai,
+        indexing: {
+          ...ai.indexing!,
+          routes: [{ ...ai.indexing!.routes[0]!, indexed: count }],
+        },
+      });
+    });
+  wrap(<AISettings />);
+  await screen.findByRole("progressbar");
+  const before = spoken();
+  for (const count of [3, 4]) {
+    indexed(count);
+    expect(
+      await screen.findByText(`local: ${count} of 5 notes indexed.`, {
+        exact: false,
+      }),
+    ).toBeTruthy();
+    expect(spoken()).toEqual(before);
+  }
+  indexed(5);
+  expect(await screen.findByText("Indexing finished.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Check providers" }));
+  const outcome = await screen.findByText(
+    "Check finished. Responding: 1. Failed: 1.",
+  );
+  expect(outcome.getAttribute("role")).toBe("status");
+});
+
+it("loads AI settings again in place after a failure", async () => {
+  vi.mocked(api.ai).mockRejectedValueOnce(new Error("Connection lost"));
+  wrap(<AISettings />);
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Connection lost",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(
+    await screen.findByRole("button", { name: "Check providers" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("shows a stored AI route whose profile is gone and saves only real changes", async () => {
+  vi.spyOn(api, "saveAIRoute").mockResolvedValue({});
+  wrap(
+    <AIRouting
+      plugin={{ ...ask, ai_route: { chat: "gone", embed: "cloud" } }}
+    />,
+  );
+  const chat = await screen.findByRole<HTMLSelectElement>("combobox", {
+    name: "Chat profile",
+  });
+  const save = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Save AI routes",
+  });
+  expect(chat.selectedOptions[0]!.textContent).toBe("gone (not available)");
+  // A profile without a model for the capability is as unusable as a missing one.
+  expect(
+    screen.getByRole<HTMLSelectElement>("combobox", {
+      name: "Embeddings profile",
+    }).selectedOptions[0]!.textContent,
+  ).toBe("cloud (not available)");
+  expect(save.disabled).toBe(true);
+  fireEvent.change(chat, { target: { value: "cloud" } });
+  fireEvent.click(save);
+  expect(await screen.findByText("AI routes saved.")).toBeTruthy();
+  expect(save.disabled).toBe(true);
+  fireEvent.change(chat, { target: { value: "" } });
+  expect(save.disabled).toBe(false);
+  await waitFor(() =>
+    expect(screen.queryByText("AI routes saved.")).toBeNull(),
+  );
+  fireEvent.change(chat, { target: { value: "cloud" } });
+  expect(save.disabled).toBe(true);
+});
+
+it("warns when the providers answered but plugins could not be refreshed", async () => {
+  const check = vi.spyOn(api, "checkAI").mockResolvedValue({
+    health: [{ capability: "embed", profile: "local", ok: true }],
+    refresh_error: "ai_unavailable",
+  });
+  wrap(<AISettings />);
+  const button = await screen.findByRole("button", { name: "Check providers" });
+  fireEvent.click(button);
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Plugins and the search index could not be refreshed. Check the providers again.",
+  );
+  check.mockResolvedValue({
+    health: [{ capability: "embed", profile: "local", ok: true }],
+  });
+  fireEvent.click(button);
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 });

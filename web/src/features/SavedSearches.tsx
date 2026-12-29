@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Dialog } from "./Dialog";
+import { useRemovalFocus } from "./focus";
 import styles from "./Library.module.css";
 import { Link } from "wouter";
 import { useOwner } from "../lib/query";
 import { t } from "../lib/i18n";
+import { fold } from "../lib/text";
 import {
+  maxPinnedSearches,
   readSavedSearches,
   searchAddress,
   searchStorageKey,
@@ -25,6 +28,8 @@ export function SavedSearches({
   const [editing, setEditing] = useState<string>();
   const [removing, setRemoving] = useState<string>();
   const [filter, setFilter] = useState("");
+  const remover = useRef<HTMLButtonElement>(null);
+  const { removing: leaving, fallback } = useRemovalFocus();
   const removal = items.find((item) => item.id === removing);
   const rename = items.find((item) => item.id === editing);
   const duplicate = items.some(
@@ -32,12 +37,15 @@ export function SavedSearches({
       item.id !== editing &&
       item.name.toLowerCase() === name.trim().toLowerCase(),
   );
+  const pinnedFull =
+    items.filter((item) => item.pinned).length >= maxPinnedSearches;
+  const hasWords = !!new URLSearchParams(search).get("q")?.trim();
   const canSave =
     !!name.trim() &&
     !duplicate &&
     (editing
       ? !!rename && rename.name !== name.trim()
-      : !unsupported && items.length < 30);
+      : hasWords && !unsupported && items.length < 30);
   const [error, setError] = useState(false);
   useEffect(() => {
     const read = () => {
@@ -67,13 +75,15 @@ export function SavedSearches({
   const filtered = [...items]
     .filter((item) =>
       [item.name, new URLSearchParams(item.query.slice(8)).get("q") || ""].some(
-        (part) => part.toLowerCase().includes(filter.trim().toLowerCase()),
+        (part) => fold(part).includes(fold(filter.trim())),
       ),
     )
     .sort((a, b) => Number(b.pinned) - Number(a.pinned));
   return (
     <details className="search-filter-disclosure">
-      <summary className="button">{t("search.saved")}</summary>
+      <summary className="button" ref={fallback}>
+        {t("search.saved")}
+      </summary>
       <p>
         {t("search.saved_help")} <small>{items.length} / 30</small>
       </p>
@@ -101,7 +111,7 @@ export function SavedSearches({
                   id: createIdempotencyKey(),
                   name: name.trim(),
                   query: searchAddress(search),
-                  pinned: true,
+                  pinned: !pinnedFull,
                 },
               ];
           if (save(next)) {
@@ -138,6 +148,9 @@ export function SavedSearches({
         )}
       </form>
       {name.length >= 60 && <small>{name.length} / 80</small>}
+      {!!name.trim() && !editing && !hasWords && (
+        <p role="status">{t("search.save_needs_words")}</p>
+      )}
       {duplicate && (
         <p role="alert" className="error">
           {t("library.duplicate")}
@@ -165,7 +178,12 @@ export function SavedSearches({
           {filtered.length} / {items.length}
         </small>
       )}
-      <ul className={styles.saved}>
+      {pinnedFull && (
+        <p role="status">
+          {t("search.pin_full", { count: maxPinnedSearches })}
+        </p>
+      )}
+      <ul className={styles.saved} data-rows>
         {filtered.map((item) => {
           const params = new URLSearchParams(item.query.slice(8));
           const preview = [
@@ -188,6 +206,7 @@ export function SavedSearches({
                   <input
                     type="checkbox"
                     checked={item.pinned}
+                    disabled={pinnedFull && !item.pinned}
                     onChange={(event) =>
                       save(
                         items.map((value) =>
@@ -214,8 +233,12 @@ export function SavedSearches({
                 </button>
                 <button
                   className="button"
+                  data-remove
                   aria-label={t("search.remove_view", { name: item.name })}
-                  onClick={() => setRemoving(item.id)}
+                  onClick={(event) => {
+                    remover.current = event.currentTarget;
+                    setRemoving(item.id);
+                  }}
                 >
                   {t("search.delete_view")}
                 </button>
@@ -227,6 +250,7 @@ export function SavedSearches({
       {removal && (
         <Dialog
           title={t("library.remove")}
+          opener={remover.current}
           onClose={() => setRemoving(undefined)}
           footer={
             <>
@@ -235,6 +259,7 @@ export function SavedSearches({
               </button>
               <button
                 onClick={() => {
+                  if (remover.current) leaving(remover.current);
                   if (
                     save(items.filter((item) => item.id !== removing)) &&
                     editing === removing

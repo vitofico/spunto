@@ -39,6 +39,7 @@
  <string name="sys_recording_stopped_text_kept">Recording stopped. Your text is kept.</string>
  <string name="sys_previous_recording">Recover, save or discard the recording already kept with this draft.</string>
  <string name="sys_server_unreachable">Server unreachable. Your notes stay on this phone.</string>
+ <string name="sys_phone_failure">This could not be finished on the phone. Check the free storage and try again.</string>
  <string name="sys_account_changed">The account changed. Continue from the current account.</string>
  <string name="sys_same_server">Sign in again to the same server. Sign out before connecting another instance.</string>
  <string name="sys_account_changed_pairing">The account changed while pairing. Try again from the current account.</string>

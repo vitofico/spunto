@@ -4,11 +4,13 @@ import {
   fireEvent,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { useState, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { it, expect, vi, beforeEach, afterEach } from "vitest";
 import { api } from "../src/lib/api";
+import { ApiError } from "../src/lib/errors";
 import { Editor } from "../src/components/core/Editor";
 import { writingSections } from "../src/components/core/draftWritingRanges";
 import { localPreferenceKey } from "../src/lib/localShortcuts";
@@ -18,6 +20,7 @@ import { CompareSource } from "../src/pages/Collections";
 import { credentialFacts } from "../src/features/SettingsAccess";
 import { ReviewPage } from "../src/features/Review";
 import Search from "../src/pages/Search";
+import { SavedSearches } from "../src/features/SavedSearches";
 import { relatedBlock } from "../src/pages/Note";
 import {
   readSavedSearches,
@@ -150,6 +153,33 @@ it("reviews exactly one section, then undoes the replacement", async () => {
   fireEvent.click(button("Undo"));
   expect(editor.value).toBe(original);
 });
+it("says why a suggestion failed and offers Retry only when it can help", async () => {
+  const command = vi
+    .spyOn(api, "command")
+    .mockRejectedValueOnce(
+      new ApiError(429, "rate_limited", undefined, "Wait a little."),
+    )
+    .mockRejectedValueOnce(
+      new ApiError(
+        429,
+        "ai_quota_exhausted",
+        undefined,
+        "The monthly allowance is used up.",
+      ),
+    );
+  wrap(<Compose initial="A short draft." />);
+  fireEvent.click(await screen.findByRole("button", { name: "Writing tools" }));
+  fireEvent.click(button("Polish"));
+  await waitFor(() => expect(command).toHaveBeenCalledTimes(1));
+  fireEvent.click(button("Writing tools"));
+  await screen.findByText("Wait a little.");
+  fireEvent.click(button("Try again"));
+  await waitFor(() => expect(command).toHaveBeenCalledTimes(2));
+  fireEvent.click(button("Writing tools"));
+  await screen.findByText("The monthly allowance is used up.");
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(button("Back")).toBeTruthy();
+});
 it("keeps a structural change copy-only and leaves the original selection intact", async () => {
   vi.spyOn(api, "command").mockResolvedValue({
     type: "markdown",
@@ -237,6 +267,45 @@ it("loads related paragraph 40 on demand and never displays stale evidence", asy
     expect(screen.queryByText("Synthetic passage")).toBeNull(),
   );
   expect(command).not.toHaveBeenCalled();
+});
+it("offers another try when related evidence could not be loaded", async () => {
+  const passage = vi
+    .spyOn(api, "request")
+    .mockRejectedValueOnce(new ApiError(503, "request_failed"))
+    .mockRejectedValueOnce(new ApiError(404, "not_found"));
+  wrap(<RelatedSource seed={{ ...note, id: "seed" }} id={note.id} />);
+  fireEvent.click(screen.getByText("Why related?"));
+  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("Note unavailable")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(passage).toHaveBeenCalledTimes(2);
+});
+it("keeps the review list when refreshing it fails", async () => {
+  vi.mocked(api.manifest).mockResolvedValue({
+    ui: 1,
+    plugins_rev: 1,
+    plugins: [{ ...ask, state: "enabled", switch: "on" }],
+  });
+  const suggestions = vi.spyOn(api, "suggestions").mockResolvedValue({
+    suggestions: [
+      {
+        id: "one",
+        plugin: "ask",
+        note_id: null,
+        note_version: null,
+        action: "label_change",
+        payload: { old: "ideas", new: "thoughts" },
+        reason: "Bring the labels together",
+        status: "pending",
+      },
+    ],
+  } as unknown as Awaited<ReturnType<typeof api.suggestions>>);
+  wrap(<ReviewPage />);
+  expect(await screen.findByText("Bring the labels together")).toBeTruthy();
+  suggestions.mockRejectedValue(new Error("Server away"));
+  await client.invalidateQueries({ queryKey: ["suggestions"] });
+  expect(await screen.findByText("Server away")).toBeTruthy();
+  expect(screen.getByText("Bring the labels together")).toBeTruthy();
 });
 it("compares baseline and live collection revisions and hides content on changed access", async () => {
   const history = vi
@@ -498,4 +567,101 @@ it("counts supplementary characters once for search and saved search validation"
   }));
   localStorage.setItem(searchStorageKey("owner"), JSON.stringify(entries));
   expect(readSavedSearches(localStorage, "owner")).toEqual([entries[0]]);
+});
+it("moves focus to the next saved search after a removal, then to the disclosure", async () => {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  localStorage.setItem(
+    searchStorageKey("owner"),
+    JSON.stringify(
+      ["One", "Two"].map((name) => ({
+        id: name,
+        name,
+        query: "/search?q=" + name,
+        pinned: false,
+      })),
+    ),
+  );
+  wrap(<SavedSearches search="q=idea" />);
+  document.querySelector("details")!.open = true;
+  const remove = (name: string) => {
+    const opener = button(`Delete saved search ${name}`);
+    opener.focus();
+    fireEvent.click(opener);
+    const confirm = within(screen.getByRole("dialog"))
+      .getAllByRole("button")
+      .at(-1)!;
+    confirm.focus();
+    fireEvent.click(confirm);
+  };
+  remove("One");
+  expect(document.activeElement).toBe(button("Delete saved search Two"));
+  remove("Two");
+  expect(document.activeElement?.tagName).toBe("SUMMARY");
+});
+
+it("saves only searches with words, and says when the rail is full of pins", () => {
+  const { rerender } = wrap(<SavedSearches search="from=2026-03-04" />);
+  const show = (search: string) =>
+    rerender(
+      <QueryClientProvider client={client}>
+        <SavedSearches search={search} />
+      </QueryClientProvider>,
+    );
+  const save = (name: string) => {
+    fireEvent.change(screen.getByLabelText("Search name"), {
+      target: { value: name },
+    });
+    fireEvent.click(button("Save search"));
+  };
+  fireEvent.click(screen.getByText("Saved searches on this browser"));
+  save("Dates only");
+  expect(button("Save search")).toHaveProperty("disabled", true);
+  expect(screen.getByText("Enter search words before saving.")).toBeTruthy();
+  for (const name of ["One", "Two", "Three", "Four", "Five"]) {
+    show("q=" + name);
+    save(name);
+  }
+  expect(
+    readSavedSearches(localStorage, "owner").every((item) => item.pinned),
+  ).toBe(true);
+  expect(
+    screen.getByText(/The rail shows 5 pinned searches at most/),
+  ).toBeTruthy();
+  save("Six");
+  expect(
+    readSavedSearches(localStorage, "owner").map((item) => item.pinned),
+  ).toEqual([true, true, true, true, true, false]);
+  const boxes = () => screen.getAllByRole<HTMLInputElement>("checkbox");
+  expect(boxes()[5].disabled).toBe(true);
+  fireEvent.click(boxes()[0]);
+  expect(boxes().every((box) => !box.disabled)).toBe(true);
+  expect(screen.queryByText(/The rail shows/)).toBeNull();
+});
+
+it("finds a saved search without typing its accents", () => {
+  localStorage.setItem(
+    searchStorageKey(actor.id),
+    JSON.stringify(
+      ["Résumés", "Travel", "Recipes", "Garden", "Books"].map((name) => ({
+        id: name,
+        name,
+        query: "/search?q=" + name.length,
+        pinned: false,
+      })),
+    ),
+  );
+  wrap(<SavedSearches search="" />);
+  fireEvent.change(screen.getByRole("searchbox", { hidden: true }), {
+    target: { value: "resume" },
+  });
+  expect(
+    screen
+      .getAllByRole("link", { hidden: true })
+      .map((link) => link.textContent),
+  ).toEqual(["Résumés"]);
 });

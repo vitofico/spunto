@@ -248,27 +248,18 @@ async def test_each_call_rechecks_scope_and_revocation(server, endpoint):
 
 async def test_retries_dedupe_and_additive_tools_preserve_notes(server, endpoint):
     _, token = await pat(server)
-    _, first = await call(
-        endpoint,
-        token,
-        "create_note",
-        {
-            "body": "Keep these words",
-            "labels": ["work/project"],
-            "request_id": "request-1234",
-            "source_url": "https://example.test/source",
-        },
-    )
-    _, retry = await call(
-        endpoint,
-        token,
-        "create_note",
-        {
-            "body": "A retried request keeps the first answer",
-            "request_id": "request-1234",
-        },
-    )
+    request = {
+        "body": "Keep these words",
+        "labels": ["work/project"],
+        "request_id": "request-1234",
+        "source_url": "https://example.test/source",
+    }
+    _, first = await call(endpoint, token, "create_note", request)
+    _, retry = await call(endpoint, token, "create_note", request)
     assert retry == first
+    # Answering with the first note would hide that these words were never saved.
+    refused, _ = await call(endpoint, token, "create_note", {**request, "body": "Other words"})
+    assert refused["isError"] is True
     assert first["url"].endswith("/n/" + first["id"])
     _, duplicate = await call(
         endpoint, token, "create_note", {"body": "Keep these words\n#work/project"}
@@ -464,6 +455,11 @@ async def test_invalid_and_unexpected_errors_do_not_leak_payloads(
         result, _ = await call(endpoint, token, "create_note", args)
         assert result["isError"] is True
     sentinel = "private-note-text-and-provider-key-sentinel"
+    result, error = await call(
+        endpoint, token, "search_notes", {"query": "x", "limit": 500, "from": sentinel}
+    )
+    assert result["isError"] and "limit: " in error and "less than or equal to 25" in error
+    assert "from: " in error and sentinel not in error
 
     async def failed_search(self, **kwargs):
         raise RuntimeError(sentinel)
@@ -472,7 +468,12 @@ async def test_invalid_and_unexpected_errors_do_not_leak_payloads(
     result, error = await call(endpoint, token, "search_notes", {"query": sentinel})
     assert result["isError"] is True and sentinel not in error
     assert sentinel not in caplog.text and token not in caplog.text
-    assert "mcp_tool_failed" in caplog.text
+    assert "mcp_tool_failed tool=search_notes" in caplog.text
+    assert "error=RuntimeError sqlstate=-" in caplog.text
+    monkeypatch.setattr(Notes, "list", failed_search)
+    response = await rpc(endpoint, token, "resources/list")
+    assert "error" in response.json() and sentinel not in response.text + caplog.text
+    assert "mcp_resource_failed operation=list error=RuntimeError sqlstate=-" in caplog.text
 
 
 async def test_resource_pages_include_all_pinned_notes_with_bounded_answers(server, endpoint):

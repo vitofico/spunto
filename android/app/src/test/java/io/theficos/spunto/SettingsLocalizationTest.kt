@@ -11,10 +11,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.Locale
 
-internal fun settingsTestResources(tag:String="en"):Resources {
+internal fun settingsTestResources(tag:String="en"):Resources=settingsTestContext(tag).resources
+internal fun settingsTestContext(tag:String="en"):android.content.Context {
  val context=ApplicationProvider.getApplicationContext<android.app.Application>()
  val config=Configuration(context.resources.configuration).apply {setLocale(Locale.forLanguageTag(tag))}
- return context.createConfigurationContext(config).resources
+ return context.createConfigurationContext(config)
 }
 
 @RunWith(RobolectricTestRunner::class)

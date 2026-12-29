@@ -54,7 +54,7 @@ async def test_policy_caches_by_account_and_expires_to_operator_defaults():
 
 @pytest.mark.parametrize("malformed", ["account", "expiry", "bool", "missing", "large", "redirect"])
 @pytest.mark.anyio
-async def test_policy_malformed_snapshots_fall_back_without_following_redirects(malformed):
+async def test_policy_malformed_snapshots_fall_back_without_following_redirects(malformed, caplog):
     now = 1_790_000_000
     fallback = dict.fromkeys(ACTIONS, 1)
     data = {
@@ -92,6 +92,33 @@ async def test_policy_malformed_snapshots_fall_back_without_following_redirects(
         )
         assert await policy.limits("alice") == fallback
         assert len(calls) == 1
+        await policy.limits("bob")
+        # An outage gives one line a minute, and never names the account.
+        reason = {"large": "too_large", "redirect": "http_status"}.get(malformed, "invalid")
+        status = "302" if malformed == "redirect" else "-"
+        assert [r.getMessage() for r in caplog.records if r.name == "spunto.ai"] == [
+            f"code=allowance_policy_failed reason={reason} status={status}"
+        ]
+        now += 61
+        await policy.limits("carol")
+        assert len([r for r in caplog.records if r.name == "spunto.ai"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [(httpx.ReadTimeout, "timeout"), (httpx.ConnectError, "unreachable")],
+)
+@pytest.mark.anyio
+async def test_policy_outage_reason_is_logged(failure, reason, caplog):
+    def upstream(request):
+        raise failure("private upstream detail")
+
+    fallback = dict.fromkeys(ACTIONS, 1)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
+        policy = HTTPPolicy("http://policy:8090/v1/accounts", "synthetic", fallback, client=client)
+        assert await policy.limits("alice") == fallback
+    assert f"reason={reason}" in caplog.text
+    assert "private upstream detail" not in caplog.text
 
 
 def test_policy_configuration_is_optional_hosted_and_requires_paired_secret(env):

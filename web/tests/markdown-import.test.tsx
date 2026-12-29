@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -14,7 +15,22 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
+/** Serves the import state, and the given response for an upload. */
+function serve(
+  state: () => string | null,
+  body: unknown = {},
+  init: ResponseInit = {},
+) {
+  const uploads = vi.fn();
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (url.endsWith("/job")) return Response.json({ state: state() });
+    uploads(url, options);
+    return Response.json(body, init);
+  });
+  return uploads;
+}
 function mount() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -25,29 +41,27 @@ function mount() {
     </QueryClientProvider>,
   );
 }
-it("requires an uploaded preview before queueing and shows the finished vocabulary report", async () => {
-  const fetch = vi.fn().mockResolvedValue(
-    new Response(
-      JSON.stringify({
-        archive_id: "synthetic-preview",
-        report: {
-          notes: 2,
-          attachments: 1,
-          attachment_bytes: 24,
-          missing_links: 1,
-        },
-      }),
-      { status: 200, headers: { "Content-Type": "application/json" } },
-    ),
-  );
-  vi.stubGlobal("fetch", fetch);
+it("requires an uploaded preview before queueing and follows the import to its report", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  let state: string | null = null;
+  const uploads = serve(() => state, {
+    archive_id: "synthetic-preview",
+    report: {
+      notes: 2,
+      attachments: 1,
+      attachment_bytes: 24,
+      missing_links: 1,
+    },
+  });
   const route = vi
     .spyOn(api, "pluginRoute")
-    .mockResolvedValueOnce([{ type: "text", text: "Import queued." }])
-    .mockResolvedValueOnce([
-      { type: "text", text: "Created 2 notes; skipped 0 owner edits." },
-    ]);
-  mount();
+    .mockImplementation(async (_plugin, path) => {
+      if (path === "import") state = "queued";
+      return [
+        { type: "text", text: "Created 2 notes; skipped 0 owner edits." },
+      ];
+    });
+  const view = mount();
   expect(
     screen.queryByRole("button", { name: "Import these notes" }),
   ).toBeNull();
@@ -63,39 +77,59 @@ it("requires an uploaded preview before queueing and shows the finished vocabula
   });
   expect(screen.getByText("2 notes and 1 attachment (24 bytes).")).toBeTruthy();
   expect(screen.getByText(/^1 local link could not be found\./)).toBeTruthy();
-  expect(fetch.mock.calls[0][0]).toBe("/api/v1/plugins/markdown-import/upload");
-  expect(fetch.mock.calls[0][1].body).toBeInstanceOf(FormData);
+  expect(uploads.mock.calls[0][0]).toBe(
+    "/api/v1/plugins/markdown-import/upload",
+  );
+  expect(uploads.mock.calls[0][1].body).toBeInstanceOf(FormData);
+  expect(route).not.toHaveBeenCalled();
   fireEvent.click(submit);
-  await screen.findByText("Import queued.");
-  // The server's line says it once; the page adds no second queued message.
-  expect(screen.queryByText(/runs in the background/)).toBeNull();
+  await screen.findByText(/^Importing your notes/);
   expect(route).toHaveBeenCalledWith("markdown-import", "import", "POST", {
     archive_id: "synthetic-preview",
   });
   expect((submit as HTMLButtonElement).disabled).toBe(true);
-  fireEvent.click(
-    screen.getByRole("button", { name: "Refresh import report" }),
-  );
+  state = "running";
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  expect(screen.getByText(/^Importing your notes/)).toBeTruthy();
+  expect(route).toHaveBeenCalledTimes(1);
+  state = "done";
+  await act(() => vi.advanceTimersByTimeAsync(3000));
   await screen.findByText("Created 2 notes; skipped 0 owner edits.");
+  expect(screen.queryByText(/^Importing your notes/)).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(9000));
+  expect(route).toHaveBeenCalledTimes(2);
+  // Opening the page again shows the same result without a new upload.
+  view.unmount();
+  mount();
+  await screen.findByText("Last import");
+  expect(
+    screen.getByText("Created 2 notes; skipped 0 owner edits."),
+  ).toBeTruthy();
+});
+it("says when an import gave up, and nothing before the first one", async () => {
+  const route = vi.spyOn(api, "pluginRoute");
+  serve(() => null);
+  const view = mount();
+  await act(async () => {});
+  expect(screen.queryByText("Last import")).toBeNull();
+  view.unmount();
+  serve(() => "failed");
+  mount();
+  expect((await screen.findByRole("alert")).textContent).toMatch(
+    /^The import stopped before it finished/,
+  );
+  expect(route).not.toHaveBeenCalled();
 });
 it("leaves out the attachment size when there is nothing to count", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          archive_id: "synthetic-preview",
-          report: {
-            notes: 2,
-            attachments: 0,
-            attachment_bytes: 0,
-            missing_links: 0,
-          },
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    ),
-  );
+  serve(() => null, {
+    archive_id: "synthetic-preview",
+    report: {
+      notes: 2,
+      attachments: 0,
+      attachment_bytes: 0,
+      missing_links: 0,
+    },
+  });
   mount();
   fireEvent.change(screen.getByLabelText("Choose a Markdown ZIP"), {
     target: { files: [new File(["synthetic zip"], "vault.zip")] },
@@ -103,20 +137,16 @@ it("leaves out the attachment size when there is nothing to count", async () => 
   expect(await screen.findByText("2 notes and 0 attachments.")).toBeTruthy();
 });
 it("surfaces upload errors without enabling an import", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          code: "validation_failed",
-          detail: "Choose a valid ZIP.",
-        }),
-        {
-          status: 422,
-          headers: { "Content-Type": "application/problem+json" },
-        },
-      ),
-    ),
+  serve(
+    () => null,
+    {
+      code: "validation_failed",
+      detail: "Choose a valid ZIP.",
+    },
+    {
+      status: 422,
+      headers: { "Content-Type": "application/problem+json" },
+    },
   );
   mount();
   fireEvent.change(screen.getByLabelText("Choose a Markdown ZIP"), {
@@ -131,28 +161,22 @@ it("surfaces upload errors without enabling an import", async () => {
 });
 
 it("offers source-specific import instructions and previews Evernote omissions", async () => {
-  const fetch = vi.fn().mockResolvedValue(
-    new Response(
-      JSON.stringify({
-        archive_id: "synthetic-enex",
-        report: {
-          notes: 1,
-          attachments: 0,
-          attachment_bytes: 0,
-          missing_links: 0,
-          unsupported_items: 1,
-          planned: {
-            created: 1,
-            updated: 0,
-            unchanged: 0,
-            skipped_owner_edits: 0,
-          },
-        },
-      }),
-      { status: 200, headers: { "Content-Type": "application/json" } },
-    ),
-  );
-  vi.stubGlobal("fetch", fetch);
+  const uploads = serve(() => null, {
+    archive_id: "synthetic-enex",
+    report: {
+      notes: 1,
+      attachments: 0,
+      attachment_bytes: 0,
+      missing_links: 0,
+      unsupported_items: 1,
+      planned: {
+        created: 1,
+        updated: 0,
+        unchanged: 0,
+        skipped_owner_edits: 0,
+      },
+    },
+  });
   mount();
   fireEvent.change(screen.getByLabelText("Source format"), {
     target: { value: "evernote" },
@@ -165,7 +189,7 @@ it("offers source-specific import instructions and previews Evernote omissions",
   });
   await screen.findByText("Skipped unsupported items: 1.");
   expect(screen.getByText(/^New: 1/)).toBeTruthy();
-  expect(fetch.mock.calls[0][0]).toBe(
+  expect(uploads.mock.calls[0][0]).toBe(
     "/api/v1/plugins/markdown-import/upload?source_format=evernote",
   );
 });

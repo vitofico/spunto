@@ -1,6 +1,7 @@
 import asyncio
 import gzip
 import logging
+import socket
 import ssl
 
 import httpcore
@@ -657,3 +658,58 @@ async def test_pinned_stream_rechecks_async_source_after_connect_before_write(mo
     assert checks == [False, True]
     assert backend.connections and not backend.stream.writes
     assert backend.stream.closed
+
+
+@pytest.mark.parametrize(("addresses", "budgets"), [(2, [3, 10]), (4, [2.5, 3, 3, 10]), (1, [10])])
+async def test_silent_address_leaves_time_for_the_next(monkeypatch, addresses, budgets):
+    given = []
+
+    class Backend(WireBackend):
+        async def connect_tcp(self, host, port, **kwargs):
+            given.append(kwargs["timeout"])
+            if len(given) < addresses:
+                raise httpcore.ConnectTimeout
+            return await super().connect_tcp(host, port)
+
+    backend = Backend()
+    monkeypatch.setattr(network.httpcore, "AnyIOBackend", lambda: backend)
+
+    async def resolve(host, port):
+        return [f"93.184.216.{34 + index}" for index in range(addresses)]
+
+    response = await guarded_fetch(
+        "https://public.test/", permissions=["net.fetch"], check=lambda: None, resolver=resolve
+    )
+    assert response.json() == {} and given == budgets
+
+
+async def test_own_name_unknown_to_the_server_does_not_stop_requests(caplog):
+    network._own_host_unresolved.cache_clear()
+
+    async def resolve(host, port):
+        if host == "spunto.test":
+            raise socket.gaierror(socket.EAI_NONAME, "synthetic")
+        return [PUBLIC] if host == "public.test" else ["10.0.0.1"]
+
+    fixture = Fixture([httpx.Response(200, json={"ok": True}) for _ in range(2)])
+    for _ in range(2):
+        response = await fixture.fetch(own_hosts=["spunto.test"], resolver=resolve)
+        assert response.json() == {"ok": True}
+    for url, code in (
+        ("https://spunto.test/", "fetch_host_blocked"),
+        ("https://private.test/", "fetch_address_blocked"),
+    ):
+        with pytest.raises(FetchError, match=code):
+            await fixture.fetch(url, own_hosts=["spunto.test"], resolver=resolve)
+    assert len(fixture.requests) == 2
+    assert caplog.text.count("code=own_host_unresolved") == 1 and "spunto.test" not in caplog.text
+
+
+async def test_unknown_destination_name_is_a_dns_failure():
+    async def resolve(host, port):
+        raise socket.gaierror(socket.EAI_NONAME, "synthetic")
+
+    fixture = Fixture()
+    with pytest.raises(FetchError, match="fetch_dns_failed"):
+        await fixture.fetch(resolver=resolve)
+    assert not fixture.requests

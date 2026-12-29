@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { api } from "../lib/api";
+import { useWorkspaceRole } from "../lib/query";
 import { useToast } from "../components/core/Toast";
 import { useConfirm } from "../components/core/ConfirmDialog";
 import styles from "./Feature.module.css";
@@ -23,7 +24,12 @@ export function Data() {
     queryFn: api.catalog,
     select: (data) => localizeCatalog(data),
   });
-  const status = useQuery({ queryKey: ["status"], queryFn: api.status });
+  const owner = useWorkspaceRole() === "owner";
+  const status = useQuery({
+    queryKey: ["status"],
+    queryFn: api.status,
+    enabled: owner,
+  });
   const client = useQueryClient();
   const toast = useToast();
   const [confirm, dialog] = useConfirm();
@@ -36,7 +42,7 @@ export function Data() {
   const importer = catalog.data?.plugins.find(
     (plugin) => plugin.id === "markdown-import",
   );
-  const count = status.data?.database?.trashed_notes ?? 0;
+  const count = status.data?.database?.trashed_notes;
   const deletion = useMutation({
     mutationFn: (revision: string) => api.emptyTrash(revision),
     onSuccess: () => {
@@ -85,7 +91,9 @@ export function Data() {
       </div>
       {download.progress}
       <h2 id="import-notes">{t("markdownimport.import_markdown")}</h2>
-      {importer?.state === "enabled" ? (
+      {!owner ? (
+        <p className="muted">{t("settings.owner_manages")}</p>
+      ) : importer?.state === "enabled" ? (
         <MarkdownImport />
       ) : importer && importer.state !== "removed" ? (
         <>
@@ -109,16 +117,26 @@ export function Data() {
             </button>
           )}
         </>
+      ) : catalog.isPending ? (
+        <p className="muted">{t("settingsplugins.loading_plugins")}</p>
+      ) : !catalog.data ? (
+        <ErrorLine error={catalog.error} onRetry={catalog.refetch} />
       ) : (
         <p className="muted">
           {t("settingsdata.markdown_import_is_not_available_on_this_server")}
         </p>
       )}
       <h2>{t("app.trash")}</h2>
-      <p className="muted">{t("settingsdata.trash_count", { count })}</p>
+      {owner && (count !== undefined || status.isPending) && (
+        <p className="muted">
+          {count === undefined
+            ? t("settingsstatus.loading_status")
+            : t("settingsdata.trash_count", { count })}
+        </p>
+      )}
       <div className={styles.row}>
         <Link href="/trash">{t("settingsdata.open_trash")}</Link>
-        {count > 0 && (
+        {owner && !!count && (
           <button
             className="danger"
             disabled={deletion.isPending}
@@ -157,7 +175,8 @@ export function Data() {
           </button>
         )}
       </div>
-      <ErrorLine error={status.error ?? deletion.error} />
+      <ErrorLine error={status.error} onRetry={status.refetch} />
+      <ErrorLine error={deletion.error} />
       {dialog}
       {enable && importer && pluginCanEnable(importer) && (
         <PermissionDialog

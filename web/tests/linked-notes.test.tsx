@@ -67,6 +67,18 @@ it("summarises a note by its title, or by its opening words when it has none", (
     excerpt: "",
   });
 });
+it("leaves Markdown marks and a repeated, formatted title out of the excerpt", () => {
+  expect(
+    noteSummary({
+      title: "Trip to Rome",
+      body: "# **Trip** to Rome\n1. Book `hotel` and ~~train~~ **now**",
+    }).excerpt,
+  ).toBe("Book hotel and train now");
+  expect(
+    noteSummary({ title: "Sums", body: "Sums\n\n2 * 3 * 4 in snake_case_name" })
+      .excerpt,
+  ).toBe("2 * 3 * 4 in snake_case_name");
+});
 it("draws a note link as a chip with the target's current name", () => {
   const html = `<p>See <a href="/n/${id(1)}">Old name</a> and <a href="https://example.org">site</a></p>`;
   const view = render(

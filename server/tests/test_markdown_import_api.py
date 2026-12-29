@@ -230,3 +230,79 @@ async def test_per_file_preview_download_matches_reviewed_report(owner):
     assert response.status_code == 200
     assert response.json() == preview["report"]
     assert "attachment;" in response.headers["content-disposition"]
+
+
+async def test_import_state_follows_the_job_and_previews_leave_the_last_report(owner):
+    base = "/api/v1/plugins/markdown-import/"
+
+    async def state():
+        response = await owner.client.get(base + "job")
+        assert response.status_code == 200, response.text
+        return response.json()["state"]
+
+    async def report():
+        return (await owner.client.get(base + "report")).json()[0]["text"]
+
+    async def confirm():
+        preview = (await upload(owner)).json()
+        response = await owner.client.post(
+            base + "import", json={"archive_id": preview["archive_id"]}, headers=ORIGIN
+        )
+        assert response.status_code == 200, response.text
+        return preview["archive_id"]
+
+    async def settled():
+        for _ in range(200):
+            if (current := await state()) not in {"queued", "running"}:
+                return current
+            await asyncio.sleep(0.02)
+
+    assert (await upload(owner)).status_code == 200
+    assert await state() is None
+    assert "Created" not in await report()
+    await confirm()
+    assert await settled() == "done"
+    imported = await report()
+    assert "Created 2" in imported
+    assert (await upload(owner)).status_code == 200
+    assert await report() == imported and await state() == "done"
+
+    host = owner.services.host
+    original = host.plugins["markdown-import"].handlers["job"]["import"]
+
+    async def broken(ctx, archive_id):
+        raise ValueError("synthetic failure")
+
+    host.plugins["markdown-import"].handlers["job"]["import"] = broken
+    try:
+        await confirm()
+        assert await settled() == "failed"
+    finally:
+        host.plugins["markdown-import"].handlers["job"]["import"] = original
+    assert await report() == imported
+    # Another import can start after a failed one, and the state follows it.
+    await confirm()
+    assert await settled() == "done"
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        (b"---\ncreated: someday\n---\nText", "La nota ha una data non valida."),
+        (b"\xff", "Le note Markdown devono usare UTF-8."),
+        (b"[out](../../secret.txt)", "Un link della nota esce dalla cartella importata."),
+    ],
+)
+async def test_one_bad_note_is_named_with_its_reason(owner, body, reason):
+    data = io.BytesIO()
+    folder = "f" * 130
+    with zipfile.ZipFile(data, "w") as zip_file:
+        zip_file.writestr("first.md", "Synthetic first")
+        zip_file.writestr(f"{folder}/bad.md", body)
+        zip_file.writestr("last.md", "Synthetic last")
+    response = await upload(owner, data.getvalue(), {**ORIGIN, "Accept-Language": "it"})
+    assert response.status_code == 422
+    problem = response.json()
+    assert problem["code"] == "import_note_invalid"
+    name, _, detail = problem["detail"].partition(": ")
+    assert len(name) == 120 and name.endswith("f/bad.md") and detail == reason

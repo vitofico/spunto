@@ -26,6 +26,9 @@ from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 class OIDCError(Exception):
     """An authentication attempt failed; the message contains no provider secrets."""
 
+    # Why a known attempt was started, so people return to the page they came from.
+    purpose: str | None = None
+
 
 @dataclass(frozen=True)
 class OIDCSettings:
@@ -176,6 +179,15 @@ class OIDCClient:
         if not state or len(state) > 512:
             raise OIDCError("The sign-in attempt is invalid or expired.")
         transaction = await self._transactions.take(_digest(state))
+        try:
+            return await self._verify(transaction, code, browser_binding)
+        except OIDCError as exc:
+            exc.purpose = transaction.purpose if transaction else None
+            raise
+
+    async def _verify(
+        self, transaction: OIDCTransaction | None, code: str, browser_binding: str
+    ) -> OIDCIdentity:
         if (
             transaction is None
             or transaction.expires_at <= self._clock()
@@ -305,7 +317,9 @@ class OIDCClient:
                 audience=self.settings.client_id,
                 issuer=self.settings.issuer,
                 options={"require": ["iss", "sub", "aud", "exp", "iat", "nonce"]},
-                leeway=0,
+                # A home server's clock may differ a little. The nonce and the single-use,
+                # five-minute transaction still stop a replay.
+                leeway=60,
             )
             subject = claims["sub"]
             if not isinstance(subject, str) or not subject or len(subject) > 255:
@@ -328,13 +342,14 @@ class OIDCClient:
         except (jwt.PyJWTError, ValueError, TypeError, KeyError, OverflowError) as exc:
             raise OIDCError("The identity provider ID token is invalid.") from exc
         email = claims.get("email")
-        name = claims.get("name")
+        names = (claims.get("name"), claims.get("preferred_username"))
+        name = next((n for n in names if isinstance(n, str) and n.strip()), None)
         return OIDCIdentity(
             self.settings.issuer,
             subject,
             email if isinstance(email, str) else None,
             claims.get("email_verified") is True,
-            name if isinstance(name, str) else None,
+            name,
             claims.get("auth_time"),
         )
 

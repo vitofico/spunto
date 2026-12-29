@@ -676,3 +676,68 @@ async def test_capture_review_api_rejects_stale_item_before_mutating_checkpoint(
     )
     assert (await context.storage.kv.get("capture_review"))["decision"] == "skip"
     assert await context.storage.kv.get("checkpoint") is None
+
+
+async def next_poll(host, clock, plugin_id):
+    async with host.store.read() as conn:
+        rows = await conn.execute_fetchall(
+            "SELECT run_after FROM job WHERE plugin_id=? AND kind='job:poll' AND status='queued'",
+            (plugin_id,),
+        )
+    return rows[0][0] - clock()
+
+
+async def test_refused_mailbox_login_is_tried_less_and_less(inbound, monkeypatch):
+    import spunto.net.imap
+
+    host, clock = inbound
+    failure = MailboxError("imap_auth_failed")
+
+    async def read(url, **kwargs):
+        if failure:
+            raise failure
+        return {"uidvalidity": 1, "messages": []}
+
+    monkeypatch.setattr(spunto.net.imap, "guarded_read", read)
+
+    async def delay():
+        await email_in.poll(Ctx(host, "email-in", unattended=True))
+        return await next_poll(host, clock, "email-in")
+
+    assert [await delay() // 60_000 for _ in range(8)] == [5, 10, 20, 40, 80, 160, 320, 360]
+    assert host.states["email-in"]["last_error"] == "imap_auth_failed"
+    failure = MailboxError("imap_timeout")
+    assert await delay() == 60_000
+    failure = None
+    assert await delay() == 60_000
+    failure = MailboxError("imap_auth_failed")
+    assert [await delay() // 60_000 for _ in range(2)] == [5, 10]
+    # A restart, a new environment and changed settings all enable the plugin again.
+    await email_in.start(Ctx(host, "email-in", unattended=True))
+    assert await next_poll(host, clock, "email-in") == 0
+    assert await delay() == 300_000
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "code", "delay"),
+    [
+        (401, b'{"ok":false}', "telegram_token_rejected", 3_600_000),
+        (404, b"Not JSON", "telegram_token_rejected", 3_600_000),
+        (409, b'{"ok":false}', "telegram_other_receiver", 3_600_000),
+        (429, b'{"parameters":{"retry_after":600}}', "telegram_poll_failed", 600_000),
+        (429, b'{"parameters":{"retry_after":5}}', "telegram_poll_failed", 60_000),
+        (429, b'{"parameters":{"retry_after":999999}}', "telegram_poll_failed", 86_400_000),
+        (429, b"Not JSON", "telegram_poll_failed", 60_000),
+        (502, b"Not JSON", "telegram_poll_failed", 60_000),
+    ],
+)
+async def test_telegram_refusals_name_their_cause_and_wait(inbound, status, body, code, delay):
+    host, clock = inbound
+
+    async def fetch(ctx, url, **kwargs):
+        return FetchResponse(status, httpx.Headers(), body)
+
+    host.fetcher = fetch
+    await telegram.poll(Ctx(host, "telegram", unattended=True))
+    assert host.states["telegram"]["last_error"] == code
+    assert await next_poll(host, clock, "telegram") == delay

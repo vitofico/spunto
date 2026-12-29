@@ -2,10 +2,13 @@ package io.theficos.spunto.plugins.quickcapture
 
 import android.app.Application
 import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
+import android.service.quicksettings.Tile
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -14,6 +17,7 @@ import java.util.Locale
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -91,6 +95,27 @@ class CaptureWidgetTest {
   assertEquals("Scrivi una nota",widget.text(R.id.capture_label))
   assertEquals("Detta una nota",widget.child(R.id.capture_mic).contentDescription)
   assertEquals(italian.getString(R.string.capture_disabled),widget.text(R.id.capture_off))
+ }
+
+ // Android 9 asks with a broadcast, which makes the request visible here.
+ @Test @Config(sdk=[28]) fun languageChangeAsksEveryEnabledTileForItsNewName() {
+  fun asked():List<String?> {
+   shadowOf(app).clearBroadcastIntents()
+   CaptureWidgetReceiver().onReceive(app,Intent(Intent.ACTION_LOCALE_CHANGED))
+   return shadowOf(app).broadcastIntents.filter { it.action=="android.service.quicksettings.action.REQUEST_LISTENING" }
+    .map { it.getParcelableExtra<ComponentName>(Intent.EXTRA_COMPONENT_NAME)?.className }
+  }
+  assertEquals(listOf(NewNoteTile::class.java.name,DictateTile::class.java.name),asked())
+  CaptureSurfaces.apply(app,quick=true,dictation=false)
+  assertEquals(listOf(NewNoteTile::class.java.name),asked())
+ }
+
+ @Test fun tilesAreActionsAndNeverLookSwitchedOn() {
+  fun state(type:Class<out NewNoteTile>)=Robolectric.setupService(type).run { onStartListening();qsTile.state }
+  assertEquals(Tile.STATE_INACTIVE,state(NewNoteTile::class.java))
+  assertEquals(Tile.STATE_UNAVAILABLE,state(DictateTile::class.java))
+  prefs.edit().putBoolean("dictation",true).apply()
+  assertEquals(Tile.STATE_INACTIVE,state(DictateTile::class.java))
  }
 
  @Test fun appliesPublishedTheme() {

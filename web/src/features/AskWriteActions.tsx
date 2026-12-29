@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { invalidateContentFor } from "../lib/query";
 import { t, useLanguage } from "../lib/i18n";
-import { VocabularyOutput, NoteReference } from "./Vocabulary";
+import { recoverFocus } from "./focus";
+import { VocabularyOutput, NoteReference, NoteTab } from "./Vocabulary";
 import { outputText } from "./vocabularyData";
 import styles from "./AskConversation.module.css";
 import {
@@ -33,6 +33,15 @@ export function AskWriteActions({
   const [pending, setPending] = useState(false);
   const [cancelled, setCancelled] = useState(false);
   const [error, setError] = useState("");
+  const card = useRef<HTMLElement>(null);
+  const status = useRef<HTMLParagraphElement>(null);
+  const stage = cancelled ? "cancelled" : action.args.stage;
+  const shown = useRef(stage);
+  useEffect(() => {
+    if (shown.current === stage) return;
+    shown.current = stage;
+    recoverFocus(status.current, card.current);
+  }, [stage]);
   const alive = useRef(true);
   const running = useRef(false);
   useEffect(() => {
@@ -95,7 +104,7 @@ export function AskWriteActions({
         <div className={styles.related}>
           <h4>{t("ask.related_notes")}</h4>
           {askSources(preview).map((source) => (
-            <NoteReference key={source.id} {...source} />
+            <NoteReference key={source.id} {...source} keepConversation />
           ))}
         </div>
       )}
@@ -103,6 +112,7 @@ export function AskWriteActions({
   );
   return (
     <section
+      ref={card}
       className={styles.write}
       aria-label={t(creation ? "ask.review_new" : "ask.review_edit")}
       aria-busy={pending}
@@ -126,16 +136,18 @@ export function AskWriteActions({
         </details>
       )}
       {cancelled ? (
-        <p role="status">{t("ask.action_cancelled")}</p>
+        <p role="status" ref={status} tabIndex={-1}>
+          {t("ask.action_cancelled")}
+        </p>
       ) : action.args.stage === "done" ? (
-        <p role="status">
+        <p role="status" ref={status} tabIndex={-1}>
           {t(creation ? "ask.creation_undone" : "ask.edit_undone")}
         </p>
       ) : (
         <>
           {action.args.stage === "undo" && (
             <div className={styles.saved}>
-              <p role="status">
+              <p role="status" ref={status} tabIndex={-1}>
                 {t(creation ? "ask.note_created" : "ask.change_saved")}
               </p>
               <p className={styles.help}>
@@ -176,12 +188,9 @@ export function AskWriteActions({
             )}
             {action.args.stage === "undo" &&
               askSources(result).map((source) => (
-                <Link
-                  key={source.id}
-                  href={`/n/${encodeURIComponent(source.id)}`}
-                >
+                <NoteTab key={source.id} id={source.id}>
                   {t("slots.open_note")}
-                </Link>
+                </NoteTab>
               ))}
           </div>
         </>

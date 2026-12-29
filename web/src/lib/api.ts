@@ -175,6 +175,8 @@ export interface RequestOptions {
   body?: unknown;
   headers?: HeadersInit;
   signal?: AbortSignal;
+  /** Milliseconds before a connection that stays silent counts as unreachable. */
+  timeout?: number;
   workspace?: boolean;
   identity?: boolean;
   responseType?: "blob";
@@ -196,6 +198,10 @@ export async function request<T = unknown>(
   )
     throw new ApiError(422, "validation_failed");
   const generation = requestGeneration();
+  const signals = [
+    options.signal,
+    options.timeout && AbortSignal.timeout(options.timeout),
+  ].filter((signal) => !!signal);
   try {
     const headers =
       options.workspace === false
@@ -223,7 +229,7 @@ export async function request<T = unknown>(
       credentials: "same-origin",
       cache: "no-store",
       headers,
-      signal: options.signal,
+      signal: signals.length > 1 ? AbortSignal.any(signals) : signals[0],
       body:
         options.body === undefined
           ? undefined
@@ -250,6 +256,12 @@ export async function request<T = unknown>(
   }
 }
 const segment = encodeURIComponent;
+/** A save repeats safely with its key, so a hung connection must not hold it for ever. */
+const SAVE_TIMEOUT = 30000;
+/** The server answers a change poll within 25 seconds. */
+const FEED_TIMEOUT = 40000;
+/** The most suggestions one Review request returns; a full answer may leave more waiting. */
+export const REVIEW_LIMIT = 500;
 export const api = {
   request,
   meta: () => request<Meta>("/api/v1/meta"),
@@ -397,6 +409,11 @@ export const api = {
     request<SharedNote>(
       `/api/v1/shared-notes/${segment(id)}${workspaceId ? `?${new URLSearchParams({ workspace_id: workspaceId })}` : ""}`,
     ),
+  leaveSharedNote: (id: string, workspaceId: string) =>
+    request<void>(
+      `/api/v1/shared-notes/${segment(id)}?${new URLSearchParams({ workspace_id: workspaceId })}`,
+      { method: "DELETE" },
+    ),
   updateSharedNote: (
     id: string,
     body: string,
@@ -472,6 +489,7 @@ export const api = {
           source: { kind: "web" },
           decision_journal,
         },
+        signal: AbortSignal.timeout(SAVE_TIMEOUT),
       }),
     ),
   updateNote: (id: string, body: string, version: number, key?: string) =>
@@ -480,6 +498,7 @@ export const api = {
         params: { path: { id }, header: { "if-match": `"${version}"` } },
         headers: key ? { "Idempotency-Key": key } : undefined,
         body: { body },
+        signal: AbortSignal.timeout(SAVE_TIMEOUT),
       }),
     ),
   adoptNote: (id: string, version: number) =>
@@ -553,7 +572,10 @@ export const api = {
   saveAIModels: (body: { revision: string; selections: AIModelSelections }) =>
     request<AIStatus>("/api/v1/ai/models", { method: "PUT", body }),
   checkAI: () =>
-    request<{ health: AIHealth[] }>("/api/v1/ai/check", { method: "POST" }),
+    request<{ health: AIHealth[]; refresh_error?: string }>(
+      "/api/v1/ai/check",
+      { method: "POST" },
+    ),
   reindexAI: () =>
     request<{ indexing: VectorStatus }>("/api/v1/ai/reindex", {
       method: "POST",
@@ -616,7 +638,7 @@ export const api = {
     request<Preferences>("/api/v1/settings", { method: "PUT", body }),
   suggestions: (scope: "note" | "review" = "review", noteId?: string) =>
     request<{ suggestions: Suggestion[] }>(
-      `/api/v1/suggestions?${new URLSearchParams({ scope, ...(noteId ? { note_id: noteId } : {}) })}`,
+      `/api/v1/suggestions?${new URLSearchParams({ scope, limit: String(REVIEW_LIMIT), ...(noteId ? { note_id: noteId } : {}) })}`,
     ),
   decideSuggestion: (
     id: string,
@@ -649,6 +671,10 @@ export const api = {
       body: { password },
     }),
   status: () => request<ServerStatus>("/api/v1/status"),
+  retryJobs: (id: string) =>
+    request<{ queued: number }>(`/api/v1/jobs/${segment(id)}/retry`, {
+      method: "POST",
+    }),
   exportNotes: async (signal?: AbortSignal, excludePrivate = false) => {
     const generation = requestGeneration();
     const response = await fetch(
@@ -671,7 +697,7 @@ export const api = {
   ) =>
     request<{ cursor: string; plugins_rev: number; changed: boolean }>(
       `/api/v1/changes/wait?${new URLSearchParams({ plugins_rev: String(plugins_rev), ...(cursor ? { cursor } : {}) })}`,
-      { signal },
+      { signal, timeout: FEED_TIMEOUT },
     ),
   uploadAttachment: async (file: File, signal?: AbortSignal) => {
     const generation = requestGeneration();

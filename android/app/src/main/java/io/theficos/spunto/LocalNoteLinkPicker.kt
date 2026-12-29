@@ -26,7 +26,8 @@ internal fun canonicalNoteLink(note:Note):String {
 @Composable internal fun LocalNoteLinkPicker(model:SpuntoViewModel,sourceId:String?,onClose:()->Unit,onPick:(Note)->Unit) {
  val context=LocalContext.current
  var query by remember {mutableStateOf("")}
- var notes by remember {mutableStateOf(emptyList<Note>())}
+ // Null until the first read finishes, so an unread list does not claim to be empty.
+ var notes by remember {mutableStateOf<List<Note>?>(null)}
  val changed by model.noteChanges.collectAsState()
  LaunchedEffect(query,changed) {
   delay(150)
@@ -37,14 +38,15 @@ internal fun canonicalNoteLink(note:Note):String {
   Column(Modifier.fillMaxWidth().fillMaxHeight(.85f).imePadding().navigationBarsPadding().padding(horizontal=SpuntoSpacing.s20)) {
    Text(context.getString(R.string.link_insert),style=MaterialTheme.typography.titleLarge)
    OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().padding(vertical=SpuntoSpacing.s8),label={Text(context.getString(R.string.core_search_notes))},singleLine=true)
+   val choices=notes?.filter {it.id!=sourceId}
    LazyColumn(Modifier.weight(1f)) {
-    items(notes.filter {it.id!=sourceId},key={it.id}) {note ->
+    items(choices.orEmpty(),key={it.id}) {note ->
      Column(Modifier.fillMaxWidth().heightIn(min=56.dp).clickable(role=Role.Button) {onPick(note)}.padding(vertical=SpuntoSpacing.s12)) {
-      Text(note.title.ifBlank {context.getString(R.string.core_untitled)},style=MaterialTheme.typography.bodyLarge,maxLines=2,overflow=TextOverflow.Ellipsis)
+      Text(context.displayTitle(note),style=MaterialTheme.typography.bodyLarge,maxLines=2,overflow=TextOverflow.Ellipsis)
       if(note.privateNote) Text(context.getString(R.string.core_private),style=MaterialTheme.typography.bodySmall)
      }
     }
-    if(notes.none {it.id!=sourceId}) item {Text(context.getString(R.string.link_none),Modifier.padding(vertical=SpuntoSpacing.s12))}
+    if(choices?.isEmpty()==true) item {Text(context.getString(R.string.link_none),Modifier.padding(vertical=SpuntoSpacing.s12))}
    }
    TextButton(onClick=onClose,modifier=Modifier.heightIn(min=48.dp)) {Text(context.getString(R.string.core_cancel))}
   }

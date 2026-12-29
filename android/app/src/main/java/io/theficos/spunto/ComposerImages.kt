@@ -113,10 +113,11 @@ internal suspend fun attachPickedImage(
         store.add(lease,mime,authorize={model.requireWorkspaceWrite()}) {open()}
         return
     }
-    val file=File(model.container.privateDirectory("pending-attachments"),java.util.UUID.randomUUID().toString())
+    val file=newPickedImageFile(model.container.privateDirectory("pending-attachments"))
     var queued=false
     try {
-        withContext(Dispatchers.IO) {open().use {copyPickedImage(it,file)}}
+        val limit=imageLimit(model.repository.dao.state())
+        withContext(Dispatchers.IO) {open().use {copyPickedImage(it,file,limit)}}
         model.requireWorkspaceWrite()
         if(lease.noteId!=id || !model.repository.ownsEditor(lease)) return
         val attachment=model.repository.queueImage(id,file.absolutePath,mime)

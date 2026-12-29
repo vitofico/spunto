@@ -55,12 +55,19 @@ class AppContainer(val context:Context) {
 /** The signed-out screen and device capture share local leases and recovery, even across activation. */
 internal class ReplicaStorage(private val context:Context,private val replicaId:String,private val databases:ReplicaDatabaseCache,private val scope:CoroutineScope,onChange:()->Unit) {
  val database by lazy {databases.get(replicaDatabaseName(replicaId))}
- val repository by lazy {NotesRepository(database,replicaId,onChange)}
- fun privateDirectory(name:String)=java.io.File(context.filesDir,if(replicaId=="legacy") name else "replicas/$replicaId/$name").apply {mkdirs()}
+ val repository by lazy {NotesRepository(database,replicaId,mediaDirectories(context,replicaId),onChange)}
+ fun privateDirectory(name:String)=replicaDirectory(context,replicaId,name)
  val draftImageStore by lazy {DraftImageStore(repository,privateDirectory("draft-images")).also {store -> scope.launch {store.recover()}}}
  val recordingDirectory by lazy {privateDirectory("recordings")}
  val recordings by lazy {RecordingRepository(repository,recordingDirectory)}
  val recordingRecovery by lazy {scope.async {recordings.recover()}}
+ init {
+  scope.launch {
+   deleteAbandonedTransfers(mediaDirectories(context,replicaId)+java.io.File(context.cacheDir,"recordings").listFiles().orEmpty())
+   // Not worth failing for: the next start tries again.
+   try {repository.deleteAbandonedImages(privateDirectory("pending-attachments"))} catch(_:android.database.SQLException) {}
+  }
+ }
 }
 
 class ReplicaContainer internal constructor(val context:Context,val replicaId:String,val generation:Long,val auth:AuthStore,internal val appLock:AppLock,val connected:MutableStateFlow<Boolean>,val scheduler:SyncScheduler,databases:ReplicaDatabaseCache,storage:ReplicaStorage?=null,internal val publishesPlugins:Boolean=true) {

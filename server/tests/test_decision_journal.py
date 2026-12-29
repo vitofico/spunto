@@ -11,6 +11,7 @@ from spunto.auth.tokens import Principal
 from spunto.core.notes import Notes
 from spunto.core.plugin_notes import PluginNotes
 from spunto.host import ContextError, Ctx, validate_output
+from spunto.host.language import use_language
 from spunto.host.storage import Records
 from spunto.jobs.maintenance import DAY_MS, prune
 
@@ -712,8 +713,6 @@ async def test_pagination_browse_reopen_and_disable_preserve_notes(journal):
         {"decision": " "},
         {"decision": "x" * 501},
         {"rationale": "\x00"},
-        {"review_on": "2026-02-30"},
-        {"review_on": "20261015"},
         {"private": 1},
         {"request_id": "not-a-uuid"},
     ],
@@ -724,6 +723,16 @@ async def test_validation_before_writing(journal, changes):
         await command(host, "record-decision", fields(**changes))
     assert not (await notes.list())["notes"]
     assert not await Ctx(host, PLUGIN).storage.records.list("decisions")
+
+
+@pytest.mark.parametrize("review_on", ["2026-02-30", "20261015", "31/12/2026"])
+async def test_wrong_review_date_names_the_format_before_writing(journal, review_on):
+    host, notes = journal
+    with use_language("it"), pytest.raises(Problem) as failure:
+        await command(host, "record-decision", fields(review_on=review_on))
+    assert (failure.value.status, failure.value.code) == (422, "review_date_invalid")
+    assert failure.value.detail == "Scrivi la data di revisione nel formato AAAA-MM-GG."
+    assert not (await notes.list())["notes"]
 
 
 async def test_rest_owner_auth_origin_and_commands(server):

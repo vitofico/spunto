@@ -158,7 +158,7 @@ export function DecisionNoteActions({
       ? decisionStatus(summary.text)
       : null;
   const original = isOriginalDecision(note);
-  if (!original && !status) return null;
+  if (!original && !status && !detail.isError) return null;
   return (
     <section
       className={styles.decisionTools}
@@ -166,6 +166,21 @@ export function DecisionNoteActions({
     >
       {status && <p className={styles.facts}>{status}</p>}
       <DecisionRationale note={note} />
+      {!status && detail.isError && (
+        <div className={styles.row}>
+          <span className="error" role="alert">
+            {t("decisions.actions_not_loaded")}
+          </span>
+          <button
+            type="button"
+            className="button"
+            disabled={detail.isFetching}
+            onClick={() => void detail.refetch()}
+          >
+            {t("app.try_again")}
+          </button>
+        </div>
+      )}
       <div className={styles.row}>
         {status && role === "owner" && (
           <>

@@ -38,7 +38,7 @@ import kotlinx.coroutines.delay
    conflict!=null -> StatusLine(resources.getString(R.string.settings_edited_on_two_devices_both_versions_are),resources.getString(R.string.settings_compare),warn=true) {nav.open("repairs")}
    review!=null -> StatusLine(resources.getQuantityString(R.plurals.settings_refused_notes,refused.size,refused.size),resources.getString(R.string.settings_review),warn=true) {nav.open("repairs")}
    auth!=null && !connected -> StatusLine(resources.getString(R.string.settings_offline_notes_stay_on_this_phone))
-   auth!=null && sync is SyncStatus.Waiting && pending==0 -> StatusLine(syncSummary(resources,sync,0,connected,null),resources.getString(R.string.settings_sync)) {model.synchronize()}
+   auth!=null && sync is SyncStatus.Waiting && pending==0 -> StatusLine(syncSummary(context,sync,0,connected,null),resources.getString(R.string.settings_sync)) {model.synchronize()}
    auth!=null && (backlog || sync is SyncStatus.Waiting) && pending>0 -> SyncStatusNotice(pending,sync is SyncStatus.Waiting) {model.synchronize()}
    auth?.serverUrl?.startsWith("http://")==true -> StatusLine(resources.getString(R.string.settings_not_encrypted_this_server_uses_plain_http))
   }

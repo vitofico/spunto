@@ -33,7 +33,9 @@ password changes always require the current password; wrong current passwords
 return 401 `wrong_password` without signing out this browser. First password setup
 on an SSO account requires fresh bound provider reauthentication through
 `/auth/oidc/start?reauth=local-password`, returning to
-`/settings/account?security=reauthenticated`. Successful password changes rotate
+`/settings/account?security=reauthenticated`. A failed sign-in returns to `/`, and a
+failed verification to the account page, with a fixed code in `sign_in`, such as
+`?sign_in=sso_failed`. Successful password changes rotate
 this cookie and revoke other browser sessions, while device/PAT credentials need
 separate revocation. Explicit SSO linking verifies the current local password,
 then fresh provider proof; it never matches or merges accounts by email.
@@ -62,10 +64,10 @@ Workspace APIs require a browser session. `X-Spunto-Workspace` selects a workspa
 |---|---|
 | `GET /workspaces` | `{workspaces: [{id, name, role, personal}], active_workspace_id}` |
 | `POST /workspaces` | `{name}` creates a shared workspace owned by the current account |
-| `GET /workspaces/{id}/members` | `{members: [{user_id, username, email, display_name, role}]}` for an authorized member |
+| `GET /workspaces/{id}/members` | `{members: [{user_id, username, email, display_name, role}]}` for an authorized member. `email` is null for an account with a username, here and in every share response |
 | `POST /workspaces/{id}/members` | Owner grants/changes exactly one `{username, role: "editor"\|"viewer"}`, `{email, role}` or `{user_id, role}` |
 | `PATCH /workspaces/{id}/members/{user_id}` | Owner changes an existing non-owner member to `{role: "editor"\|"viewer"}` |
-| `DELETE /workspaces/{id}/members/{user_id}` | Owner revokes a non-owner member |
+| `DELETE /workspaces/{id}/members/{user_id}` | Owner revokes a non-owner member; a non-owner member can remove their own membership |
 | `GET /notes/{id}/shares` | Owner reads `{shares: [{user_id, username, email, display_name, role}]}` |
 | `POST /notes/{id}/shares` | Owner grants/changes exactly one `{username, role: "editor"\|"viewer"}`, `{email, role}` or `{user_id, role}` |
 | `PATCH /notes/{id}/shares/{user_id}` | Owner changes an existing note grant to `{role: "editor"\|"viewer"}` |
@@ -73,6 +75,7 @@ Workspace APIs require a browser session. `X-Spunto-Workspace` selects a workspa
 | `GET /shared-notes` | `{notes: [...]}` containing granted notes with `workspace_id`, `share_role` and `shared_by` |
 | `GET /shared-notes/{id}?workspace_id={source_workspace}` | Reads that granted note without opening its source library |
 | `PATCH /shared-notes/{id}?workspace_id={source_workspace}` | Editor sends `{body, version}`; returns the updated note or a preserved conflict |
+| `DELETE /shared-notes/{id}?workspace_id={source_workspace}` | Recipient gives up their own grant; the note is unchanged |
 | `GET /shared-notes/{id}/attachments/{attachment_id}?workspace_id={source_workspace}` | Reads a linked attachment only while that note grant remains valid |
 
 ### Hosted notifications
@@ -120,7 +123,7 @@ The command prints the token once. Store it in the agent's secret configuration 
 | Method and path | Behavior |
 |---|---|
 | `GET /notes` | Timeline, archive, trash or conflicts; label/date filters; cursor pagination |
-| `POST /notes` | Create plain Markdown; optional UUID `Idempotency-Key` |
+| `POST /notes` | Create plain Markdown; optional UUID `Idempotency-Key`. Reusing a key for different content returns 409 `idempotency_mismatch`. |
 | `POST /notes/daily-entry` | Append one timestamped thought to a running note for the selected local day. Requires an owner session or paired device with write access. |
 | `GET /notes/{id}` | Read a note; optional `render=html` |
 | `PATCH /notes/{id}` | Replace body with `If-Match: "<version>"`; nonoverlapping stale edits merge |
@@ -136,6 +139,7 @@ The command prints the token once. Store it in the agent's secret configuration 
 | `POST /labels/rename`, `POST /labels/remove` | Rewrite recognized inline labels; owner session required |
 | `GET /export` | Markdown ZIP export with metadata; owner session or authorized PAT, never a device token |
 | `GET /status` | Operational counts, database/backup state and active credentials; owner session or status token only |
+| `POST /jobs/{id}/retry` | Queue the failed background jobs of one plugin, or of `core`, again; space owner session only. Returns `{"queued": n}` |
 | `GET /meta` | Public version, public URL, setup state, encryption flag and sync epoch |
 
 On direct and shared edits, send a UUID `Idempotency-Key` header. Retry the same target, body and version with that key if the response is lost. A repeated conflict points to the original copy while access remains valid. Use a new key for changed text. A stale `expected_version` on restore or a flag update returns 409. Reload and review the current revision before retrying.

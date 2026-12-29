@@ -31,6 +31,8 @@ class SearchRecentTest {
    compose.runOnIdle {assertEquals(listOf(word,"older search"),recentSearches(preferences.getString("recent-searches",null)))}
    compose.onNodeWithText("older search").performClick()
    compose.onNode(hasSetTextAction()).assert(hasText("older search"))
+   compose.onNode(hasSetTextAction()).performTextInput(" again")
+   compose.onNode(hasSetTextAction()).assert(hasText("older search again"))
    compose.runOnIdle {assertEquals(listOf("older search",word),recentSearches(preferences.getString("recent-searches",null)))}
    compose.onNodeWithContentDescription("Clear search").performClick()
    compose.onNodeWithContentDescription("Clear recent searches").performClick()
@@ -39,6 +41,28 @@ class SearchRecentTest {
   } finally {
    preferences.edit().apply {if(before==null) remove("recent-searches") else putString("recent-searches",before)}.commit()
    model.retire()
+  }
+ }
+ @Test fun noResultsIsSaidOnlyAfterTheServerAnswered() {
+  val answered=java.util.concurrent.CountDownLatch(1)
+  FakeReplica("""{"plugins":[]}""") {path,_ ->
+   if(path!="/api/v1/search") null else {answered.await(30,java.util.concurrent.TimeUnit.SECONDS);200 to """{"hits":[],"next_cursor":null}"""}
+  }.use {replica ->
+   compose.setContent {SpuntoTheme("carta","light") {SearchScreen(replica.model,onNote={})}}
+   compose.waitUntil(15_000) {replica.model.online.value}
+   val empty=hasText("No notes match",substring=true)
+   compose.mainClock.autoAdvance=false
+   compose.onNode(hasSetTextAction()).performTextInput("nothing")
+   compose.waitUntil(15_000) {
+    compose.mainClock.advanceTimeByFrame()
+    compose.onNode(empty).assertDoesNotExist()
+    compose.onAllNodesWithText("Loading…").fetchSemanticsNodes().isNotEmpty()
+   }
+   compose.mainClock.autoAdvance=true
+   compose.waitUntil(15_000) {replica.requests.any {it.first=="/api/v1/search"}}
+   compose.onNode(empty).assertDoesNotExist()
+   answered.countDown()
+   compose.waitUntil(15_000) {compose.onAllNodes(empty).fetchSemanticsNodes().isNotEmpty()}
   }
  }
 }

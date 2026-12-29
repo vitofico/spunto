@@ -5,11 +5,15 @@
     <string name="attachment_retry_upload">Reintentar subida</string>
     <string name="daily_append_today">Añadir hoy</string>
     <string name="daily_append_explain">Añade un acceso directo a la nota diaria de este espacio. Las entradas se sincronizan al conectarte.</string>
-    <string name="daily_boundary">El día empieza a las %1$02d:%2$02d</string>
+    <string name="daily_boundary">Inicio del día: %1$s</string>
     <string name="daily_entry_hint">Añadir una idea a la nota de hoy</string>
     <string name="daily_not_synced">Aún en el teléfono</string>
     <string name="daily_retry">Reintentar</string>
     <string name="daily_length">Hasta 20.000 caracteres por entrada</string>
     <string name="shared_earlier">Notas anteriores sobre esta página (%1$d)</string>
     <string name="plugin_totals_unavailable">Conéctate para actualizar los datos de almacenamiento.</string>
+    <string name="daily_failed">El servidor no pudo guardar esta entrada. Inténtalo más tarde.</string>
+    <string name="daily_failed_trashed">La nota de ese día está en la papelera. Restáurala y vuelve a intentarlo.</string>
+    <string name="daily_failed_invalid">El servidor no aceptó el texto, el día o la hora de esta entrada.</string>
+    <string name="daily_failed_access">Este teléfono no puede añadir entradas aquí. Vuelve a iniciar sesión y reinténtalo.</string>
 </resources>

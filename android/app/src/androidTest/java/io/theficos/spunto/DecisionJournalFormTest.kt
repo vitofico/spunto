@@ -3,15 +3,20 @@ package io.theficos.spunto
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import io.theficos.spunto.core.design.SpuntoTheme
+import io.theficos.spunto.core.model.DecisionJournal
 import kotlinx.serialization.json.*
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -63,5 +68,21 @@ class DecisionJournalFormTest {
             assertEquals(true, submitted?.get("private")?.jsonPrimitive?.boolean)
             assertEquals("2032-02-29", submitted?.get("review_on")?.jsonPrimitive?.content)
         }
+    }
+
+    @Test fun overlongReasonIsKeptAndExplained() {
+        val reason = "🪴".repeat(701)
+        var decision by mutableStateOf(DecisionJournal())
+        compose.setContent { SpuntoTheme { Column { DecisionCaptureFields(decision, available = true, editable = true) { decision = it } } } }
+        val field = compose.onNode(hasSetTextAction() and hasText("Why this choice? (optional)"))
+        field.performTextReplacement(reason)
+        compose.onNodeWithText("Characters over the limit: 1").assertExists()
+        compose.runOnIdle {
+            assertEquals(reason, decision.rationale)
+            assertFalse(validDecisionRationale(decision.rationale))
+        }
+        field.performTextReplacement(reason.dropLast(2))
+        compose.onNodeWithText("700 / 700").assertExists()
+        compose.runOnIdle { assertTrue(validDecisionRationale(decision.rationale)) }
     }
 }

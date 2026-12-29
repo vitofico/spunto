@@ -60,7 +60,7 @@ import kotlinx.serialization.json.*
  var readingSize by remember { mutableStateOf(normalizedReadingSize(model.container.preferences.getString("reading-size","M").orEmpty())) }
  val auth by model.auth.collectAsState(); val reauth by model.reauthenticate.collectAsState(); val sync by model.status.collectAsState()
  var navigationOpen by remember { mutableStateOf(false) }
- var noteBack by remember(route) {mutableStateOf<(() -> Unit)?>(null)}
+ var pageBack by remember(route) {mutableStateOf<(() -> Unit)?>(null)}
  var filtersOpen by remember { mutableStateOf(false) }
  val filterable=route in setOf("timeline","archive","trash","search") || route.startsWith("label:") || route.startsWith("view:")
  val navigationLabels by model.labels.collectAsState()
@@ -95,11 +95,12 @@ import kotlinx.serialization.json.*
  LaunchedEffect(canViewStats) {if(!canViewStats) statsOpen=false}
  val navigationLabel=context.getString(if(deskAvailable || canViewStats || canManageCollections || canManageDecisions) R.string.core_open_navigation else R.string.core_choose_labels)
  val deskSession=if(deskAvailable && nav.contains(ThinkingDeskRoute)) remember(auth,epoch) { ThinkingDeskSession() } else null
+ SideEffect {model.collectionSessions.entries.removeAll {(path,session) -> !nav.contains(path) || session.auth!=auth || session.epoch!=epoch}}
  LaunchedEffect(manifest,model) {model.container.refreshCaptureShortcuts()}
- // While a note is being edited, Back finishes the edit before leaving.
+ // A page can take over Back: a note finishes its edit, a form with unsaved changes asks before leaving.
  fun navigateBack() {
   when {
-   route.substringBefore(':') in setOf("note","note-edit") && noteBack!=null -> noteBack?.invoke()
+   pageBack!=null -> pageBack?.invoke()
    route==ThinkingDeskRoute && deskSession?.busy==true -> Unit
    route==ThinkingDeskRoute && deskSession?.insideDesk==true -> deskSession.reset()
    else -> nav.back()
@@ -246,18 +247,18 @@ import kotlinx.serialization.json.*
       focusCapture=focusCapture,onCaptureFocused={focusCapture=false},captureExpanded=editingCapture,
       onExpandCapture={ captureExpanded=true;focusCapture=true },onCollapseCapture=::closeCapture,
       snackbarContent={SnackbarHost(snackbar)},compactCapture=compactCapture)
-     route.substringBefore(':') in setOf("note","note-edit") -> NoteScreen(model,route.substringAfter(':'),onClose={nav.back()},onNote=openNote,onBackReady={noteBack=it},startEditing=route.startsWith("note-edit:"))
+     route.substringBefore(':') in setOf("note","note-edit") -> NoteScreen(model,route.substringAfter(':'),onClose={nav.back()},onNote=openNote,onBackReady={pageBack=it},startEditing=route.startsWith("note-edit:"))
      route=="library-transfer" -> LocalLibraryTransfer(model)
      route=="repairs" -> SyncRepairsScreen(model)
      route=="search" -> SearchScreen(model,onNote=openNote,from=createdFrom,to=createdTo,applyDates={start,end -> createdFrom=start;createdTo=end})
      route=="tools" -> if(owner) GlobalToolsScreen(model)
-     route.substringBefore(':')==CollectionsRoute -> CollectionsScreen(model,route,onNote=openNote)
+     route.substringBefore(':')==CollectionsRoute -> CollectionsScreen(model,route,onNote=openNote,onBackReady={pageBack=it})
      route==ThinkingDeskRoute -> if(deskSession!=null) ThinkingDeskScreen(model,deskSession,openNote)
       else Text(context.getString(R.string.settings_this_plugin_is_unavailable_sync_to_refresh),Modifier.padding(SpuntoSpacing.s20))
      route=="ask" || route.startsWith("ask:") -> if(canAsk) AskScreen(model,onNote=openNote,collectionId=route.substringAfter(':',"").ifBlank {null})
       else Text(context.getString(R.string.settings_this_plugin_is_unavailable_sync_to_refresh),Modifier.padding(SpuntoSpacing.s20))
      route==ActivityRoute -> SharedActivityScreen(model,openNote)
-     route==WorkspaceModelsRoute -> WorkspaceModelsScreen(model)
+     route==WorkspaceModelsRoute -> WorkspaceModelsScreen(model,onBackReady={pageBack=it},onBack={nav.back()})
      route=="settings" -> SettingsScreen(model,appearanceSummary(context.resources,activeSelection.id,appearanceManifest?.catalog,themeOverride,mode,readingFace,readingSize),onRoute={nav.open(it)})
      route==WhatsNewRoute -> WhatsNewScreen(onAppearance={nav.open("appearance")})
      route==DecisionManagerRoute || route==DecisionViewRoute || route.startsWith(DecisionDetailPrefix) ->

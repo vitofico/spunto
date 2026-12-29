@@ -167,7 +167,15 @@ async def test_no_download_or_retry_for_invalid_image(data):
 
 @pytest.mark.parametrize(
     ("status", "revision"),
-    [(307, REVISION), (409, REVISION), (409, None), (429, None), (502, None)],
+    [
+        (307, REVISION),
+        (400, None),
+        (409, REVISION),
+        (409, None),
+        (422, REVISION),
+        (429, None),
+        (502, None),
+    ],
 )
 async def test_no_retry_redirect_or_provider_message(status, revision):
     calls = []
@@ -189,7 +197,8 @@ async def test_no_retry_redirect_or_provider_message(status, revision):
     if status == 409 and revision:
         assert (exc.value.category, str(exc.value)) == ("unavailable", "ai_image_changed")
     else:
-        assert (exc.value.category, str(exc.value)) == ("provider", "ai_image_unavailable")
+        code = "ai_image_rejected" if status in {400, 422} else "ai_image_unavailable"
+        assert (exc.value.category, exc.value.code) == ("provider", code)
 
 
 @pytest.mark.parametrize(
@@ -230,8 +239,11 @@ async def test_timeout_and_disconnect_are_not_retried():
         calls.append(request)
         raise httpx.ReadError("synthetic private provider message")
 
-    for handler in (timeout, disconnect):
-        with Usage() as usage, pytest.raises(AIError, match="^ai_image_unavailable$"):
+    for handler, code in (
+        (timeout, "ai_provider_timeout"),
+        (disconnect, "ai_image_unavailable"),
+    ):
+        with Usage() as usage, pytest.raises(AIError, match=f"^{code}$"):
             await generate(handler, profile_seconds=0.1)
         assert usage.sent
     assert len(calls) == 2

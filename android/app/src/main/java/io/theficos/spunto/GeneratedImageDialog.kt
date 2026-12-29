@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import io.theficos.spunto.core.model.LocalOperationException
 import io.theficos.spunto.data.sync.*
 import kotlinx.coroutines.*
@@ -41,6 +42,7 @@ private suspend fun preview(image:GeneratedImage):Preview=withContext(Dispatcher
 internal fun imageError(failure:Exception):Int=when((failure as? ApiException)?.code) {
     "ai_external_refused" -> R.string.image_external_refused
     "ai_image_invalid" -> R.string.image_invalid
+    "ai_image_rejected" -> R.string.image_rejected
     "ai_image_changed" -> R.string.image_changed
     "ai_quota_exhausted" -> R.string.image_quota
     else -> when {
@@ -100,9 +102,13 @@ internal fun GeneratedImageDialog(
     val model=selected
     val loaded=catalog
     val ready=busy==null
+    // The words and the image, which used the AI allowance, exist only in this dialog.
+    var discarding by remember {mutableStateOf(false)}
+    val leave={if(busy!=Action.Insert) {if(result!=null) discarding=true else close()}}
     val length=prompt.trim().let {it.codePointCount(0,it.length)}
     AlertDialog(
-        onDismissRequest={if(busy!=Action.Insert) close()},
+        onDismissRequest=leave,
+        properties=DialogProperties(dismissOnClickOutside=prompt.isBlank() && shown==null),
         title={Text(stringResource(if(shown==null) R.string.image_generate else R.string.image_preview))},
         text={
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -114,7 +120,7 @@ internal fun GeneratedImageDialog(
                         Modifier.fillMaxWidth().heightIn(max=300.dp))
                     if(caption.isNotBlank()) Text(caption.trim(),style=MaterialTheme.typography.bodySmall)
                     var showPrompt by remember(shown) { mutableStateOf(false) }
-                    TextButton(onClick={showPrompt=!showPrompt}) {
+                    TextButton(onClick={showPrompt=!showPrompt},modifier=Modifier.disclosure(showPrompt) {showPrompt=!showPrompt}) {
                         Text(stringResource(if(showPrompt) R.string.core_show_less else R.string.image_prompt)+" · "+model?.profile+" · "+model?.model)
                     }
                     if(showPrompt) Text(prompt.trim(),style=MaterialTheme.typography.bodySmall)
@@ -163,8 +169,9 @@ internal fun GeneratedImageDialog(
                 }
             }
         },
-        dismissButton={TextButton(enabled=busy!=Action.Insert,onClick=close) {Text(stringResource(R.string.core_cancel))}},
+        dismissButton={TextButton(enabled=busy!=Action.Insert,onClick=leave) {Text(stringResource(R.string.core_cancel))}},
     )
+    if(discarding) DiscardChangesDialog(onKeep={discarding=false},onDiscard=close)
 }
 
 @Composable private fun ModelChoices(

@@ -2,17 +2,23 @@ package io.theficos.spunto.core.plugins
 
 import android.content.Context
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.theficos.spunto.core.design.Markdown
@@ -116,22 +122,28 @@ fun validSchema(value:JsonElement?):Boolean {
 }
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable fun SchemaForm(schema:JsonObject,initial:JsonObject=JsonObject(emptyMap()),readOnly:Boolean=false,pluginId:String="",readOnlyMessage:String?=null,saveLabel:String?=null,hiddenFields:Set<String> = emptySet(),preferDefaults:Boolean=false,
- submitEnabled:Boolean=true,submitOnChange:Boolean=false,retainEdits:Boolean=false,choiceLabel:((String,JsonElement)->String?)?=null,invalidInputMessage:String?=null,validateInput:((JsonObject)->String?)?=null,detailsFields:Set<String> = emptySet(),detailsLabels:Pair<String,String>?=null,dateAction:(@Composable (String,(String)->Unit)->Unit)?=null,onSave:(JsonObject)->Unit={}) {
+ submitEnabled:Boolean=true,submitOnChange:Boolean=false,showSubmitWhenReadOnly:Boolean=false,choiceLabel:((String,JsonElement)->String?)?=null,invalidInputMessage:String?=null,validateInput:((JsonObject)->String?)?=null,detailsFields:Set<String> = emptySet(),detailsLabels:Pair<String,String>?=null,dateAction:(@Composable (String,(String)->Unit)->Unit)?=null,onSave:(JsonObject)->Unit={}) {
  val resources=LocalContext.current.resources
  val unavailable=readOnlyMessage ?: stringResource(R.string.plugin_ui_connection)
  val fields=(schema["properties"] as? JsonObject).orEmpty().filterKeys {it !in hiddenFields}
  val details=fields.filterKeys {it in detailsFields && detailsLabels!=null}
  var expanded by rememberSaveable(schema,initial) {mutableStateOf(false)}
- var values by if(retainEdits) rememberSaveable(schema,initial,preferDefaults,stateSaver=Saver<JsonObject,String>(
-  save={it.toString()},restore={Json.parseToJsonElement(it).jsonObject},
+ var values by rememberSaveable(schema,initial,preferDefaults,stateSaver=Saver<JsonObject,String>(
+  save={it.toString()},
+  restore={restoredFormValues(Json.parseToJsonElement(it).jsonObject,schema,formInitialValues(schema,initial,preferDefaults),hiddenFields)},
  )) { mutableStateOf(formInitialValues(schema,initial,preferDefaults)) }
- else remember(schema,initial,preferDefaults) { mutableStateOf(formInitialValues(schema,initial,preferDefaults)) }
- fun update(key:String,value:JsonElement) {values=JsonObject(values+(key to value))}
- var error by remember(schema,initial) { mutableStateOf("") }
+ var failure by remember(schema,initial) { mutableStateOf<FormProblem?>(null) }
+ fun update(key:String,value:JsonElement) {values=JsonObject(values+(key to value));if(failure?.field==key) failure=null}
+ fun typed(field:JsonElement)=field is JsonObject && field["enum"]==null && field.string("type")!="boolean" && !field.bool("x-secret")
+ val failedInput=remember {FocusRequester()}
+ val failedMessage=remember {BringIntoViewRequester()}
+ LaunchedEffect(failure) {failure?.field?.let {if(typed(fields.getValue(it))) failedInput.requestFocus() else failedMessage.bringIntoView()}}
  Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
   if(readOnly && unavailable.isNotEmpty()) Text(unavailable)
   schema.string("description").takeIf(String::isNotBlank)?.let {Text(it,style=MaterialTheme.typography.bodySmall)}
-  (fields.filterKeys {it !in details}+details).forEach { (key,raw) ->
+  val ordered=fields.filterKeys {it !in details}+details
+  val lastTyped=ordered.entries.lastOrNull {(key,field) ->typed(field) && (key !in details || expanded)}?.key
+  ordered.forEach { (key,raw) ->
    if(key==details.keys.firstOrNull() && detailsLabels!=null) {
     TextButton(onClick={expanded=!expanded}) {Text(if(expanded) detailsLabels.second else detailsLabels.first)}
    }
@@ -142,28 +154,38 @@ fun validSchema(value:JsonElement?):Boolean {
    if(field.bool("x-secret")) { Text("$label · ${stringResource(R.string.plugin_ui_environment)}"); Text("SPUNTO_PLUGIN_${pluginId.replace('-','_').uppercase()}_${key.uppercase()}"); return@forEach }
    if(field.string("x-scope")=="device") Text(stringResource(R.string.plugin_ui_device),style=MaterialTheme.typography.labelSmall)
    val choices=field["enum"] as? JsonArray
+   val problem=failure?.takeIf {it.field==key}?.message
    when {
     choices!=null -> {FormChoiceField(label,choices,value,!readOnly,language=key=="language",choiceLabel=choiceLabel?.let { localize -> { localize(key,it) } }) {update(key,it)};field.string("description").takeIf(String::isNotBlank)?.let {Text(it,style=MaterialTheme.typography.bodySmall)}}
-    field.string("type")=="boolean" -> Row(Modifier.fillMaxWidth().heightIn(min=48.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically) {
+    field.string("type")=="boolean" -> Row(Modifier.fillMaxWidth().heightIn(min=48.dp).toggleable(value.jsonPrimitive.booleanOrNull ?: false,enabled=!readOnly,role=Role.Switch) {update(key,JsonPrimitive(it))},horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically) {
      Column(Modifier.weight(1f)) {
       Text(label)
       field.string("description").takeIf(String::isNotBlank)?.let {Text(it,style=MaterialTheme.typography.bodySmall)}
      }
-     Switch(checked=value.jsonPrimitive.booleanOrNull ?: false,onCheckedChange={update(key,JsonPrimitive(it))},enabled=!readOnly,modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics {contentDescription=label})
+     Switch(checked=value.jsonPrimitive.booleanOrNull ?: false,onCheckedChange=null,enabled=!readOnly)
     }
-    else -> OutlinedTextField(value=if(value is JsonArray) value.joinToString(", ") { it.jsonPrimitive.content } else value.jsonPrimitive.content,onValueChange={text -> update(key,JsonPrimitive(text))},label={Text(label)},enabled=!readOnly,minLines=if(field.string("type")=="string" && ((field["maxLength"] as? JsonPrimitive)?.intOrNull ?: 0)>280) 3 else 1,modifier=Modifier.fillMaxWidth(),supportingText=field.string("description").takeIf(String::isNotBlank)?.let {description -> {Text(description)}})
+    else -> OutlinedTextField(value=if(value is JsonArray) value.joinToString(", ") { it.jsonPrimitive.content } else value.jsonPrimitive.content,onValueChange={text -> update(key,JsonPrimitive(text))},label={Text(label)},enabled=!readOnly,
+     minLines=if(field.string("type")=="string" && ((field["maxLength"] as? JsonPrimitive)?.intOrNull ?: 0)>280) 3 else 1,singleLine=!multiLineField(field),keyboardOptions=fieldKeyboard(field,key==lastTyped),
+     isError=problem!=null,modifier=Modifier.fillMaxWidth().then(if(problem==null) Modifier else Modifier.focusRequester(failedInput).semantics {error(problem)}),
+     supportingText=(problem ?: field.string("description")).takeIf(String::isNotBlank)?.let {description -> {Text(description)}})
    }
+   if(problem!=null && !typed(field)) Text(problem,color=MaterialTheme.colorScheme.error,modifier=Modifier.bringIntoViewRequester(failedMessage).semantics {liveRegion=LiveRegionMode.Polite})
    if(key=="review_on" && dateAction!=null) dateAction(value.jsonPrimitive.content) {update(key,JsonPrimitive(it))}
   }
-  if(error.isNotEmpty()) Text(error,color=MaterialTheme.colorScheme.error,modifier=Modifier.semantics {liveRegion=LiveRegionMode.Polite})
+  failure?.takeIf {it.field==null}?.let {Text(it.message,color=MaterialTheme.colorScheme.error,modifier=Modifier.semantics {liveRegion=LiveRegionMode.Polite})}
   val changed=!submitOnChange || fields.any { (key,field) -> values[key]!=(field as? JsonObject)?.get("default") }
- if((!readOnly || retainEdits) && (schema["properties"] as? JsonObject).orEmpty().isNotEmpty()) Button(enabled=submitEnabled && !readOnly && changed,onClick={
+ if((!readOnly || showSubmitWhenReadOnly) && (schema["properties"] as? JsonObject).orEmpty().isNotEmpty()) Button(enabled=submitEnabled && !readOnly && changed,onClick={
    runCatching { formArguments(schema,values) }.onSuccess {args ->
-    error=validateInput?.invoke(args).orEmpty()
-    if(error.isEmpty()) onSave(args)
-   }.onFailure { error=invalidInputMessage ?: (it as? FormInputError)?.let { problem ->
-    if(problem.label==null) resources.getString(problem.messageId) else resources.getString(problem.messageId,problem.label)
-   } ?: resources.getString(R.string.plugin_ui_check);if(details.isNotEmpty()) expanded=true }
+    failure=validateInput?.invoke(args)?.takeIf(String::isNotEmpty)?.let {FormProblem(it)}
+    if(failure==null) onSave(args)
+   }.onFailure {
+    val failed=it as? FormInputError
+    val message=invalidInputMessage ?: failed?.let { problem ->
+     if(problem.label==null) resources.getString(problem.messageId) else resources.getString(problem.messageId,problem.label)
+    } ?: resources.getString(R.string.plugin_ui_check)
+    failure=FormProblem(message,failed?.key?.takeIf {key ->key in fields})
+    if(details.isNotEmpty()) expanded=true
+   }
   }) { Text(saveLabel ?: stringResource(R.string.plugin_ui_save_settings)) }
  }
 }

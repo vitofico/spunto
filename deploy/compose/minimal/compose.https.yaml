@@ -13,7 +13,8 @@ services:
       - "80:80"
       - "443:443"
     depends_on:
-      - spunto
+      spunto:
+        condition: service_healthy
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

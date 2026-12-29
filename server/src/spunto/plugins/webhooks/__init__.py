@@ -9,6 +9,7 @@ from spunto.net.fetch import FetchError
 from spunto.plugins._capture import identity
 
 plugin = Plugin("webhooks")
+RECEIPT_RETENTION_MS = 30 * 86_400_000
 
 
 def destinations(ctx):
@@ -152,15 +153,22 @@ async def dispatch(
                 # Store only hashes/metadata; never an untagged retry copy of note text.
                 await ctx.storage.records.put("deliveries", key, {"delivered": True})
                 await outcome(ctx, key, target, args, "delivered", status_family="2xx")
+                await prune_receipts(ctx)
                 continue
             status_family = f"{response.status_code // 100}xx"
             transient = response.status_code in {408, 429} or response.status_code >= 500
         except ContextError as exc:
-            if str(exc) not in {"capture_source_changed", "capture_destination_changed"}:
+            if str(exc) == "capture_destination_changed":
+                continue
+            if str(exc) != "capture_source_changed":
                 raise
             return
         except FetchError as exc:
-            transient = str(exc) in {"fetch_timeout", "fetch_connection_failed"}
+            transient = str(exc) in {
+                "fetch_timeout",
+                "fetch_connection_failed",
+                "fetch_dns_failed",
+            }
         retry = transient and attempt < 2
         await outcome(
             ctx,
@@ -263,11 +271,19 @@ async def outcome(ctx, key, target, args, status, *, next_retry_at=None, status_
         await ctx.storage.records.delete("delivery-outcomes", row["id"])
 
 
+async def prune_receipts(ctx):
+    """Retries end within minutes, so an old receipt no longer protects against a repeat."""
+    cutoff = ctx._host.clock() - RECEIPT_RETENTION_MS
+    old = await ctx.storage.records.list("deliveries", recent=True, before=(cutoff, "0"), limit=50)
+    for row in old:
+        await ctx.storage.records.delete("deliveries", row["id"])
+
+
 async def replay(ctx, event_id):
     value = await ctx.storage.records.get("delivery-outcomes", event_id)
     if not value:
         raise ValueError("delivery_unavailable")
-    if await ctx.storage.records.get("deliveries", event_id):
+    if value["status"] == "delivered" or await ctx.storage.records.get("deliveries", event_id):
         return False
     if value["target"] not in destinations(ctx) or await payload(ctx, **value["args"]) is None:
         raise ValueError("delivery_no_longer_eligible")

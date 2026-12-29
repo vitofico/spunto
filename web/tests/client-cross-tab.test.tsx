@@ -3,7 +3,8 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { api } from "../src/lib/api";
-import { queryClient, useAuth } from "../src/lib/query";
+import { ApiError } from "../src/lib/errors";
+import { currentOwner, queryClient, useAuth } from "../src/lib/query";
 import { useDraftEditor } from "../src/lib/editor";
 import { draftStorageKey, eraseOwnerDrafts } from "../src/lib/drafts";
 import type { Note } from "../src/lib/types";
@@ -76,4 +77,90 @@ it("erases cross-tab drafts after stopping editors and ignores delayed save ACKs
   expect(localStorage.getItem(other)).toBe("another owner's retained draft");
   expect(result.current.auth.status).toBe("anonymous");
   expect(create).toHaveBeenCalledTimes(1);
+});
+
+it.each(["event", "return"] as const)(
+  "resumes after another tab signed in again, learning it from the %s",
+  async (source) => {
+    vi.spyOn(api, "meta").mockResolvedValue({ setup_pending: false } as Awaited<
+      ReturnType<typeof api.meta>
+    >);
+    const session = vi
+      .spyOn(api, "session")
+      .mockResolvedValue({ owner_id: "returning-owner" });
+    const { result } = renderHook(useAuth, {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+          {children}
+        </QueryClientProvider>
+      ),
+    });
+    const marker = async (newValue: string | null) => {
+      if (newValue) localStorage.setItem("spunto:signed-out", newValue);
+      else localStorage.removeItem("spunto:signed-out");
+      await act(async () => {
+        window.dispatchEvent(
+          new StorageEvent("storage", { key: "spunto:signed-out", newValue }),
+        );
+      });
+    };
+    await marker(null);
+    await waitFor(() => expect(result.current.status).toBe("authenticated"));
+    await marker("1");
+    expect(result.current.status).toBe("anonymous");
+    // Leaving for single sign-on removes the marker before there is a session.
+    session.mockRejectedValue(new ApiError(401, "unauthenticated"));
+    await marker(null);
+    expect(result.current.status).toBe("anonymous");
+    expect(result.current.error).toBeNull();
+    session.mockResolvedValue({ owner_id: "returning-owner" });
+    if (source === "event") await marker(null);
+    else
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    await waitFor(() => expect(result.current.status).toBe("authenticated"));
+    expect(currentOwner()).toBe("returning-owner");
+    expect(localStorage.getItem("spunto:signed-out")).toBeNull();
+  },
+);
+
+it("lets a sign-in finish when its tab is looked at again meanwhile", async () => {
+  let signedIn = false;
+  let finish!: () => void;
+  const login = new Promise<Response>((resolve) => {
+    finish = () => {
+      signedIn = true;
+      resolve(new Response(null, { status: 204 }));
+    };
+  });
+  vi.spyOn(api, "meta").mockResolvedValue({ setup_pending: false } as Awaited<
+    ReturnType<typeof api.meta>
+  >);
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    if (String(input).endsWith("/login")) return login;
+    return signedIn
+      ? Response.json({ owner_id: "returning-owner" })
+      : Response.json({ code: "unauthenticated" }, { status: 401 });
+  });
+  const { result } = renderHook(useAuth, {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    ),
+  });
+  await act(async () => {
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: "spunto:signed-out", newValue: "1" }),
+    );
+  });
+  await act(async () => {
+    const attempt = result.current.login("synthetic passphrase");
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    document.dispatchEvent(new Event("visibilitychange"));
+    // Time for a session check to be refused.
+    await new Promise((settle) => setTimeout(settle, 20));
+    finish();
+    await attempt;
+  });
+  await waitFor(() => expect(result.current.status).toBe("authenticated"));
 });

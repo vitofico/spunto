@@ -61,4 +61,21 @@ class WritingLoopAccessibilityTest {
   compose.onNodeWithText(error,useUnmergedTree=true).assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion,LiveRegionMode.Polite))
   compose.onNodeWithText(base.getString(R.string.image_retry)).assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertHasClickAction()
  }
+ @Test fun inlineImagesTakeTheHeightTheirShapeNeeds() {
+  val images=listOf(1000 to 200,1000 to 500,400 to 1200).map {(width,height) ->
+   File.createTempFile("synthetic-shape-",".png",base.cacheDir).also {file ->
+    val bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
+    file.outputStream().use {bitmap.compress(Bitmap.CompressFormat.PNG,100,it)};bitmap.recycle()
+   }
+  }
+  try {
+   val shown=mutableStateOf(0)
+   compose.setContent {SpuntoTheme {Box(Modifier.width(300.dp)) {key(shown.value) {InspectableImage(images[shown.value],"Synthetic ${shown.value}")}}}}
+   listOf(120.dp,150.dp,360.dp).forEachIndexed {index,height ->
+    compose.runOnIdle {shown.value=index}
+    compose.waitUntil(10_000) {compose.onAllNodesWithContentDescription(base.getString(R.string.core_loading)).fetchSemanticsNodes().isEmpty()}
+    compose.onNodeWithContentDescription("Synthetic $index").assertHeightIsEqualTo(height)
+   }
+  } finally {images.forEach(File::delete)}
+ }
 }

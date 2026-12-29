@@ -39,6 +39,7 @@
  <string name="sys_recording_stopped_text_kept">Registrazione interrotta. Il testo viene conservato.</string>
  <string name="sys_previous_recording">Recupera, salva o scarta la registrazione già conservata con questa bozza.</string>
  <string name="sys_server_unreachable">Server non raggiungibile. Le note restano sul telefono.</string>
+ <string name="sys_phone_failure">Operazione non completata sul telefono. Controlla lo spazio libero e riprova.</string>
  <string name="sys_account_changed">L’account è cambiato. Continua dall’account attuale.</string>
  <string name="sys_same_server">Accedi di nuovo allo stesso server. Esci prima di collegare un’altra istanza.</string>
  <string name="sys_account_changed_pairing">L’account è cambiato durante l’abbinamento. Riprova dall’account attuale.</string>

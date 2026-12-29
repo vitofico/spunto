@@ -12,6 +12,9 @@
     <string name="plugin_check_secrets">Plugin secrets are unavailable. Check the environment.</string>
     <string name="plugin_needs_index">The note search index is unavailable. Check indexing in AI settings.</string>
     <string name="plugin_last_run_failed">The last run failed.</string>
+    <string name="plugin_imap_auth_failed">The mail server refused the login. Check the username and password.</string>
+    <string name="plugin_telegram_other_receiver">Another app or a webhook already receives this bot’s messages. Stop it to continue.</string>
+    <string name="plugin_telegram_token_rejected">Telegram rejected the bot token. Check it in the environment.</string>
     <string name="plugin_working">Working…</string>
     <string name="plugin_collision">Combine ideas</string>
     <string name="plugin_builds_on">Builds on</string>

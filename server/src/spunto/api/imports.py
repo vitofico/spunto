@@ -2,8 +2,10 @@
 
 import json
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, Request, Response
+from pydantic import BaseModel
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException
 
@@ -22,6 +24,10 @@ from spunto.plugins.markdown_import import (
 )
 
 router = APIRouter(tags=["Imports"])
+
+
+class ImportState(BaseModel):
+    state: Literal["queued", "running", "failed", "done"] | None
 
 
 @router.post("/api/v1/plugins/markdown-import/upload")
@@ -162,3 +168,26 @@ async def preview_report(archive_id: str, services: ServicesDep, session: Sessio
         media_type="application/json",
         headers={"Content-Disposition": 'attachment; filename="spunto-import-preview.json"'},
     )
+
+
+@router.get("/api/v1/plugins/markdown-import/job")
+async def import_state(services: ServicesDep, session: SessionDep) -> ImportState:
+    """How the last confirmed import is going; null before the first one."""
+    ctx = Ctx(
+        _host(services, "markdown-import", enabled=True),
+        "markdown-import",
+        principal=Principal(session, "session", "Owner", "full", private_ok=True),
+    )
+    ctx.check("routes")
+    job_id = await ctx.storage.kv.get("last_job")
+    if job_id is None:
+        return ImportState(state=None)
+    async with services.store.read() as conn:
+        rows = await conn.execute_fetchall(
+            "SELECT status FROM job WHERE id=? AND plugin_id='markdown-import' "
+            "AND kind='job:import'",
+            (job_id,),
+        )
+    # A finished job leaves the queue; one that gave up stays as dead.
+    status = rows[0]["status"] if rows else "done"
+    return ImportState(state="failed" if status == "dead" else status)

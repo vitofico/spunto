@@ -118,14 +118,12 @@ async def session_identity(session_id: SessionDep, services: ServicesDep):
 @router.get("/credentials")
 async def credentials(session_id: SessionDep, services: ServicesDep) -> list[dict[str, object]]:
     """Ways in that still work, with their last use (sessions only until M1 adds tokens)."""
-    now = now_ms()
     async with services.store.read() as conn:
         rows = await conn.execute_fetchall(
-            "SELECT id, kind, name, client, scope, private_ok, external_ok,"
+            "SELECT id, kind, name, client, scope, private_ok, external_ok,"  # noqa: S608
             " created_at, expires_at, last_used_at, last_sync_at FROM credential"
-            " WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)"
-            " ORDER BY created_at DESC",
-            (now,),
+            f" WHERE {sessions.LIVE} ORDER BY created_at DESC",
+            sessions.live_args(now_ms()),
         )
     return [
         {

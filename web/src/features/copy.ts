@@ -14,7 +14,9 @@ export async function copyText(value: string): Promise<boolean> {
   field.className = "copy-helper";
   field.value = value;
   field.setAttribute("aria-label", t("copy.text_to_copy"));
-  document.body.append(field);
+  // Everything outside an open modal dialog is inert and cannot take the selection.
+  const dialogs = document.querySelectorAll("dialog[open]");
+  (dialogs[dialogs.length - 1] ?? document.body).append(field);
   field.select();
   try {
     return document.execCommand("copy");

@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import io
 import json
+import tempfile
 import uuid
 import zipfile
 from contextlib import closing
@@ -14,8 +15,9 @@ import pytest
 from conftest import PUBLIC_URL
 
 from spunto import cli
+from spunto.api.notes import zip_download
 from spunto.jobs.backup import backup_now
-from spunto.store.db import DB_NAME, connect
+from spunto.store.db import DB_NAME, connect, now_ms
 from spunto.store.migrations import migrate
 
 pytestmark = pytest.mark.anyio
@@ -566,3 +568,76 @@ async def test_cancelled_hosted_export_discards_snapshot_and_finished_zip(owner,
     with pytest.raises(asyncio.CancelledError):
         await task
     assert len(paths) == 2 and not any(path.exists() for path in paths)
+
+
+async def test_ways_in_leave_out_idle_browsers_and_expired_tokens(owner):
+    idle, expired = await token(owner), await token(owner)
+    phone, current = await token(owner), await token(owner)
+    long_ago = now_ms() - 31 * 86_400_000
+    async with owner.services.store.write() as connection:
+        for item, kind in ((idle, "session"), (phone, "device")):
+            await connection.execute(
+                "UPDATE credential SET kind=?,last_used_at=? WHERE id=?",
+                (kind, long_ago, item["id"]),
+            )
+        await connection.execute(
+            "UPDATE credential SET expires_at=? WHERE id=?",
+            (now_ms() - 86_400_000, expired["id"]),
+        )
+    listed = (await owner.client.get("/api/v1/credentials")).json()
+    status = (await owner.client.get("/api/v1/status")).json()["credentials"]
+    for answer in (listed, status):
+        ids = {item["id"] for item in answer}
+        assert {phone["id"], current["id"]} <= ids
+        assert not {idle["id"], expired["id"]} & ids
+
+
+async def test_export_leaves_no_archive_behind_and_states_its_length(owner, tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    await save(owner, "Exported sentinel")
+    exported = await owner.client.get("/api/v1/export")
+    assert int(exported.headers["content-length"]) == len(exported.content)
+    with zipfile.ZipFile(io.BytesIO(exported.content)) as archive:
+        assert archive.testzip() is None
+    # A client that is gone before the first chunk never starts the stream.
+    archive = tmp_path / "spunto-export-abandoned.zip"
+    archive.write_bytes(b"private notes")
+    response = zip_download(archive, "spunto-notes.zip")
+    assert not list(tmp_path.glob("spunto-export-*"))
+    await response.body_iterator.aclose()
+
+
+async def test_export_uses_the_data_volume_and_startup_clears_leftovers(env, tmp_path, monkeypatch):
+    from conftest import run_server
+
+    from spunto.core.export import clear_exports
+
+    # A small in-memory /tmp cannot hold a library.
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "absent"))
+    async with run_server() as server:
+        data = server.services.settings.data_dir
+        answer = await server.client.post(
+            "/api/v1/setup",
+            json={"code": server.services.setup_code, "password": "synthetic export owner"},
+        )
+        assert answer.status_code == 204
+        await save(server, "Exported beside the data")
+        exported = await server.client.get("/api/v1/export")
+        assert len(markdown_records(exported.content)) == 1
+        directory = data / "exports"
+        assert directory.stat().st_mode & 0o777 == 0o700 and not list(directory.iterdir())
+    (directory / "spunto-export-killed.zip").write_bytes(b"private notes")
+    snapshot = data / "workspaces/space/exports/spunto-export-snapshot-killed"
+    snapshot.mkdir(parents=True)
+    (snapshot / "spunto.db").write_bytes(b"private notes")
+    clear_exports(data, older_than_s=86_400)  # another server may still be writing these
+    assert snapshot.exists() and list(directory.iterdir())
+    async with run_server():
+        assert not snapshot.exists() and not list(directory.iterdir())
+
+
+def test_unicode_line_breaks_do_not_hide_links_from_the_export():
+    from spunto.core.export import _rewrite_links
+
+    body = "one\u2028two\u2028three [i](/n/ID)\n\n```\n[i](/n/ID)\n```\n"
+    assert _rewrite_links(body, {"/n/ID": "other.md"}) == body.replace("/n/ID", "other.md", 1)

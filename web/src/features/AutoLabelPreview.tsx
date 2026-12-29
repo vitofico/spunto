@@ -1,14 +1,17 @@
 import { useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { t } from "../lib/i18n";
 import { AIUsageEstimate } from "./AIUsageEstimate";
 import { VocabularyOutput } from "./Vocabulary";
 export function AutoLabelPreview({ enabled }: { enabled: boolean }) {
   const [count, setCount] = useState(3);
+  const client = useQueryClient();
   const run = useMutation({
     mutationFn: () =>
       api.command("label-suggestions", "preview-labels", { limit: count }),
+    onSettled: () =>
+      void client.invalidateQueries({ queryKey: ["ai-estimate"] }),
   });
   return (
     <section>

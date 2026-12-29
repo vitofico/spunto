@@ -16,6 +16,7 @@ from spunto.store.db import now_ms
 
 _MARKDOWN = MarkdownIt("commonmark", {"html": False})
 _KEY = re.compile(r"[a-f0-9]{64}\Z")
+MAX_NEIGHBOURS = 4096  # The most that sqlite-vec returns for one query.
 
 
 class VectorUnavailable(RuntimeError):
@@ -747,6 +748,7 @@ class VectorIndex:
             scope_args.extend(note_ids)
         found = {}
         source_chunks = {}
+        neighbours = k
         async with self.store.read() as conn:
             self._check(generation, guard)
             if note_id is not None:
@@ -758,59 +760,82 @@ class VectorIndex:
                 if not eligible:
                     raise VectorUnavailable()
                 family = eligible[0][0] or note_id
-            for vector in vectors:
-                if scoped:
-                    rows = await conn.execute_fetchall(
-                        "SELECT n.id,vec_distance_cosine(v.embedding,?) AS distance,"  # noqa: S608
-                        "c.ordinal,c.text_hash "
-                        f"FROM {table_name(key)} v "  # noqa: S608
-                        "JOIN chunk c ON c.id=v.rowid JOIN note n ON n.id=c.note_id "
-                        "WHERE c.model_key=? AND n.private=0 AND n.machine=0 "
-                        "AND n.trashed_at IS NULL "
-                        "AND n.archived_at IS NULL AND (? OR n.origin!='external') "
-                        "AND (? IS NULL OR (n.id!=? AND n.id!=? "
-                        "AND (n.conflict_of IS NULL OR n.conflict_of!=?))) "
-                        + (" AND " + " AND ".join(scope_conditions) if scope_conditions else "")
-                        + " ORDER BY distance,n.id,c.ordinal LIMIT ?",
-                        [
-                            vector,
-                            key,
-                            int(external_ok),
-                            note_id,
-                            note_id,
-                            family,
-                            family,
-                            *scope_args,
-                            max(k, 20) if note_id else k,
-                        ],
+                # The index counts the nearest chunks before the note's own are excluded.
+                own, indexed = (
+                    await conn.execute_fetchall(
+                        "SELECT coalesce(sum(CASE WHEN n.id=? OR n.id=? OR n.conflict_of=? "
+                        "THEN 1 ELSE 0 END),0),count(*) "
+                        "FROM chunk c JOIN note n ON n.id=c.note_id WHERE c.model_key=?",
+                        (note_id, family, family, key),
                     )
-                else:
-                    rows = await conn.execute_fetchall(
-                        f"SELECT n.id,v.distance,c.ordinal,c.text_hash FROM {table_name(key)} v "  # noqa: S608
-                        "JOIN chunk c ON c.id=v.rowid JOIN note n ON n.id=c.note_id "
-                        "WHERE v.embedding MATCH ? AND k=? AND c.model_key=? "
-                        "AND n.private=0 AND n.machine=0 AND n.trashed_at IS NULL "
-                        "AND (? OR n.origin!='external') "
-                        "AND (? IS NULL OR (n.id!=? AND n.id!=? "
-                        "AND (n.conflict_of IS NULL OR n.conflict_of!=?)))",
-                        (
-                            vector,
-                            max(k, 20) if note_id else k,
-                            key,
-                            int(external_ok),
-                            note_id,
-                            note_id,
-                            family,
-                            family,
-                        ),
-                    )
-                for row in rows:
-                    score = 1.0 - row["distance"]
-                    found[row["id"]] = max(found.get(row["id"], -1), score)
-                    if include_chunks:
-                        chunks_for_note = source_chunks.setdefault(row["id"], {})
-                        chunk_key = row["ordinal"], row["text_hash"]
-                        chunks_for_note[chunk_key] = max(chunks_for_note.get(chunk_key, -1), score)
+                )[0]
+                neighbours = min(max(k, 20) + own, MAX_NEIGHBOURS)
+            for widened in (False, True):
+                for vector in vectors:
+                    if scoped:
+                        rows = await conn.execute_fetchall(
+                            "SELECT n.id,vec_distance_cosine(v.embedding,?) AS distance,"  # noqa: S608
+                            "c.ordinal,c.text_hash "
+                            f"FROM {table_name(key)} v "  # noqa: S608
+                            "JOIN chunk c ON c.id=v.rowid JOIN note n ON n.id=c.note_id "
+                            "WHERE c.model_key=? AND n.private=0 AND n.machine=0 "
+                            "AND n.trashed_at IS NULL "
+                            "AND n.archived_at IS NULL AND (? OR n.origin!='external') "
+                            "AND (? IS NULL OR (n.id!=? AND n.id!=? "
+                            "AND (n.conflict_of IS NULL OR n.conflict_of!=?))) "
+                            + (" AND " + " AND ".join(scope_conditions) if scope_conditions else "")
+                            + " ORDER BY distance,n.id,c.ordinal LIMIT ?",
+                            [
+                                vector,
+                                key,
+                                int(external_ok),
+                                note_id,
+                                note_id,
+                                family,
+                                family,
+                                *scope_args,
+                                max(k, 20) if note_id else k,
+                            ],
+                        )
+                    else:
+                        rows = await conn.execute_fetchall(
+                            "SELECT n.id,v.distance,c.ordinal,c.text_hash "  # noqa: S608
+                            f"FROM {table_name(key)} v "
+                            "JOIN chunk c ON c.id=v.rowid JOIN note n ON n.id=c.note_id "
+                            "WHERE v.embedding MATCH ? AND k=? AND c.model_key=? "
+                            "AND n.private=0 AND n.machine=0 AND n.trashed_at IS NULL "
+                            "AND (? OR n.origin!='external') "
+                            "AND (? IS NULL OR (n.id!=? AND n.id!=? "
+                            "AND (n.conflict_of IS NULL OR n.conflict_of!=?)))",
+                            (
+                                vector,
+                                neighbours,
+                                key,
+                                int(external_ok),
+                                note_id,
+                                note_id,
+                                family,
+                                family,
+                            ),
+                        )
+                    for row in rows:
+                        score = 1.0 - row["distance"]
+                        found[row["id"]] = max(found.get(row["id"], -1), score)
+                        if include_chunks:
+                            chunks_for_note = source_chunks.setdefault(row["id"], {})
+                            chunk_key = row["ordinal"], row["text_hash"]
+                            chunks_for_note[chunk_key] = max(
+                                chunks_for_note.get(chunk_key, -1), score
+                            )
+                if (
+                    widened
+                    or scoped
+                    or note_id is None
+                    or len(found) >= k
+                    or neighbours >= min(indexed, MAX_NEIGHBOURS)
+                ):
+                    break
+                neighbours = min(neighbours * 4, MAX_NEIGHBOURS)
         self._check(generation, guard)
         return [
             {

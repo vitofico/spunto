@@ -168,8 +168,11 @@ it.each(["Create note", "Apply change"])(
 );
 it("cancels a preview locally without a write or Undo affordance", () => {
   open();
-  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  const cancel = screen.getByRole("button", { name: "Cancel" });
+  cancel.focus();
+  fireEvent.click(cancel);
   expect(screen.getByRole("status").textContent).toBe("Proposal cancelled.");
+  expect(document.activeElement).toBe(screen.getByRole("status"));
   expect(screen.queryByRole("button", { name: "Apply change" })).toBeNull();
   expect(api.command).not.toHaveBeenCalled();
   expect(api.createNote).not.toHaveBeenCalled();
@@ -584,18 +587,21 @@ it("groups every authoritative preview part with its controls and offers revisio
   expect(api.createNote).not.toHaveBeenCalled();
 });
 
-it("explains the creation undo and chat lifetime beside its confirmed note link", async () => {
+it("explains the creation undo beside its confirmed note link", async () => {
   vi.mocked(api.command).mockResolvedValueOnce(acknowledgement("undo"));
   open("Create note");
-  fireEvent.click(screen.getByRole("button", { name: "Create note" }));
+  const create = screen.getByRole("button", { name: "Create note" });
+  create.focus();
+  fireEvent.click(create);
   await screen.findByText("Note created.");
   expect(
     screen.getByText(/Undo moves this note to Trash if it is unchanged/),
   ).toBeTruthy();
-  expect(screen.getByText(/opening a note leaves the chat/)).toBeTruthy();
-  expect(
-    screen.getByRole("link", { name: "Open note" }).getAttribute("href"),
-  ).toBe("/n/target");
+  expect(document.activeElement?.textContent).toBe("Note created.");
+  const link = screen.getByRole("link", { name: "Open note" });
+  expect(link.getAttribute("href")).toBe("/n/target");
+  expect(link.getAttribute("target")).toBe("_blank");
+  expect(link.getAttribute("rel")).toContain("noopener");
   expect(screen.queryByText("Not saved")).toBeNull();
   expect(screen.getByText("View original proposal")).toBeTruthy();
 });

@@ -5,11 +5,15 @@
     <string name="attachment_retry_upload">Riprova il caricamento</string>
     <string name="daily_append_today">Aggiungi a oggi</string>
     <string name="daily_append_explain">Aggiungi una scorciatoia per una nota giornaliera in questo spazio. Le voci si sincronizzano online.</string>
-    <string name="daily_boundary">Il giorno inizia alle %1$02d:%2$02d</string>
+    <string name="daily_boundary">Inizio del giorno: %1$s</string>
     <string name="daily_entry_hint">Aggiungi un pensiero alla nota di oggi</string>
     <string name="daily_not_synced">Ancora sul telefono</string>
     <string name="daily_retry">Riprova</string>
     <string name="daily_length">Massimo 20.000 caratteri per voce</string>
     <string name="shared_earlier">Note precedenti su questa pagina (%1$d)</string>
     <string name="plugin_totals_unavailable">Connettiti per aggiornare i dati sullo spazio utilizzato.</string>
+    <string name="daily_failed">Il server non è riuscito a salvare questa voce. Riprova più tardi.</string>
+    <string name="daily_failed_trashed">La nota di quel giorno è nel cestino. Ripristinala, poi riprova.</string>
+    <string name="daily_failed_invalid">Il server non ha accettato il testo, il giorno o l’ora di questa voce.</string>
+    <string name="daily_failed_access">Questo telefono non può aggiungere voci qui. Accedi di nuovo, poi riprova.</string>
 </resources>

@@ -17,6 +17,9 @@ from spunto.store.db import now_ms
 
 SESSION_MS = 30 * 86_400_000
 REAUTH_MS = 5 * 60_000
+# What other people see. A username already identifies its account, so the address stays
+# private; an account without one was found by its address and is shown with it.
+CONTACT_EMAIL = "CASE WHEN c.username IS NULL THEN a.email END AS email"
 
 
 def local_username(value):
@@ -128,6 +131,13 @@ class Accounts:
         ).fetchone()
         if account is None or account["closed_at"] is not None:
             raise Problem(403, "account_closed", "This account is closed.")
+        old = now_ms() - 30 * 86_400_000
+        await conn.execute(
+            "DELETE FROM public.spunto_login_session WHERE token_hash IN ("
+            "SELECT token_hash FROM public.spunto_login_session "
+            "WHERE expires_at<%s OR revoked_at<%s FOR UPDATE SKIP LOCKED)",
+            (old, old),
+        )
         token = "spunto_account_" + secrets.token_urlsafe(32)
         await conn.execute(
             "INSERT INTO public.spunto_login_session(token_hash,user_id,expires_at,auth_method) "
@@ -454,10 +464,11 @@ class Accounts:
         if username is not None:
             username = local_username(username)
         rows = await self.all(
-            "SELECT a.id,a.email,a.display_name,c.username FROM public.spunto_account a "
+            f"SELECT a.id,{CONTACT_EMAIL},a.display_name,c.username "  # noqa: S608
+            "FROM public.spunto_account a "
             "LEFT JOIN public.spunto_local_credential c ON c.user_id=a.id "
-            "WHERE (%s::text IS NOT NULL AND lower(a.email)=lower(%s)) "
-            "OR (%s::text IS NOT NULL AND a.id=%s) OR c.username=%s",
+            "WHERE a.closed_at IS NULL AND ((%s::text IS NOT NULL AND lower(a.email)=lower(%s)) "
+            "OR (%s::text IS NOT NULL AND a.id=%s) OR c.username=%s)",
             (email, email.strip() if email else None, user_id, user_id, username),
         )
         if len(rows) != 1:

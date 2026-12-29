@@ -4,6 +4,7 @@ from difflib import SequenceMatcher
 
 from pydantic import Field, model_validator
 
+from spunto.ai.errors import AIError
 from spunto.ai.output import Output
 from spunto.core.text import labels
 from spunto.host import Ctx, Plugin, validate_output
@@ -26,7 +27,7 @@ class Tidy(Output):
 
 @plugin.on("note.saved")
 async def saved(ctx: Ctx, note_id: str, note_version: int | None = None):
-    note = await eligible(ctx, note_id)
+    note = await eligible(ctx, note_id, background=True)
     if note and note["source"].get("ref") == "dictation":
         await ctx.enqueue(
             "tidy",
@@ -38,7 +39,7 @@ async def saved(ctx: Ctx, note_id: str, note_version: int | None = None):
 
 @plugin.job("tidy")
 async def automatic(ctx: Ctx, note_id: str, note_version: int):
-    note = await eligible(ctx, note_id)
+    note = await eligible(ctx, note_id, background=True)
     if note and note["version"] == note_version:
         return await tidy(ctx, note_id)
 
@@ -50,7 +51,13 @@ async def tidy(ctx: Ctx, note_id: str):
         return text(tr("This note is unavailable for Tidy."))
     prior = await ctx.storage.records.get("processed", note_id)
     if prior and prior["version"] == note["version"]:
-        return text(tr("A Tidy proposal was already offered for this version."))
+        return text(
+            tr(
+                "The text is already tidy."
+                if prior.get("outcome") == "tidy"
+                else "A Tidy proposal was already offered for this version."
+            )
+        )
     answer = await ctx.ai.chat(
         Tidy,
         prompt=(
@@ -61,12 +68,15 @@ async def tidy(ctx: Ctx, note_id: str):
         purpose="tidy",
         max_note_chars=20_000,
     )
-    if [x.key for x in labels(answer.body)] != [x.key for x in labels(note["body"])]:
-        raise ValueError("tidy_changed_labels")
-    if markdown_links(answer.body) != markdown_links(note["body"]):
-        raise ValueError("tidy_changed_links")
+    if [x.key for x in labels(answer.body)] != [
+        x.key for x in labels(note["body"])
+    ] or markdown_links(answer.body) != markdown_links(note["body"]):
+        raise AIError("validation", "ai_invalid_output")
     await unchanged(ctx, [note])
     if answer.body == note["body"]:
+        await ctx.storage.records.put(
+            "processed", note_id, {"version": note["version"], "outcome": "tidy"}, note_id=note_id
+        )
         return text(tr("The text is already tidy."))
     # Keep the last empty line so a final newline remains visible in the diff.
     before, after = note["body"].split("\n"), answer.body.split("\n")

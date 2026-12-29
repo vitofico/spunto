@@ -4,6 +4,7 @@ import fcntl
 import hashlib
 import os
 import re
+import shutil
 import sqlite3
 import tempfile
 from datetime import UTC, datetime
@@ -30,6 +31,9 @@ def write_snapshot(conn: sqlite3.Connection, directory: Path, now: datetime) -> 
     # files or overwrite each other's checksum for the same minute.
     with (directory / ".snapshot.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        # Under the lock these belong to attempts that were killed; each can hold a full copy.
+        for abandoned in directory.glob(".snapshot-*"):
+            shutil.rmtree(abandoned, ignore_errors=True)
         if target.exists():
             raise OperatorError(f"{target} already exists; take the next snapshot in a minute.")
         # Keep a lightweight marker if staging fails before a sidecar is published.
@@ -48,8 +52,18 @@ def write_snapshot(conn: sqlite3.Connection, directory: Path, now: datetime) -> 
             _sync_dir(directory)
             partial.rename(target)
             attempt.unlink(missing_ok=True)
+            _forget_failed_attempts(directory)
             _sync_dir(directory)
     return target
+
+
+def _forget_failed_attempts(directory: Path) -> None:
+    """A good snapshot ends the alarm that earlier attempts without a database raised."""
+    for marker in directory.glob(".*.partial"):
+        failed = directory / marker.name[1:].removesuffix(".partial")
+        if NAME.fullmatch(failed.name) and not failed.exists():
+            checksum_path(failed).unlink(missing_ok=True)
+            marker.unlink(missing_ok=True)
 
 
 def completed_snapshot(path: Path) -> bool:

@@ -630,6 +630,56 @@ async def test_host_catalog_lifecycle_and_core_lease_claims(pg, settings):
             await host.close()
 
 
+async def test_slow_job_keeps_its_lease_and_a_stopped_worker_loses_it(pg, settings):
+    from spunto.host import job_queue
+    from spunto.host.runtime import Host
+    from spunto.host.testing import FakeClock
+
+    _, bounds, _, _, _ = pg
+    clock, started, release, runs = FakeClock(), asyncio.Event(), asyncio.Event(), []
+    host = Host(bounds[0], settings, clock=clock, catalog=[])
+
+    async def slow():
+        runs.append(True)
+        started.set()
+        await release.wait()
+
+    async def lease():
+        async with host.store.read() as conn:
+            rows = await conn.execute_fetchall("SELECT lease_until FROM job WHERE kind='slow'")
+        return rows[0][0] if rows else None
+
+    host.register_core("slow", slow)
+    await host.enqueue_core("slow")
+    await host.start()
+    try:
+        async with asyncio.timeout(10):
+            await started.wait()
+            for _ in range(6):
+                clock.advance(job_queue.RENEW_SECONDS * 1000)
+                host._wake.set()
+                while await lease() != clock() + job_queue.LEASE_SECONDS * 1000:  # noqa: ASYNC110
+                    await asyncio.sleep(0.01)
+            # Another process looks for abandoned work after twelve minutes.
+            assert not await job_queue.claim(host.store, ["core"], clock(), 1)
+            release.set()
+            while await lease() is not None:  # noqa: ASYNC110
+                await asyncio.sleep(0.01)
+        assert len(runs) == 1
+        release.clear()
+        started.clear()
+        await host.enqueue_core("slow")
+        async with asyncio.timeout(10):
+            await started.wait()
+        host._closed = True
+        host._wake.set()
+        await host._worker
+        clock.advance(job_queue.LEASE_SECONDS * 1000)
+        assert len(await job_queue.claim(host.store, ["core"], clock(), 1)) == 1
+    finally:
+        await host.close()
+
+
 async def test_host_counter_json_archive_and_ai_stat_upserts(pg):
     _, bounds, _, _, _ = pg
     async with bounds[0].write() as connection:

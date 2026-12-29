@@ -4,6 +4,7 @@ import re
 
 from pydantic import Field, model_validator
 
+from spunto.ai.errors import AIError
 from spunto.ai.output import Output, field
 from spunto.api.errors import Problem
 from spunto.host import ContextError, Ctx, Plugin
@@ -170,7 +171,7 @@ async def develop(ctx: Ctx, note_id: str, *, sources=None):
         max_note_chars=50_000,
     )
     if seed["id"] not in answer.citations:
-        raise ValueError("development_must_link_seed")
+        raise AIError("validation", "ai_invalid_output")
     note = await write_machine(ctx, answer.body, answer.citations, sources, key)
     await ctx.storage.kv.set(key, note["id"])
     return {"type": "notes", "ids": [note["id"]]}

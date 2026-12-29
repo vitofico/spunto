@@ -160,3 +160,70 @@ def test_markdown_cli_dry_run_apply_and_stopped_service_lock(env, data_dir, tmp_
     assert '"created": 1' in capsys.readouterr().out
     assert cli.main(arguments) == 0
     assert '"unchanged": 1' in capsys.readouterr().out
+
+
+def test_stop_signal_ends_a_waiting_request_and_still_shuts_down_cleanly(env, data_dir):
+    import os
+    import signal
+    import socket
+    import subprocess
+    import threading
+    import time
+
+    import httpx
+
+    with socket.create_server(("127.0.0.1", 0)) as free:
+        port = free.getsockname()[1]
+    url = f"http://127.0.0.1:{port}"
+    server = subprocess.Popen(  # noqa: S603 -- this project's own entry point
+        [
+            sys.executable,
+            "-c",
+            "import sys; from spunto.cli import main; sys.exit(main(['serve']))",
+        ],
+        env={
+            **os.environ,
+            "SPUNTO_PUBLIC_URL": url,
+            "SPUNTO_HOST": "127.0.0.1",
+            "SPUNTO_PORT": str(port),
+            "SPUNTO_OWNER_PASSWORD": "synthetic stop owner",
+        },
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    waiting = None
+    try:
+        with httpx.Client(base_url=url, headers={"Origin": url}, timeout=30) as client:
+            deadline = time.monotonic() + 20
+            while True:
+                try:
+                    if client.get("/healthz").is_success:
+                        break
+                except httpx.TransportError:
+                    pass
+                assert time.monotonic() < deadline and server.poll() is None
+                time.sleep(0.05)
+            login = client.post("/api/v1/auth/login", json={"password": "synthetic stop owner"})
+            assert login.status_code == 204
+            now = client.get("/api/v1/changes/wait", params={"timeout": 0}).json()
+            current = {"cursor": now["cursor"], "plugins_rev": now["plugins_rev"]}
+
+            def wait():
+                try:
+                    client.get("/api/v1/changes/wait", params=current)
+                except httpx.TransportError:
+                    pass
+
+            waiting = threading.Thread(target=wait)
+            waiting.start()
+            time.sleep(0.5)
+            assert waiting.is_alive()
+            server.send_signal(signal.SIGTERM)
+            output, _ = server.communicate(timeout=8)
+            waiting.join(5)
+        assert "Spunto stopped" in output
+    finally:
+        if server.poll() is None:
+            server.kill()
+            server.communicate()

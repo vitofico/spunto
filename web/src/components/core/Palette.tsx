@@ -3,7 +3,14 @@ import CommandResult from "../../features/CommandResult";
 import { t, useLanguage } from "../../lib/i18n";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
-import { useLabels, useNote, useSearch, useWorkspaceRole } from "../../lib";
+import {
+  useLabels,
+  useNote,
+  useSearch,
+  useSettled,
+  useWorkspaceRole,
+} from "../../lib";
+import { openComposer } from "../../lib/composer";
 import { Icon } from "./Icon";
 import { PaletteCommands, type CommandOrigin } from "../../features/Slots";
 import { fold, noteSummary } from "../../lib/text";
@@ -63,15 +70,42 @@ export function Palette({
     { mode: "keyword", limit: 6 },
     searchReady,
   );
-  const notes = searchReady
-    ? (results.data?.pages.flatMap((page) => page.hits).slice(0, 6) ?? [])
-    : [];
+  // Offline the next search waits for the connection, and old notes would pass for its answer.
+  const searching =
+    !!keyword &&
+    !result &&
+    (!searchReady || (results.isPending && results.fetchStatus !== "paused"));
+  const notes = useSettled(
+    searchReady
+      ? (results.data?.pages.flatMap((page) => page.hits).slice(0, 6) ?? [])
+      : [],
+    searching,
+  );
   const labelQuery = fold(keyword.replace(/^#/, "").trim());
   const matchingLabels = (labels.data?.labels ?? [])
-    .filter((label) => fold(label.path).includes(labelQuery))
+    .map((label) => {
+      const path = fold(label.path);
+      const rank =
+        path === labelQuery
+          ? 0
+          : `/${path}`.includes(`/${labelQuery}`)
+            ? 1
+            : path.includes(labelQuery)
+              ? 2
+              : 3;
+      return { ...label, rank };
+    })
+    .filter((label) => label.rank < 3)
+    .sort((a, b) => a.rank - b.rank || (labelQuery ? b.count - a.count : 0))
     .slice(0, 4);
-  const matches = (label: string) =>
-    label.toLowerCase().includes(query.trim().toLowerCase());
+  const words = fold(keyword);
+  const matches = (label: string) => fold(label).includes(words);
+  const searchStatus =
+    !searchReady || results.error || notes.length
+      ? ""
+      : results.isPending
+        ? t("search.searching_your_notes")
+        : t("palette.no_notes_match_this_search");
   // Rows come from this file and from plugin commands, so selection works on the DOM.
   const rows = () => [
     ...(list.current?.querySelectorAll<HTMLElement>("button:not(:disabled)") ??
@@ -120,6 +154,8 @@ export function Palette({
     const key = (e: KeyboardEvent) => {
       if (e.defaultPrevented || document.querySelector("dialog[open]")) return;
       if (e.key === "Escape") {
+        // This Escape cancels an input method's composition, not the palette.
+        if (e.isComposing || e.keyCode === 229) return;
         e.preventDefault();
         if (result) dismissResult();
         else onClose();
@@ -157,7 +193,16 @@ export function Palette({
   }
   const actions: { label: string; keys?: string; run: () => void }[] = [
     ...(canEdit
-      ? [{ label: t("app.new_note"), keys: "n", run: () => go("/") }]
+      ? [
+          {
+            label: t("app.new_note"),
+            keys: "n",
+            run: () => {
+              onClose();
+              openComposer(location, navigate);
+            },
+          },
+        ]
       : []),
     { label: t("palette.go_to_archive"), run: () => go("/archive") },
     { label: t("app.go_to_trash"), keys: "g t", run: () => go("/trash") },
@@ -197,6 +242,8 @@ export function Palette({
           <input
             ref={input}
             type="search"
+            role="combobox"
+            aria-expanded={!result}
             aria-label={t("app.search_and_commands")}
             aria-autocomplete={result ? undefined : "list"}
             aria-controls={result ? undefined : "palette-options"}
@@ -318,28 +365,19 @@ export function Palette({
                 className="palette-group"
                 role="group"
                 aria-label={t("review.notes")}
+                aria-busy={searching}
               >
                 <div className="overline" aria-hidden="true">
                   {t("review.notes")}
                 </div>
-                {searchReady && results.isPending && (
-                  <p className="palette-status" role="status">
-                    {t("search.searching_your_notes")}
-                  </p>
-                )}
+                <p className="palette-status" role="status">
+                  {searchStatus}
+                </p>
                 {searchReady && results.error && (
                   <p className="palette-status error" role="alert">
                     {results.error.message}
                   </p>
                 )}
-                {searchReady &&
-                  !results.isPending &&
-                  !results.error &&
-                  !notes.length && (
-                    <p className="palette-status">
-                      {t("palette.no_notes_match_this_search")}
-                    </p>
-                  )}
                 {notes.map((note) => {
                   const { name, excerpt } = noteSummary(note);
                   return (

@@ -1,5 +1,5 @@
 import { t, useLanguage } from "../lib/i18n";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import type { Args, Json, Schema } from "../lib/types";
@@ -7,20 +7,26 @@ import { choiceLabel, humanize } from "./format";
 import styles from "./Feature.module.css";
 import { validSchema } from "./validSchema";
 export { validSchema } from "./validSchema";
-export function validateSettings(schema: Schema, values: Args): string | null {
+/** What is wrong with the values, and the setting to go back to when there is one. */
+export function validateSettings(
+  schema: Schema,
+  values: Args,
+): { field?: string; message: string } | null {
   if (!validSchema(schema))
-    return t("schemaform.this_settings_schema_is_unavailable");
+    return { message: t("schemaform.this_settings_schema_is_unavailable") };
   const properties = schema.properties ?? {};
   if (Object.keys(values).some((key) => !Object.hasOwn(properties, key)))
-    return t("schemaform.unknown_setting");
-  for (const [key, prop] of Object.entries(properties)) {
+    return { message: t("schemaform.unknown_setting") };
+  for (const [field, prop] of Object.entries(properties)) {
     if (prop["x-secret"]) continue;
-    const value = values[key];
+    const value = values[field];
+    const issue = (key: string, limits = {}) => ({
+      field,
+      message: t(key, { value1: prop.title ?? humanize(field), ...limits }),
+    });
     if (value === undefined) {
-      if (schema.required?.includes(key))
-        return t("schemaform.value1_is_required", {
-          value1: prop.title ?? humanize(key),
-        });
+      if (schema.required?.includes(field))
+        return issue("schemaform.value1_is_required");
       continue;
     }
     const type = prop.type;
@@ -35,35 +41,41 @@ export function validateSettings(schema: Schema, values: Args): string | null {
               Number.isFinite(value) &&
               (type !== "integer" || Number.isInteger(value));
     if (!valid || (prop.enum && !prop.enum.includes(value)))
-      return t("schemaform.value1_has_an_invalid_value", {
-        value1: prop.title ?? humanize(key),
-      });
+      return issue("schemaform.value1_has_an_invalid_value");
     if (
       typeof value === "number" &&
       (value < (prop.minimum ?? -Infinity) ||
         value > (prop.maximum ?? Infinity))
     )
-      return t("schemaform.value1_is_outside_its_range", {
-        value1: prop.title ?? humanize(key),
-      });
-    if (
-      typeof value === "string" &&
-      ([...value].length < (prop.minLength ?? 0) ||
-        [...value].length > (prop.maxLength ?? 100000))
-    )
-      return t("schemaform.value1_has_an_invalid_length", {
-        value1: prop.title ?? humanize(key),
-      });
+      return issue("schemaform.value1_is_outside_its_range");
+    if (typeof value === "string") {
+      const length = [...value].length;
+      const minimum = prop.minLength ?? 0;
+      const maximum = prop.maxLength ?? 100000;
+      if (length < minimum)
+        return issue("schemaform.value1_is_too_short", { minimum });
+      if (length > maximum)
+        return issue("schemaform.value1_is_too_long", { maximum });
+    }
     if (
       typeof value === "string" &&
       (prop as Record<string, unknown>).format === "time" &&
       !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)
     )
-      return t("schemaform.value1_must_be_a_time", {
-        value1: prop.title ?? humanize(key),
-      });
+      return issue("schemaform.value1_must_be_a_time");
   }
   return null;
+}
+/** Characters left, once a text comes near its limit or passes it. */
+function remainingLength(prop: Schema, value: Json) {
+  if (prop.type !== "string" || typeof value !== "string" || !prop.maxLength)
+    return null;
+  const remaining = prop.maxLength - [...value].length;
+  return remaining <= prop.maxLength / 5 ? remaining : null;
+}
+function withEntry(value: string[], entry: string) {
+  const text = entry.trim();
+  return text && !value.includes(text) ? [...value, text] : value;
 }
 function StringList({
   value,
@@ -71,9 +83,18 @@ function StringList({
   label,
   disabled,
   labels = false,
+  entry,
+  onEntry,
+  ...field
 }: {
+  id: string;
+  "aria-describedby"?: string;
+  "aria-invalid"?: true;
   value: string[];
   onChange: (value: string[]) => void;
+  /** Text typed but not added yet; the form adds it when it is submitted. */
+  entry: string;
+  onEntry: (entry: string) => void;
   label: string;
   disabled: boolean;
   labels?: boolean;
@@ -85,7 +106,11 @@ function StringList({
     enabled: labels,
   });
   const listId = useId();
-  const [entry, setEntry] = useState("");
+  const add = () => {
+    const next = withEntry(value, entry);
+    if (next !== value) onChange(next);
+    onEntry("");
+  };
   return (
     <div>
       <div className={styles.chips}>
@@ -112,29 +137,26 @@ function StringList({
       )}
       <div className={styles.row}>
         <input
+          {...field}
           className="field"
           aria-label={t("schemaform.add_value1", { value1: label })}
           list={labels ? listId : undefined}
           value={entry}
           disabled={disabled}
-          onChange={(e) => setEntry(e.target.value)}
+          onChange={(e) => onEntry(e.target.value)}
           onKeyDown={(e) => {
+            // The Enter that ends a composition picks a word, not the whole entry.
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (e.key === "Enter") {
               e.preventDefault();
-              if (entry.trim() && !value.includes(entry.trim()))
-                onChange([...value, entry.trim()]);
-              setEntry("");
+              add();
             }
           }}
         />
         <button
           type="button"
           disabled={disabled || !entry.trim()}
-          onClick={() => {
-            if (!value.includes(entry.trim()))
-              onChange([...value, entry.trim()]);
-            setEntry("");
-          }}
+          onClick={add}
         >
           {t("schemaform.add")}
         </button>
@@ -142,12 +164,43 @@ function StringList({
     </div>
   );
 }
+/** What the form shows for a setting before anyone edits it. */
+function startingValues(schema: Schema, initial: Args) {
+  return Object.fromEntries(
+    Object.entries(schema.properties ?? {})
+      .filter(([, prop]) => !prop["x-secret"])
+      .map(([key, prop]) => [
+        key,
+        initial[key] ??
+          prop.default ??
+          (prop.type === "boolean"
+            ? false
+            : prop.type === "array"
+              ? []
+              : prop.type === "number" || prop.type === "integer"
+                ? (prop.minimum ?? 0)
+                : ""),
+      ]),
+  ) as Args;
+}
+/** A setting can sit in a closed section: open it, or there is nothing to focus. */
+function focusField(id: string) {
+  const field = document.getElementById(id);
+  for (
+    let section = field?.closest("details");
+    section;
+    section = section.parentElement?.closest("details")
+  )
+    section.open = true;
+  field?.focus();
+}
 export function SchemaForm({
   schema,
   initial = {},
   pluginId = "",
   secrets = {},
   onSave,
+  onEdit,
   disabled = false,
   busy = false,
   submitLabel = t("schemaform.save_settings"),
@@ -157,12 +210,14 @@ export function SchemaForm({
   optionalDetails,
   submitDisabled = false,
   submitOnChange = false,
+  readOnly = false,
 }: {
   schema: Schema;
   initial?: Args;
   pluginId?: string;
   secrets?: Record<string, { set: boolean; source: string }>;
   onSave: (values: Args) => void;
+  onEdit?: () => void;
   disabled?: boolean;
   busy?: boolean;
   submitLabel?: string;
@@ -172,39 +227,47 @@ export function SchemaForm({
   optionalDetails?: { label: string; fields: readonly string[] };
   submitDisabled?: boolean;
   submitOnChange?: boolean;
+  /** Shows the values to someone who may not change them. */
+  readOnly?: boolean;
 }) {
   useLanguage();
   const id = useId();
-  const [values, setValues] = useState<Args>(
-    () =>
-      Object.fromEntries(
-        Object.entries(schema.properties ?? {})
-          .filter(([, prop]) => !prop["x-secret"])
-          .map(([key, prop]) => [
-            key,
-            initial[key] ??
-              prop.default ??
-              (prop.type === "boolean"
-                ? false
-                : prop.type === "array"
-                  ? []
-                  : prop.type === "number" || prop.type === "integer"
-                    ? (prop.minimum ?? 0)
-                    : ""),
-          ]),
-      ) as Args,
-  );
-  const [error, setError] = useState<string | null>(null);
+  const [values, setValues] = useState(() => startingValues(schema, initial));
+  const [entries, setEntries] = useState<Record<string, string>>({});
+  const [error, setError] = useState<ReturnType<typeof validateSettings>>(null);
+  const locked = disabled || busy || readOnly;
+  // Values saved here or on another device arrive while the form is open: they replace
+  // what it shows, unless someone is editing it.
+  const source = JSON.stringify(initial);
+  const [baseline, setBaseline] = useState({ source, values });
+  if (source !== baseline.source) {
+    const next = startingValues(schema, initial);
+    setBaseline({ source, values: next });
+    if (
+      JSON.stringify(values) === JSON.stringify(baseline.values) &&
+      !Object.values(entries).some((entry) => entry.trim())
+    )
+      setValues(next);
+  }
+  // The button is disabled while saving, which drops the focus it had.
+  const submit = useRef<HTMLButtonElement>(null);
+  const wasBusy = useRef(false);
+  useEffect(() => {
+    if (wasBusy.current && !busy && document.activeElement === document.body)
+      submit.current?.focus({ preventScroll: true });
+    wasBusy.current = busy;
+  }, [busy]);
   if (!validSchema(schema))
     return (
       <p className="error" role="alert">
         {t("schemaform.this_settings_schema_is_unavailable")}
       </p>
     );
-  const entries = Object.entries(schema.properties ?? {});
+  const properties = Object.entries(schema.properties ?? {});
   const unchanged =
     submitOnChange &&
-    !entries.some(
+    !Object.values(entries).some((entry) => entry.trim()) &&
+    !properties.some(
       ([key, prop]) =>
         !hiddenFields.includes(key) && values[key] !== prop.default,
     );
@@ -230,8 +293,14 @@ export function SchemaForm({
         const fieldId = `${id}-${key}`;
         const value = values[key];
         const extra = prop as Record<string, unknown>;
-        const update = (next: Json) =>
+        const edited = () => {
+          onEdit?.();
+          setError((prior) => (prior?.field === key ? null : prior));
+        };
+        const update = (next: Json) => {
+          edited();
           setValues((prior) => ({ ...prior, [key]: next }));
+        };
         if (prop["x-secret"])
           return (
             <div className={styles.formField} key={key}>
@@ -250,22 +319,54 @@ export function SchemaForm({
               {prop.description && <small>{prop.description}</small>}
             </div>
           );
+        const segments = !!prop.enum && prop.enum.length <= 3;
+        const onDevice = extra["x-scope"] === "device";
+        const remaining = remainingLength(prop, value);
+        const invalid = error?.field === key;
+        const control = {
+          id: fieldId,
+          "aria-invalid":
+            invalid || (remaining !== null && remaining < 0)
+              ? (true as const)
+              : undefined,
+          "aria-describedby":
+            [
+              quietMode && `${fieldId}-behavior`,
+              remaining !== null && `${fieldId}-remaining`,
+              onDevice && `${fieldId}-device`,
+              prop.description && `${fieldId}-help`,
+              invalid && `${id}-error`,
+            ]
+              .filter(Boolean)
+              .join(" ") || undefined,
+        };
         const field = (
           <div className={styles.formField} key={key}>
-            <label htmlFor={fieldId}>{label}</label>
-            {quietMode && <small>{t(`quiet.behavior.${pluginId}`)}</small>}
+            {segments ? (
+              <span id={`${fieldId}-label`}>{label}</span>
+            ) : (
+              <label htmlFor={fieldId}>{label}</label>
+            )}
+            {quietMode && (
+              <small id={`${fieldId}-behavior`}>
+                {t(`quiet.behavior.${pluginId}`)}
+              </small>
+            )}
             {prop.enum ? (
-              prop.enum.length <= 3 ? (
+              segments ? (
                 <div
+                  id={fieldId}
                   className={styles.segments}
                   role="group"
-                  aria-label={label}
+                  tabIndex={-1}
+                  aria-labelledby={`${fieldId}-label`}
+                  aria-describedby={control["aria-describedby"]}
                 >
                   {prop.enum.map((choice, i) => (
                     <button
                       type="button"
                       key={i}
-                      disabled={disabled || busy}
+                      disabled={locked}
                       aria-pressed={value === choice}
                       onClick={() => update(choice)}
                     >
@@ -278,10 +379,10 @@ export function SchemaForm({
                 </div>
               ) : (
                 <select
+                  {...control}
                   className="field"
-                  id={fieldId}
                   value={prop.enum.findIndex((x) => x === value)}
-                  disabled={disabled || busy}
+                  disabled={locked}
                   onChange={(e) => update(prop.enum![Number(e.target.value)])}
                 >
                   {prop.enum.map((choice, i) => (
@@ -296,17 +397,23 @@ export function SchemaForm({
               )
             ) : prop.type === "boolean" ? (
               <input
-                id={fieldId}
+                {...control}
                 type="checkbox"
                 className={styles.switch}
                 role="switch"
                 checked={value === true}
-                disabled={disabled || busy}
+                disabled={locked}
                 onChange={(e) => update(e.target.checked)}
               />
             ) : prop.type === "array" ? (
               <StringList
+                {...control}
                 label={label}
+                entry={entries[key] ?? ""}
+                onEntry={(entry) => {
+                  edited();
+                  setEntries((prior) => ({ ...prior, [key]: entry }));
+                }}
                 labels={
                   (prop.items as Record<string, unknown>)?.format === "label" ||
                   extra.format === "label"
@@ -317,24 +424,24 @@ export function SchemaForm({
                     : []
                 }
                 onChange={update}
-                disabled={disabled || busy}
+                disabled={locked}
               />
             ) : prop.type === "string" &&
               (prop.maxLength ?? 0) > 280 &&
               !prop.format ? (
               <textarea
+                {...control}
                 className="field"
-                id={fieldId}
                 value={typeof value === "string" ? value : ""}
                 rows={4}
                 required={schema.required?.includes(key)}
-                disabled={disabled || busy}
+                disabled={locked}
                 onChange={(e) => update(e.target.value)}
               />
             ) : (
               <input
+                {...control}
                 className="field"
-                id={fieldId}
                 type={
                   extra.format === "time" || extra.format === "date"
                     ? extra.format
@@ -351,7 +458,7 @@ export function SchemaForm({
                 min={prop.minimum}
                 max={prop.maximum}
                 required={schema.required?.includes(key)}
-                disabled={disabled || busy}
+                disabled={locked}
                 onChange={(e) =>
                   update(
                     prop.type === "number" || prop.type === "integer"
@@ -361,10 +468,23 @@ export function SchemaForm({
                 }
               />
             )}
-            {extra["x-scope"] === "device" && (
-              <small>{t("schemaform.this_browser_only")}</small>
+            {remaining !== null && (
+              <small
+                id={`${fieldId}-remaining`}
+                className={remaining < 0 ? "error" : undefined}
+              >
+                {t(remaining < 0 ? "fmt.excess" : "fmt.remaining")}:{" "}
+                {Math.abs(remaining)}
+              </small>
             )}
-            {prop.description && <small>{prop.description}</small>}
+            {onDevice && (
+              <small id={`${fieldId}-device`}>
+                {t("schemaform.this_browser_only")}
+              </small>
+            )}
+            {prop.description && (
+              <small id={`${fieldId}-help`}>{prop.description}</small>
+            )}
           </div>
         );
         return key === advancedField ? (
@@ -383,27 +503,32 @@ export function SchemaForm({
       onSubmit={(e) => {
         e.preventDefault();
         if (disabled || busy || submitDisabled || unchanged) return;
-        const issue = validateSettings(schema, values);
+        const complete = { ...values };
+        for (const [key, entry] of Object.entries(entries))
+          complete[key] = withEntry(values[key] as string[], entry);
+        setValues(complete);
+        setEntries({});
+        const issue = validateSettings(schema, complete);
         setError(issue);
-        if (!issue) onSave(values);
+        if (!issue) onSave(complete);
+        else if (issue.field) focusField(`${id}-${issue.field}`);
       }}
     >
-      {renderFields(entries.filter(([key]) => !optional(key)))}
-      {optionalDetails && entries.some(([key]) => optional(key)) && (
+      {renderFields(properties.filter(([key]) => !optional(key)))}
+      {optionalDetails && properties.some(([key]) => optional(key)) && (
         <details className={styles.formDetails}>
           <summary>{optionalDetails.label}</summary>
-          {renderFields(entries.filter(([key]) => optional(key)))}
+          {renderFields(properties.filter(([key]) => optional(key)))}
         </details>
       )}
       {error && (
-        <p className="error" role="alert">
-          {error}
+        <p className="error" role="alert" id={`${id}-error`}>
+          {error.message}
         </p>
       )}
-      {Object.values(schema.properties ?? {}).some(
-        (prop) => !prop["x-secret"],
-      ) && (
+      {!readOnly && properties.some(([, prop]) => !prop["x-secret"]) && (
         <button
+          ref={submit}
           className="primary"
           disabled={disabled || busy || submitDisabled || unchanged}
         >

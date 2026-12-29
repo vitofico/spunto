@@ -5,7 +5,8 @@ import java.io.File
 import java.security.MessageDigest
 
 const val LEGACY_UPLOAD_LIMIT=5_000_000L
-const val IMAGE_IMPORT_LIMIT=5_000_000L
+/** The server's limit, up to 10 MB. Before a server is known, 5 MB. */
+fun imageLimit(state:SyncStateEntity?)=minOf(state?.maxUploadBytes?:LEGACY_UPLOAD_LIMIT,GENERATED_IMAGE_LIMIT)
 
 data class RecordingFile(val durationMs:Long,val byteSize:Long,val sha256:String)
 /** Bounded container validation; it proves packet structure without claiming decoded audio quality. */

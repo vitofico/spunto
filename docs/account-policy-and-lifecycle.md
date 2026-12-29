@@ -57,7 +57,8 @@ boolean `delete_owned_shared`. A local account also supplies `current_password`.
 An SSO-only account first completes fresh verification through
 `/api/v1/auth/oidc/start?reauth=account-delete`; the signed provider authentication
 must bind the same issuer/subject, account and session. The one-use proof expires.
-That verification returns to `/cloud/account?security=reauthenticated`, an
+That verification returns to `/cloud/account?security=reauthenticated`, or to
+`/cloud/account?sign_in=<code>` when it fails, an
 integration route for a same-origin account UI; the bundled settings screen does
 not supply the account-closure journey. An integrating UI must serve that route.
 
@@ -79,7 +80,8 @@ ingress and send the exact prepared receipt:
 
 Close rechecks shared-data ownership, blocks sign-in and revokes browser,
 paired-device and access-token credentials, including those issued in another
-owner's space. Purge removes owned spaces and their runtime files, removes this
+owner's space. It also stops the background work of the account's own spaces, so
+their schedules, AI calls, mail polling and webhooks end at once. Purge removes owned spaces and their runtime files, removes this
 account's membership/grants elsewhere, and retains other owners' data. Repeating
 close/purge is idempotent. The operation record and a digest of a closed external
 identity remain to prevent automatic recreation. Separate identity-provider and

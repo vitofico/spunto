@@ -114,6 +114,21 @@ class ApiClientTest {
    try { api.meta();fail("Ordinary requests must retain their short injected deadline") } catch(expected:java.io.IOException) { }
   } finally { client.connectionPool.evictAll();client.dispatcher.executorService.shutdown() }
  }
+ @Test fun slowTransfersFinishWhileAStalledOneStillFails() = runBlocking {
+  val client=OkHttpClient.Builder().readTimeout(1,TimeUnit.SECONDS).callTimeout(300,TimeUnit.MILLISECONDS).build()
+  val api=ApiClient(AuthConfig(server.url("/").toString(),"test-synthetic","device","Test",true),client)
+  val folder=kotlin.io.path.createTempDirectory("synthetic-transfer").toFile()
+  try {
+   val body="x".repeat(400)
+   val file=java.io.File(folder,"up").apply {writeText(body)}
+   server.enqueue(MockResponse().setBody("""{"id":"synthetic"}""").throttleBody(100,100,TimeUnit.MILLISECONDS))
+   assertEquals("synthetic",api.uploadNamed(file.path,"audio/ogg","clip.ogg")["id"]!!.jsonPrimitive.content)
+   server.enqueue(MockResponse().setBody(body).throttleBody(100,150,TimeUnit.MILLISECONDS))
+   assertEquals(body,api.downloadAttachment(uuidV7(),java.io.File(folder,"down"),1000).readText())
+   server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+   assertTrue(runCatching {api.uploadNamed(file.path,"audio/ogg","clip.ogg")}.exceptionOrNull() is java.net.SocketTimeoutException)
+  } finally {folder.deleteRecursively();client.connectionPool.evictAll();client.dispatcher.executorService.shutdown()}
+ }
  @Test fun extendedAskStillCancelsPromptly() = runBlocking {
   server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
   val job=launch(Dispatchers.Default) { api().post("/api/v1/plugins/ask/commands/ask",buildJsonObject { put("question","Synthetic question") }) }

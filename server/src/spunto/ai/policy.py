@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import time
 from urllib.parse import quote
 
@@ -9,6 +10,7 @@ import httpx
 
 from spunto.ai.quota import ACTIONS
 
+log = logging.getLogger("spunto.ai")
 RESOURCES = {
     "storage_bytes",
     "file_bytes",
@@ -26,6 +28,7 @@ class HTTPPolicy:
         self.client = client or httpx.AsyncClient(timeout=3, follow_redirects=False)
         self._owns_client = client is None
         self._cache, self._locks = {}, {}
+        self._warned_at = None
         self.fallback_resources = resources or {}
 
     async def limits(self, account_id):
@@ -42,7 +45,12 @@ class HTTPPolicy:
             if cached and cached[0] > self.clock():
                 return cached[1]
 
-            def fallback():
+            def fallback(reason, status=None):
+                if self._warned_at is None or self.clock() - self._warned_at >= 60:
+                    self._warned_at = self.clock()
+                    log.warning(
+                        "code=allowance_policy_failed reason=%s status=%s", reason, status or "-"
+                    )
                 # Short backoff bounds retries without extending an expired allowance.
                 result = {"limits": self.fallback, "resources": self.fallback_resources}
                 self._cache[account_id] = (self.clock() + 15, result)
@@ -60,12 +68,12 @@ class HTTPPolicy:
                     ) as response,
                 ):
                     if response.status_code != 200:
-                        return fallback()
+                        return fallback("http_status", response.status_code)
                     raw = bytearray()
                     async for chunk in response.aiter_bytes():
                         raw.extend(chunk)
                         if len(raw) > 16_384:
-                            return fallback()
+                            return fallback("too_large")
                 data = json.loads(raw)
                 now = self.clock()
                 limits, expires = data["limits"], data["expires_at"]
@@ -89,12 +97,16 @@ class HTTPPolicy:
                         for v in resources.values()
                     )
                 ):
-                    return fallback()
+                    return fallback("invalid")
                 result = {"limits": limits, "resources": resources}
                 self._cache[account_id] = (min(expires, now + 120), result)
                 return result
-            except httpx.HTTPError, ValueError, KeyError, TypeError, TimeoutError:
-                return fallback()
+            except httpx.TimeoutException, TimeoutError:
+                return fallback("timeout")
+            except httpx.HTTPError:
+                return fallback("unreachable")
+            except ValueError, KeyError, TypeError:
+                return fallback("invalid")
 
     async def close(self):
         if self._owns_client:

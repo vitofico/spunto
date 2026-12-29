@@ -12,7 +12,7 @@ import {
 import { useLocation } from "wouter";
 import {
   api,
-  queryClient,
+  invalidateContent,
   useNotes,
   useDraftEditor,
   useDeleteLabel,
@@ -34,6 +34,7 @@ import { Editor } from "../components/core/Editor";
 import { Icon } from "../components/core/Icon";
 import { MoreMenu } from "../components/core/Menu";
 import { NotFound } from "../components/core/NotFound";
+import { Loading } from "../components/core/PageState";
 import { useConfirm } from "../components/core/ConfirmDialog";
 import { useToast } from "../components/core/Toast";
 import { TimelinePages } from "../components/core/TimelinePages";
@@ -126,7 +127,7 @@ export default function Timeline({
   const labels = useLabels();
   const remove = useDeleteLabel();
   const [action, setAction] = useState<"rename" | "merge" | null>(null);
-  const [emptyBusy, setEmptyBusy] = useState(false);
+  const [emptying, setEmptying] = useState<"counting" | "deleting">();
   const [emptyError, setEmptyError] = useState<string | null>(null);
   const reviewDate = useRef<HTMLInputElement>(null);
   const all = useMemo(
@@ -173,8 +174,10 @@ export default function Timeline({
       draft.setBody(appendLabel(draft.body, label));
     setDraftEpoch((draft) => draft + 1);
     setAddLabel(true);
-    await draft.save();
+    const saving = draft.save();
+    // Not after the request: by then the writer may be somewhere else.
     document.getElementById("composer")?.focus();
+    await saving;
   }
   async function removeLabel() {
     if (!label) return;
@@ -244,11 +247,11 @@ export default function Timeline({
     });
   }
   async function emptyTrash() {
-    setEmptyBusy(true);
+    setEmptying("counting");
     setEmptyError(null);
     try {
       const preview = await api.trashPreview();
-      setEmptyBusy(false);
+      setEmptying(undefined);
       if (
         await confirm({
           title: t("timeline.delete_value1_forever", {
@@ -259,8 +262,14 @@ export default function Timeline({
           danger: true,
         })
       ) {
-        await api.emptyTrash(preview.revision);
-        await queryClient.invalidateQueries({ queryKey: ["notes"] });
+        setEmptying("deleting");
+        const { deleted } = await api.emptyTrash(preview.revision);
+        toast.show({
+          message: t("timeline.deleted_value1_forever", {
+            value1: notesCount(deleted),
+          }),
+        });
+        await invalidateContent();
       }
     } catch (error) {
       setEmptyError(
@@ -273,7 +282,7 @@ export default function Timeline({
             : t("timeline.could_not_empty_trash_try_again"),
       );
     } finally {
-      setEmptyBusy(false);
+      setEmptying(undefined);
     }
   }
   if (view.includes("/") && manifest.data && !pluginView)
@@ -491,18 +500,41 @@ export default function Timeline({
       )}
       {view === "trash" && all.length > 0 && (
         <p className="muted">
-          {t("timeline.notes_here_are_deleted_for_good_after_30")}
+          {t("timeline.notes_here_are_deleted_for_good_after_30")}{" "}
+          {canEdit && (
+            <button
+              className="button danger"
+              disabled={!!emptying}
+              onClick={() => void emptyTrash()}
+            >
+              {emptying === "counting"
+                ? t("timeline.counting_notes")
+                : emptying
+                  ? t("timeline.deleting_notes")
+                  : t("timeline.empty_trash")}
+            </button>
+          )}
+        </p>
+      )}
+      {emptyError && (
+        <p className="error" role="alert">
+          {emptyError}
         </p>
       )}
       {notes.isPending && (
-        <p className="page-status" role="status">
-          {t("timeline.loading_notes")}
-        </p>
+        <Loading query={notes}>{t("timeline.loading_notes")}</Loading>
       )}
       {notes.isError && (
         <p className="error" role="alert">
           {notes.error.message}{" "}
-          <button className="button" onClick={() => void notes.refetch()}>
+          <button
+            className="button"
+            onClick={() =>
+              void (notes.isFetchNextPageError
+                ? notes.fetchNextPage()
+                : notes.refetch())
+            }
+          >
             {t("app.try_again")}
           </button>
         </p>
@@ -553,22 +585,9 @@ export default function Timeline({
           tasks={view === "tasks/tasks"}
           hasNext={notes.hasNextPage}
           loading={notes.isFetchingNextPage}
+          failed={notes.isFetchNextPageError}
           fetchNext={notes.fetchNextPage}
         />
-      )}
-      {view === "trash" && canEdit && all.length > 0 && (
-        <button
-          className="button danger"
-          disabled={emptyBusy}
-          onClick={() => void emptyTrash()}
-        >
-          {emptyBusy ? t("timeline.counting_notes") : t("timeline.empty_trash")}
-        </button>
-      )}
-      {emptyError && (
-        <p className="error" role="alert">
-          {emptyError}
-        </p>
       )}
     </>
   );

@@ -132,6 +132,28 @@ async def test_rejects_invalid_identity_claims(provider, claims):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("claims", "expected"),
+    [
+        ({"preferred_username": "synthetic.user"}, "Synthetic User"),
+        ({"name": None, "preferred_username": "synthetic.user"}, "synthetic.user"),
+        ({"name": " ", "preferred_username": "synthetic.user"}, "synthetic.user"),
+        ({"name": None, "preferred_username": 7}, None),
+        ({"name": None}, None),
+    ],
+)
+async def test_username_names_a_person_without_a_display_name(provider, claims, expected):
+    state, transport = provider
+    # The provider's clock is half a minute ahead of ours.
+    state["claims"] = claims | {"iat": int(time.time()) + 30}
+    async with httpx.AsyncClient(transport=transport) as http:
+        client = OIDCClient(settings(), http_client=http)
+        authorization, _ = await begin(client, state)
+        identity = await client.complete("synthetic-code", authorization.state, BROWSER)
+    assert identity.display_name == expected
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("wrong", ["state", "browser", "expiry"])
 async def test_state_browser_and_expiry_fail_before_code_exchange(provider, wrong):
     state, transport = provider

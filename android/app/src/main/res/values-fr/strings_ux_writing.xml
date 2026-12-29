@@ -33,4 +33,6 @@
     <string name="fmt_select">Sélectionnez d’abord du texte.</string>
     <string name="fmt_rest">Autres outils</string>
     <string name="fmt_none">Le texte du brouillon n’est pas envoyé.</string>
+    <string name="edits_discard_title">Ignorer les modifications non enregistrées ?</string>
+    <string name="edits_keep">Continuer à modifier</string>
 </resources>

@@ -74,23 +74,43 @@ def used(input_tokens, output_tokens):
                 setattr(usage, name, getattr(usage, name) + value)
 
 
+def _day(now):
+    start = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    return start.strftime("%Y-%m-%d"), start + timedelta(days=1)
+
+
 def _month(now):
     start = now.astimezone(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     following = start.replace(year=start.year + (start.month == 12), month=start.month % 12 + 1)
     return start.strftime("%Y-%m"), following
 
 
+# Further limits of a hosted policy, each with the period it counts.
+_WINDOWS = {"ask_daily": _day, "transcription_seconds_monthly": _month}
+
+
 class QuotaExceeded(AIError):
-    def __init__(self, action, limit, resets_at, now):
+    def __init__(self, action, limit, resets_at, now, resource=None):
         # Paused jobs look again hourly, so a raised limit resumes them without a restart.
         wait = (resets_at - now).total_seconds()
         super().__init__("unavailable", "ai_quota_exhausted", retry_after=min(3600, wait))
         self.action, self.limit, self.resets_at = action, limit, resets_at
+        self.resource = resource
+
+    @property
+    def amount(self):
+        if self.resource == "transcription_seconds_monthly":
+            return f"{self.limit / 60:g} min"
+        return str(self.limit)
 
     @property
     def detail(self):
+        title = TITLES[self.action]
+        if self.limit == 0:
+            return f"{title} is not included in your plan. Notes and search keep working."
+        period = "today's" if self.resource == "ask_daily" else "this month's"
         return (
-            f"{TITLES[self.action]} has used this month's allowance ({self.limit}) and resumes "
+            f"{title} has used {period} allowance ({self.amount}) and resumes "
             f"on {self.resets_at.day} {self.resets_at:%B}. Notes and search keep working."
         )
 
@@ -111,7 +131,7 @@ class AccountQuota:
         resources = await self.policy.resources(self.user_id) if self.policy else {}
         extra = []
         if action == "ask" and resources.get("ask_daily") is not None:
-            extra.append((now.strftime("%Y-%m-%d"), "ask_daily", 1, resources["ask_daily"]))
+            extra.append((_day(now)[0], "ask_daily", 1, resources["ask_daily"]))
         if action == "transcribe" and resources.get("transcription_seconds_monthly") is not None:
             if seconds <= 0:
                 raise AIError("refused", "ai_audio_duration_unverified")
@@ -144,14 +164,7 @@ class AccountQuota:
                     )
                 ).fetchone()
                 if counted is None:
-                    renewal = (
-                        (now.astimezone(UTC) + timedelta(days=1)).replace(
-                            hour=0, minute=0, second=0, microsecond=0
-                        )
-                        if name == "ask_daily"
-                        else resets_at
-                    )
-                    raise QuotaExceeded(action, cap, renewal, now)
+                    raise QuotaExceeded(action, cap, _WINDOWS[name](now)[1], now, name)
             row = (
                 await (
                     await conn.execute(
@@ -186,12 +199,32 @@ class AccountQuota:
 
     async def status(self):
         limits = await self.policy.limits(self.user_id) if self.policy else self.limits
-        period, resets_at = _month(self.clock())
+        capped = await self.policy.resources(self.user_id) if self.policy else {}
+        now = self.clock()
+        period, resets_at = _month(now)
         rows = await self.accounts.all(
             "SELECT action,calls FROM public.spunto_ai_usage WHERE user_id=%s AND period=%s",
             (self.user_id, period),
         )
         calls = {row["action"]: row["calls"] for row in rows}
+        resources = []
+        for name, window in _WINDOWS.items():
+            if (limit := capped.get(name)) is None:
+                continue
+            bucket, renewal = window(now)
+            counted = await self.accounts.all(
+                "SELECT used FROM public.spunto_account_counter "
+                "WHERE user_id=%s AND period=%s AND action=%s",
+                (self.user_id, bucket, name),
+            )
+            resources.append(
+                {
+                    "resource": name,
+                    "used": counted[0]["used"] if counted else 0,
+                    "limit": limit,
+                    "resets_at": renewal.isoformat().replace("+00:00", "Z"),
+                }
+            )
         return {
             "period": period,
             "resets_at": resets_at.isoformat().replace("+00:00", "Z"),
@@ -199,4 +232,5 @@ class AccountQuota:
                 {"action": name, "used": calls.get(name, 0), "limit": limits[name]}
                 for name in ACTIONS
             ],
+            "resources": resources,
         }

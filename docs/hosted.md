@@ -220,9 +220,11 @@ SPUNTO_AI_QUOTA_LIMITS={"ask": 500, "vision": 0}
 ```
 
 A used allowance pauses that action until the renewal. An interactive action
-answers `429 ai_quota_exhausted` with the renewal date; background runs stay
+answers `429 ai_quota_exhausted` with the renewal date, or says that the plan
+does not include the action when its limit is zero. Background runs stay
 queued and look again hourly, so a raised limit resumes them without waiting for
-the month. Settings → AI shows the month's usage. Notes, sync and search keep
+the month. Settings → AI shows the month's usage, and the daily Ask and
+transcription-time limits when the account resolver sets them. Notes, sync and search keep
 working. A call refused before it reached a provider is not counted. Both
 variables apply only to hosted servers; a SQLite server keeps no allowance.
 

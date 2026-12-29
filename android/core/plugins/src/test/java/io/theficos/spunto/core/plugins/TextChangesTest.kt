@@ -23,6 +23,17 @@ class TextChangesTest {
   assertEquals(TextChange(TextChangeKind.Unchanged,"Start "),changes.first())
   assertEquals(TextChange(TextChangeKind.Unchanged,"  End"),changes.last())
  }
+ @Test fun distantEditsInALongNoteLeaveTheRestUnchanged() {
+  val paragraphs=List(20) {paragraph ->List(100) {"word$paragraph-$it"}.joinToString(" ")}
+  val before=paragraphs.joinToString("\n\n")
+  val changes=verify(before,before.replace("word0-50","early").replace("word19-50","late"))
+  assertEquals(listOf("word0-50" to TextChangeKind.Removed,"early" to TextChangeKind.Added,"word19-50" to TextChangeKind.Removed,"late" to TextChangeKind.Added),
+   changes.filter {it.kind!=TextChangeKind.Unchanged}.map {it.text to it.kind})
+  assertEquals(3,changes.count {it.kind==TextChangeKind.Unchanged})
+ }
+ @Test fun screenReadersHearWhatWasRemovedAndAdded() {
+  assertEquals("The\nRemoved: red\nAdded: blue\ncar",spokenChanges(verify("The red car","The blue car"),"− Removed","+ Added"))
+ }
  @Test(timeout=2000) fun largeOneSidedChangesStayLinearAndKeepEveryCharacter() {
   val body="word \n".repeat(50_000)
   assertEquals(listOf(TextChange(TextChangeKind.Added,body)),verify("",body))

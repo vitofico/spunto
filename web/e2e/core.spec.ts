@@ -222,7 +222,7 @@ test("all plugins off is complete; capture, label completion and keyboard palett
     page.getByRole("dialog", { name: "Search and commands" }),
   ).toBeVisible();
   await page
-    .getByRole("searchbox", { name: "Search and commands" })
+    .getByRole("combobox", { name: "Search and commands" })
     .fill("second");
   await page
     .getByRole("dialog", { name: "Search and commands" })
@@ -243,7 +243,7 @@ test("all plugins off is complete; capture, label completion and keyboard palett
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Edit note")).toBeFocused();
 });
-test("palette waits for typing to pause, identifies hits and drops stale results", async ({
+test("palette waits for typing to pause, identifies hits and replaces them once", async ({
   page,
 }) => {
   const state = await fixture(page);
@@ -253,7 +253,7 @@ test("palette waits for typing to pause, identifies hits and drops stale results
   ).toBeVisible();
   await page.keyboard.press("Control+k");
   const dialog = page.getByRole("dialog", { name: "Search and commands" });
-  const input = dialog.getByRole("searchbox", { name: "Search and commands" });
+  const input = dialog.getByRole("combobox", { name: "Search and commands" });
   const hit = dialog.getByRole("option", {
     name: /A first thought.*Read it again/,
   });
@@ -266,13 +266,15 @@ test("palette waits for typing to pause, identifies hits and drops stale results
   expect(state.searchQueries).toEqual(["thought"]);
 
   await input.fill("archive");
-  await expect(hit).toHaveCount(0);
   await expect(
     dialog.getByRole("option", { name: "Go to Archive" }),
   ).toBeVisible();
+  // The notes stay until the new search answers, so rows do not jump at every key.
+  await expect(hit).toHaveCount(0);
+  expect(state.searchQueries).toEqual(["thought", "archive"]);
   await input.fill(" ");
   await expect(dialog.getByRole("group", { name: "Notes" })).toHaveCount(0);
-  expect(state.searchQueries).toEqual(["thought"]);
+  expect(state.searchQueries).toEqual(["thought", "archive"]);
 });
 
 test("an unreachable capture waits on the timeline across reload and retries the same key", async ({
@@ -401,7 +403,7 @@ test("All notes restores its own focus after Search has been closed", async ({
   const search = page.getByRole("button", { name: "Search", exact: true });
   await search.click();
   await expect(
-    page.getByRole("searchbox", { name: "Search and commands" }),
+    page.getByRole("combobox", { name: "Search and commands" }),
   ).toBeFocused();
   await page.getByRole("button", { name: "Close search and commands" }).click();
   await expect(search).toBeFocused();
@@ -450,7 +452,7 @@ test("mobile overlays contain focus and restore it without leaving the note", as
   const search = page.getByRole("button", { name: "Search", exact: true });
   await search.click();
   await expect(
-    page.getByRole("searchbox", { name: "Search and commands" }),
+    page.getByRole("combobox", { name: "Search and commands" }),
   ).toBeFocused();
   await page.getByRole("button", { name: "Close search and commands" }).click();
   await expect(search).toBeFocused();
@@ -501,6 +503,32 @@ test("a native modal keeps keyboard control above the command palette", async ({
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp("/n/" + initial.id));
+});
+
+test("a reload returns to the same place in the list", async ({ page }) => {
+  const state = await fixture(page);
+  for (let index = 0; index < 40; index++)
+    state.notes().push({
+      ...structuredClone(initial),
+      id: `0192f3c4-4444-7000-8000-${String(index).padStart(12, "0")}`,
+      body: `Note ${index}`,
+      title: `Note ${index}`,
+      html: `<p>Note ${index}</p>`,
+    });
+  await page.goto("/");
+  await expect(page.locator("article.entry")).toHaveCount(41);
+  await page.evaluate(() => window.scrollTo(0, 1500));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(1500);
+  // Slower than the second a list that is already cached gets.
+  await page.route("**/api/v1/notes?*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1800));
+    await route.fallback();
+  });
+  await page.reload();
+  await expect(page.locator("article.entry")).toHaveCount(41);
+  await expect
+    .poll(() => page.evaluate(() => Math.abs(window.scrollY - 1500)))
+    .toBeLessThanOrEqual(2);
 });
 
 test("Back to a scrolled timeline keeps the place and leaves the composer alone", async ({
@@ -682,6 +710,30 @@ test("an image upload preserves later typing, selection, and focus", async ({
       field.selectionDirection,
     ]),
   ).toEqual([7, 11, "backward"]);
+});
+
+test("the browser's Undo goes back past list items, labels and tools", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.goto("/");
+  const editor = page.getByLabel("New note");
+  await editor.click();
+  await page.keyboard.type("- a");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("b #ide");
+  await page.getByRole("option", { name: "#ideas" }).click();
+  await expect(editor).toHaveValue("- a\n- b #ideas ");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await page.getByRole("button", { name: "Add checklist" }).click();
+  await expect(editor).toHaveValue("- a\n- b #ideas \n- [ ] ");
+  await expect(editor).toBeFocused();
+  await page.keyboard.type("c");
+  await expect(editor).toHaveValue("- a\n- b #ideas \n- [ ] c");
+  // Engines group typing differently, so count only where it ends.
+  for (let undo = 0; undo < 40 && (await editor.inputValue()); undo++)
+    await page.keyboard.press("ControlOrMeta+z");
+  await expect(editor).toHaveValue("");
 });
 
 test("a capture waits for its selected image before Save and leaves the next draft clean", async ({
@@ -895,7 +947,7 @@ test("accented labels stay distinct at capture and discoverable in the palette",
   await expect.poll(() => state.notes()[0].body).toBe("Idea #perche #perché");
   await page.keyboard.press("Control+k");
   const dialog = page.getByRole("dialog", { name: "Search and commands" });
-  const query = dialog.getByRole("searchbox");
+  const query = dialog.getByRole("combobox");
   for (const name of ["ideas", " #IDEAS ", "#ideas/books"]) {
     await query.fill(name);
     await expect(
@@ -1088,4 +1140,98 @@ test("mobile capture and note tools stay in view with full tap targets and reada
     expect(await toolbar.evaluate((row) => row.clientHeight)).toBeLessThan(95);
   }
   await page.screenshot({ path: info.outputPath("edit.png") });
+});
+
+test("high contrast keeps focus and finished tasks visible without colours", async ({
+  page,
+}, info) => {
+  await fixture(page);
+  await page.emulateMedia({ forcedColors: "active" });
+  await page.goto("/");
+  const task = page
+    .locator("article.entry")
+    .first()
+    .locator('input[type="checkbox"]');
+  const open = await task.screenshot();
+  await task.evaluate((box: HTMLInputElement) => {
+    box.checked = true;
+  });
+  expect((await task.screenshot()).equals(open)).toBe(false);
+  const ring = (selector: string) =>
+    page.evaluate((query) => {
+      const { outlineStyle, outlineWidth } = getComputedStyle(
+        document.querySelector(query)!,
+      );
+      return [outlineStyle, outlineWidth];
+    }, selector);
+  await page.getByLabel("New note", { exact: true }).focus();
+  expect(await ring(".composer")).toEqual(["solid", "2px"]);
+  await page.getByRole("button", { name: "Templates", exact: true }).click();
+  await page
+    .getByRole("region", { name: "Templates" })
+    .locator(".field")
+    .first()
+    .focus();
+  expect(await ring(".field:focus")).toEqual(["solid", "2px"]);
+  await page.screenshot({ path: info.outputPath("high-contrast.png") });
+});
+
+test("a note prints in dark ink without its controls from dark mode", async ({
+  page,
+}, info) => {
+  await fixture(page);
+  await page.goto("/n/" + initial.id);
+  const text = page.locator(".note-body");
+  await expect(text).toBeVisible();
+  await page.evaluate(() => {
+    document.documentElement.dataset.mode = "dark";
+  });
+  await page.emulateMedia({ media: "print" });
+  const [r, g, b] = await text.evaluate((node) =>
+    getComputedStyle(node).color.match(/\d+/g)!.map(Number),
+  );
+  expect(Math.max(r, g, b)).toBeLessThan(0x50); // Over 7:1 on white.
+  await expect(page.locator(".note-tools")).toBeHidden();
+  await expect(page.locator(".history")).toBeHidden();
+  await page.screenshot({ path: info.outputPath("print.png") });
+});
+
+test("phones do not zoom into the small-text editor or the label filter", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.route("**/api/v1/labels", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        labels: Array.from({ length: 30 }, (_, index) => ({
+          key: "label" + index,
+          path: "label" + index,
+          count: 1,
+        })),
+        total: 30,
+      }),
+    }),
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/n/" + initial.id);
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.evaluate(() => {
+    document.documentElement.dataset.reading = "sans";
+    document.documentElement.dataset.size = "s";
+  });
+  const metrics = (selector: string) =>
+    page
+      .locator(selector)
+      .first()
+      .evaluate((node) => {
+        const { fontSize, lineHeight, padding } = getComputedStyle(node);
+        return { fontSize, lineHeight, padding };
+      });
+  const editor = await metrics(".note-editor textarea");
+  expect(parseFloat(editor.fontSize)).toBeGreaterThanOrEqual(16);
+  expect(await metrics(".note-editor .highlight")).toEqual(editor);
+  expect(
+    parseFloat((await metrics(".label-filter input")).fontSize),
+  ).toBeGreaterThanOrEqual(16);
 });

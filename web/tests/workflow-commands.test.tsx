@@ -1,3 +1,5 @@
+import { ToastProvider } from "../src/components/core/Toast";
+import { decisionStatus } from "../src/features/decisionJournalData";
 import { SnapshotDecision } from "../src/pages/ThinkingDesk";
 import CommandProposal from "../src/features/CommandProposal";
 import DecisionManager from "../src/features/DecisionManager";
@@ -17,6 +19,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Router, useLocation } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { api } from "../src/lib/api";
+import { ApiError } from "../src/lib/errors";
 import { setLanguage } from "../src/lib/i18n";
 import { PaletteCommands, SlashCommands } from "../src/features/Slots";
 import type { Note, Plugin, Schema } from "../src/lib/types";
@@ -558,7 +561,7 @@ it("focuses the result and presents visible note references as a navigable list"
     return <output>{location}</output>;
   }
   vi.spyOn(api, "note").mockImplementation(async (id) => {
-    if (id === "missing") throw new Error("Unavailable");
+    if (id === "missing") throw new ApiError(404, "not_found");
     return { id, title: "Source note" } as never;
   });
   const open = vi.fn();
@@ -748,7 +751,6 @@ it("lists a command that is both a note action and a palette command once, on th
 });
 
 it("preserves typed entries after a stale form rejection and explains safe recovery", async () => {
-  const { ApiError } = await import("../src/lib/errors");
   vi.spyOn(api, "command").mockRejectedValue(
     new ApiError(409, "version_conflict"),
   );
@@ -1144,4 +1146,278 @@ it("walks decision pages one at a time and clears the cursor with all active fil
   await screen.findByText("Review decision-1");
   expect(search.value).toBe("");
   expect(command.mock.calls.at(-1)?.[2]).toEqual({ manager: true });
+});
+
+it("says when decision actions could not load and brings them back on retry", async () => {
+  manifest({ id: "decision-journal" });
+  client.setQueryDefaults(["manifest"], { refetchOnMount: false });
+  const { key, note } = decisionFixture("decision-a");
+  client.removeQueries({ queryKey: key });
+  vi.spyOn(api, "command")
+    .mockRejectedValueOnce(new Error("Unavailable"))
+    .mockResolvedValueOnce(decisionPanel(note.id, "Reviewed"));
+  render(wrap(<DecisionNoteActions note={note} editing={false} />));
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Could not load decision actions.",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(
+    await screen.findByRole("button", { name: "Review history" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("confirms before dropping an edited decision and starts clean after saving one", async () => {
+  client.setQueryDefaults(["manifest"], { refetchOnMount: false });
+  manifest({
+    id: "decision-journal",
+    version: "1.1.0",
+    origin: "bundled",
+    creates: "owner",
+  });
+  decisionFixture("saved");
+  vi.spyOn(api, "note").mockResolvedValue({ id: "saved" } as never);
+  const command = vi
+    .spyOn(api, "command")
+    .mockImplementation(async (_plugin, action, args) =>
+      action === "journal"
+        ? { type: "text", text: "No decisions yet." }
+        : args?.decision
+          ? { type: "notes", ids: ["saved"] }
+          : {
+              type: "form",
+              schema: {
+                type: "object",
+                required: ["decision"],
+                properties: { decision: { type: "string", maxLength: 1600 } },
+              },
+            },
+    );
+  render(wrap(<DecisionManager />));
+  const wording = () => screen.getByLabelText("What did you decide?");
+  fireEvent.change(wording(), { target: { value: "Keep one backup" } });
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await screen.findByRole("button", { name: "Back to wording" });
+  await waitFor(() => expect(wording().tagName).toBe("TEXTAREA"));
+  // Nothing was edited yet, so going back needs no question.
+  fireEvent.click(screen.getByRole("button", { name: "Back to wording" }));
+  await waitFor(() => {
+    expect(wording().tagName).toBe("INPUT");
+    expect(document.activeElement).toBe(wording());
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await waitFor(() => expect(wording().tagName).toBe("TEXTAREA"));
+  fireEvent.change(wording(), { target: { value: "Keep two backups" } });
+  fireEvent.click(screen.getByRole("button", { name: "Back to wording" }));
+  fireEvent.click(
+    within(
+      await screen.findByRole("dialog", { name: "Discard your edits?" }),
+    ).getByRole("button", { name: "Cancel" }),
+  );
+  expect((wording() as HTMLTextAreaElement).value).toBe("Keep two backups");
+  fireEvent.click(screen.getByRole("button", { name: "Save decision" }));
+  const another = await screen.findByRole("button", {
+    name: "Record another decision",
+  });
+  expect(screen.queryByRole("button", { name: "Back to wording" })).toBeNull();
+  fireEvent.click(another);
+  await waitFor(() => expect((wording() as HTMLInputElement).value).toBe(""));
+  expect(
+    command.mock.calls.filter(([, , args]) => args?.decision),
+  ).toHaveLength(1);
+});
+
+const journalPlugin = {
+  id: "decision-journal",
+  version: "1.1.0",
+  origin: "bundled",
+  creates: "owner",
+} as const;
+function decisions(path: string, noteId?: string) {
+  client.setQueryDefaults(["manifest"], { refetchOnMount: false });
+  manifest(journalPlugin);
+  const [pathname, search = ""] = path.split("?");
+  const memory = memoryLocation({
+    path: pathname,
+    searchPath: search,
+    record: true,
+  });
+  const view = render(
+    wrap(
+      <Router hook={memory.hook} searchHook={memory.searchHook}>
+        <ToastProvider>
+          <DecisionManager noteId={noteId} />
+        </ToastProvider>
+      </Router>,
+    ),
+  );
+  return { ...view, memory };
+}
+const listed = (id: string, next?: string) => [
+  { type: "notes", items: [{ id, reason: "Open" }] },
+  ...(next
+    ? [
+        {
+          type: "command",
+          id: "journal",
+          title: "More decisions",
+          args: { cursor: next },
+        },
+      ]
+    : []),
+];
+
+it("names a decision only once its note is known and keeps a link when it can't be read", async () => {
+  let fail!: (error: Error) => void;
+  vi.spyOn(api, "command").mockResolvedValue(listed("one"));
+  vi.spyOn(api, "note").mockReturnValue(
+    new Promise((_, reject) => {
+      fail = reject;
+    }) as never,
+  );
+  decisions("/decisions");
+  const link = await screen.findByRole("link", { name: /Loading note/ });
+  expect(screen.queryByText("Untitled note")).toBeNull();
+  await act(async () => fail(new Error("Gone")));
+  await waitFor(() =>
+    expect(link.textContent).toBe("Note unavailable Open for follow-up"),
+  );
+  expect(link.getAttribute("href")).toBe("/decisions/one");
+});
+
+it("keeps the decision filters in the address and reads them back", async () => {
+  const command = vi
+    .spyOn(api, "command")
+    .mockResolvedValue({ type: "text", text: "No decisions" });
+  const first = decisions("/decisions?due=1");
+  fireEvent.change(screen.getByLabelText("Search decisions"), {
+    target: { value: " budget & plan " },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  fireEvent.change(screen.getByLabelText("Status"), {
+    target: { value: "closed" },
+  });
+  const address = first.memory.history.at(-1)!;
+  expect(first.memory.history).toHaveLength(1);
+  const wanted = {
+    manager: true,
+    query: "budget & plan",
+    status: "closed",
+    due: true,
+  };
+  await waitFor(() => expect(command.mock.calls.at(-1)?.[2]).toEqual(wanted));
+  first.unmount();
+  client.clear();
+  command.mockClear();
+  decisions(address);
+  await waitFor(() => expect(command.mock.calls.at(-1)?.[2]).toEqual(wanted));
+  expect(
+    screen.getByLabelText<HTMLInputElement>("Search decisions").value,
+  ).toBe("budget & plan");
+  expect(screen.getByLabelText<HTMLSelectElement>("Status").value).toBe(
+    "closed",
+  );
+});
+
+it("keeps the page of decisions and the focus while the next one loads", async () => {
+  let finish!: (value: unknown) => void;
+  vi.spyOn(api, "command").mockImplementation(async (_plugin, _action, args) =>
+    args?.cursor
+      ? new Promise((resolve) => {
+          finish = resolve;
+        })
+      : listed("one", "2"),
+  );
+  vi.spyOn(api, "note").mockImplementation(
+    async (id) => ({ id, title: "Review " + id }) as never,
+  );
+  decisions("/decisions");
+  await screen.findByText("Review one");
+  const more = screen.getByRole("button", { name: "More decisions" });
+  more.focus();
+  fireEvent.click(more);
+  const list = screen.getByText("Review one").closest("ul")!;
+  await waitFor(() => expect(list.getAttribute("aria-busy")).toBe("true"));
+  expect(document.activeElement).toBe(more);
+  expect(screen.queryByText("Running…")).toBeNull();
+  await act(async () => finish(listed("two")));
+  await screen.findByText("Review two");
+  expect(list.getAttribute("aria-busy")).toBe("false");
+  // The last page has no next button, so the list takes the focus.
+  expect(document.activeElement).toBe(list);
+});
+
+it("only asks to reconnect when decisions are opened offline", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const command = vi.spyOn(api, "command");
+  decisions("/decisions");
+  expect(
+    screen.getByText("Reconnect to save or run decision actions."),
+  ).toBeTruthy();
+  expect(screen.queryByText("Running…")).toBeNull();
+  expect(command).not.toHaveBeenCalled();
+});
+
+it("says that a decision could not be read, then offers Undo after moving it to trash", async () => {
+  decisionFixture("one");
+  vi.spyOn(api, "command").mockResolvedValue([
+    { type: "text", text: "Open" },
+    { type: "notes", ids: ["one"] },
+  ]);
+  vi.spyOn(api, "note")
+    .mockRejectedValueOnce(new Error("Not reachable"))
+    .mockResolvedValue({ id: "one", title: "Backups", body: "" } as never);
+  const flags = vi.spyOn(api, "flags").mockResolvedValue({} as never);
+  const { memory } = decisions("/decisions/one", "one");
+  expect(screen.getByText("Loading note…")).toBeTruthy();
+  expect((await screen.findByRole("alert")).textContent).toBe("Not reachable");
+  expect(screen.queryByText("Open")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findByRole("button", { name: "Record outcome" });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Move decision to trash" }),
+  );
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Move decision to trash",
+    }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  expect(memory.history.at(-1)).toBe("/v/decision-journal/journal");
+  expect(flags.mock.calls).toEqual([
+    ["one", { trashed: true }],
+    ["one", { trashed: false }],
+  ]);
+});
+
+it("shows when an outcome was recorded on the reader's own clock", () => {
+  const zone = process.env.TZ;
+  process.env.TZ = "Europe/Rome";
+  try {
+    expect(decisionStatus("Closed · 21 October 2026, 14:32 UTC")).toMatch(
+      /Oct 21, 2026, 4:32\sPM$/,
+    );
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+});
+
+it("keeps a link to a referenced note unless the server says it is gone", async () => {
+  const { NoteReference } = await import("../src/features/Vocabulary");
+  vi.spyOn(api, "note").mockImplementation(async (id) => {
+    throw new ApiError(id === "gone" ? 404 : 503, "request_failed");
+  });
+  render(
+    wrap(
+      <>
+        <NoteReference id="busy" />
+        <NoteReference id="gone" />
+      </>,
+    ),
+  );
+  await screen.findByText("Note unavailable");
+  expect(
+    screen.getAllByRole("link").map((link) => link.getAttribute("href")),
+  ).toEqual(["/n/busy"]);
 });

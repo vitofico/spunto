@@ -12,9 +12,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
@@ -26,13 +28,16 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import io.theficos.spunto.core.design.SpuntoSpacing
+import kotlin.math.roundToInt
 
 /** An image always has an inspect action and an explicit failure/retry state. */
 @Composable internal fun InspectableImage(model:Any,label:String,modifier:Modifier=Modifier) {
  val context=LocalContext.current
  var open by rememberSaveable(label) {mutableStateOf(false)}
+ // Width over height, known once the image has loaded.
+ var shape by rememberSaveable(label) {mutableStateOf<Float?>(null)}
  Box(modifier.fillMaxWidth().clickable(role=Role.Button,onClickLabel=context.getString(R.string.image_open)) {open=true}) {
-  LoadableImage(model,label,Modifier.fillMaxWidth().heightIn(min=120.dp,max=360.dp))
+  LoadableImage(model,label,Modifier.fillMaxWidth().imageHeight(shape)) {shape=it}
  }
  if(open) Dialog(onDismissRequest={open=false},properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
   BackHandler {open=false}
@@ -64,7 +69,14 @@ import io.theficos.spunto.core.design.SpuntoSpacing
  }
 }
 
-@Composable private fun LoadableImage(model:Any,label:String,modifier:Modifier) {
+/** The height the image needs at full width, within limits; a fixed height until its shape is known. */
+private fun Modifier.imageHeight(shape:Float?)=layout {measurable,constraints ->
+ val height=if(shape==null) 200.dp.roundToPx() else (constraints.maxWidth/shape).roundToInt().coerceIn(120.dp.roundToPx(),360.dp.roundToPx())
+ val placeable=measurable.measure(constraints.copy(minHeight=height,maxHeight=height))
+ layout(placeable.width,placeable.height) {placeable.place(0,0)}
+}
+
+@Composable private fun LoadableImage(model:Any,label:String,modifier:Modifier,onShape:(Float?)->Unit={}) {
  val context=LocalContext.current
  var attempt by remember {mutableIntStateOf(0)}
  var loading by remember(model,attempt) {mutableStateOf(true)}
@@ -75,7 +87,10 @@ import io.theficos.spunto.core.design.SpuntoSpacing
     val builder=(model as? coil.request.ImageRequest)?.newBuilder(context) ?: coil.request.ImageRequest.Builder(context).data(model)
     builder.size(2048).build()
    }
-   AsyncImage(model=request,contentDescription=label,contentScale=ContentScale.Fit,modifier=Modifier.fillMaxSize(),onLoading={loading=true;failed=false},onSuccess={loading=false},onError={loading=false;failed=true})
+   AsyncImage(model=request,contentDescription=label,contentScale=ContentScale.Fit,modifier=Modifier.fillMaxSize(),onLoading={loading=true;failed=false},onSuccess={
+    loading=false
+    it.painter.intrinsicSize.takeIf {size ->size.isSpecified && size.width>0 && size.height>0}?.let {size ->onShape(size.width/size.height)}
+   },onError={loading=false;failed=true;onShape(null)})
   }
   if(loading) CircularProgressIndicator(Modifier.size(32.dp).semantics {contentDescription=context.getString(R.string.core_loading)})
   if(failed) Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.padding(SpuntoSpacing.s16)) {

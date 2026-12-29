@@ -4,7 +4,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useDeferredValue, useState } from "react";
+import { useDeferredValue, useEffect, useState } from "react";
 import { Link, useLocation, useSearch } from "wouter";
 import {
   api,
@@ -15,8 +15,11 @@ import {
 } from "../lib";
 import { createIdempotencyKey } from "../lib/drafts";
 import { getLanguage, t, useLanguage } from "../lib/i18n";
+import { useDocumentTitle } from "../lib/useDocumentTitle";
 import { isBundledPlugin } from "../lib/localizePlugins";
 import { Dialog } from "../features/Dialog";
+import { useConfirm } from "../components/core/ConfirmDialog";
+import { LoadError } from "../components/core/PageState";
 import { NoteDiff } from "../components/core/NoteDiff";
 import { NotePicker } from "../features/NotePicker";
 import { copyText } from "../features/copy";
@@ -101,6 +104,7 @@ function href(id: string, note?: string) {
 }
 
 function CollectionLibrary({ seed }: { seed?: string }) {
+  useDocumentTitle(t("collections.title"));
   const online = useBrowserOnline();
   const owner = useOwner();
   const [search, setSearch] = useState("");
@@ -216,27 +220,48 @@ function CollectionPage({ id, seed }: { id: string; seed?: string }) {
     enabled: !!seed && online,
     retry: false,
   });
-  if (!online) return <p role="status">{t("collections.connect")}</p>;
-  if (query.isError || source.isError)
-    return (
-      <p className="error" role="alert">
-        {safeError(query.error ?? source.error).message}{" "}
-        <Link className={styles.back} href="/collections">
-          {t("collections.title")}
-        </Link>
-      </p>
-    );
-  if ((id !== "new" && !query.data) || (seed && !source.data))
-    return <p role="status">{t("app.opening")}</p>;
-  return <CollectionEditor current={query.data} seed={source.data} />;
+  useDocumentTitle(query.data?.title || t("collections.title"));
+  const ready = (id === "new" || query.data) && (!seed || source.data);
+  const failed = [query, source].find((item) => item.isError);
+  // Edits live in the editor only: a lost connection must not take it away.
+  return (
+    <>
+      {!online ? (
+        <p role="status">{t("collections.connect")}</p>
+      ) : failed ? (
+        <LoadError
+          error={safeError(failed.error)}
+          busy={failed.isFetching}
+          retry={failed.refetch}
+        >
+          {!ready && (
+            <Link className={styles.back} href="/collections">
+              {t("collections.title")}
+            </Link>
+          )}
+        </LoadError>
+      ) : (
+        !ready && <p role="status">{t("app.opening")}</p>
+      )}
+      {ready && (
+        <CollectionEditor
+          current={query.data}
+          seed={source.data}
+          connected={online && !failed}
+        />
+      )}
+    </>
+  );
 }
 
 function CollectionEditor({
   current,
   seed,
+  connected,
 }: {
   current?: Collection;
   seed?: { id: string; title: string; version: number };
+  connected: boolean;
 }) {
   const [, navigate] = useLocation();
   const client = useQueryClient();
@@ -298,6 +323,13 @@ function CollectionEditor({
     ? edited
     : !!(title || intro || goal || sources.length || !restricted || external);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [confirm, dialog] = useConfirm();
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
 
   const write = useMutation<
     Collection | { deleted: true },
@@ -389,6 +421,8 @@ function CollectionEditor({
       ? snapshotIds[0]
       : undefined;
   const busy = write.isPending || assist.isPending || snapshot.isPending;
+  // What needs the server waits for it; editing goes on.
+  const blocked = busy || !connected;
   const change = (update: () => void) => {
     update();
     setEditing(true);
@@ -462,7 +496,7 @@ function CollectionEditor({
         <>
           <p>{t("collections.model_guidance")}</p>
           <button
-            disabled={busy || !requestGoal.trim()}
+            disabled={blocked || !requestGoal.trim()}
             onClick={() => assist.mutate(editing ? "draft" : "updates")}
           >
             {t(
@@ -471,7 +505,7 @@ function CollectionEditor({
           </button>{" "}
           {editing && saved && !saved.draft && (
             <button
-              disabled={busy || !requestGoal.trim()}
+              disabled={blocked || !requestGoal.trim()}
               onClick={() => assist.mutate("updates")}
             >
               {t("collections.whats_new")}
@@ -577,7 +611,7 @@ function CollectionEditor({
                 />
               </label>
               <button
-                disabled={busy || !requestGoal.trim() || !instruction.trim()}
+                disabled={blocked || !requestGoal.trim() || !instruction.trim()}
                 onClick={() => assist.mutate(assist.variables ?? "draft")}
               >
                 {t("collections.refine_action")}
@@ -610,7 +644,7 @@ function CollectionEditor({
       </button>{" "}
       <button
         disabled={
-          busy || saved.sources.some((item) => item.status !== "current")
+          blocked || saved.sources.some((item) => item.status !== "current")
         }
         onClick={() => snapshot.mutate()}
       >
@@ -727,9 +761,35 @@ function CollectionEditor({
     );
   return (
     <>
-      <Link className={styles.back} href="/collections">
+      <Link
+        className={styles.back}
+        href="/collections"
+        onClick={async (event) => {
+          // A new tab leaves this page, and its edits, where they are.
+          if (
+            !dirty ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            event.altKey
+          )
+            return;
+          event.preventDefault();
+          if (
+            await confirm({
+              opener: event.currentTarget,
+              title: t("decisions.discard_edits"),
+              body: t("decisions.discard_edits_body"),
+              confirmLabel: t("writing.discard"),
+              danger: true,
+            })
+          )
+            navigate("/collections");
+        }}
+      >
         {t("collections.title")}
       </Link>
+      {dialog}
       <h1 className="page-title">{saved?.title ?? t("collections.new")}</h1>
       {dirty && <small role="status">{t("library.dirty")}</small>}
       {privateGoal ? (
@@ -989,7 +1049,7 @@ function CollectionEditor({
         <button
           className="primary"
           disabled={
-            busy ||
+            blocked ||
             (!dirty && !saved?.draft) ||
             !title.trim() ||
             sources.length > 10
@@ -1091,7 +1151,7 @@ function CollectionEditor({
       {remove && (
         <p role="group" aria-label={t("collections.delete")}>
           <strong>{saved?.title}</strong> {t("collections.confirm_delete")}{" "}
-          <button disabled={busy} onClick={() => write.mutate("delete")}>
+          <button disabled={blocked} onClick={() => write.mutate("delete")}>
             {t("collections.delete")}
           </button>{" "}
           <button onClick={() => setRemove(false)}>

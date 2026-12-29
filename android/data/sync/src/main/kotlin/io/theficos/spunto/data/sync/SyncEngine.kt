@@ -1,5 +1,6 @@
 package io.theficos.spunto.data.sync
 
+import android.database.SQLException
 import androidx.room.withTransaction
 import io.theficos.spunto.core.model.*
 import io.theficos.spunto.data.local.*
@@ -7,16 +8,21 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
+import java.io.IOException
 
 sealed interface SyncStatus {
  data object Idle:SyncStatus
  data object Running:SyncStatus
  data object SignedOut:SyncStatus
  data object NeedsSignIn:SyncStatus
- data class Waiting(val reason:String):SyncStatus
+ data class Waiting(val reason:String):SyncStatus {
+  /** Repeating the sync cannot help: this library belongs to another server or account. */
+  val needsOwner get()=reason in setOf("different_server","different_identity")
+ }
  data class Complete(val pending:Int):SyncStatus
 }
 private fun JsonObject.hostedWorkspaceRole()=(this["workspace_role"] as? JsonPrimitive)?.takeIf {it.isString}?.content?.takeIf {it in setOf("owner","editor","viewer")}
@@ -32,8 +38,9 @@ class SyncEngine internal constructor(private val repository:NotesRepository, pr
  internal suspend fun suspendWorkspaceWrites(config:AuthConfig) {publishRole(config,"viewer")}
  private var syncingConfig:AuthConfig?=null
  private suspend fun owns(config:AuthConfig):Boolean=configProvider()==config && config.ownsReplica(repository.replicaId)
+ private suspend fun requireOwned(config:AuthConfig) {if(!owns(config)) throw SyncStoppedException("credentials_changed")}
  private suspend fun <T> ownedTransaction(block:suspend ()->T):T=repository.db.withTransaction {
-  val config=checkNotNull(syncingConfig);check(owns(config)) {"credentials_changed"};val result=block();check(owns(config)) {"credentials_changed"};result
+  val config=checkNotNull(syncingConfig);requireOwned(config);val result=block();requireOwned(config);result
  }
  suspend fun sync():SyncStatus = mutex.withLock {
   val config=configProvider() ?: return@withLock SyncStatus.SignedOut.also { mutableState.value=it }
@@ -59,19 +66,20 @@ class SyncEngine internal constructor(private val repository:NotesRepository, pr
    var role=if(config.hosted) meta.hostedWorkspaceRole()?.also {publishRole(config,it)} ?: workspaceRole(config) else null
    val maximum=(meta["max_upload_bytes"] as? JsonPrimitive)?.takeUnless {it.isString}?.longOrNull?.takeIf {it in 0L..1_000_000_000L}?:LEGACY_UPLOAD_LIMIT
    state=state.copy(maxUploadBytes=maximum);putStateKeepingPluginCache(state)
-   if(epoch.isEmpty()) throw IllegalStateException("missing_epoch")
+   if(epoch.isEmpty()) throw SyncStoppedException("missing_epoch")
    if(state.serverUrl.isEmpty()) { state=state.copy(serverUrl=serverUrl);putStateKeepingPluginCache(state) }
    if(previousEpoch.isNotEmpty() && previousEpoch!=epoch) {
     if(reconcile(api,epoch,viewer=role=="viewer")!=null) role="viewer"
    } else if(state.epoch!=epoch) {
     ownedTransaction {dao.putState(state.copy(epoch=epoch,cursor="$epoch.0",manifest="{}",catalog="{}"))}
    }
+   var uploadFailure:Exception?=null
    if(role!="viewer") try {
     if(dao.pendingAttachments().any {it.kind=="recording"}) {
      val manifest=api.manifest();val catalog=api.syncCatalog()
      persistPluginSnapshot(repository,config,epoch,manifest,catalog,configProvider=configProvider)
     }
-    uploadAttachments(api)
+    uploadFailure=uploadAttachments(api)
     sendDailyEntries(api)
     push(api,epoch)
     // Older builds kept refused decisions as failed note edits; let server copies settle them.
@@ -86,11 +94,13 @@ class SyncEngine internal constructor(private val repository:NotesRepository, pr
     state=dao.state()?:state
     val page=api.pull(state.cursor.ifEmpty { "$epoch.0" })
     if(page.epoch!=epoch) throw ApiException(409,"resync_required")
+    val unused=mutableListOf<String>()
     ownedTransaction {
      val protectedIds=dao.protectedNoteIds().toSet()
-     for(item in page.items) applyPull(item,protectedIds,epoch)
+     for(item in page.items) unused+=applyPull(item,protectedIds,epoch)
      putStateKeepingPluginCache(state.copy(epoch=page.epoch,cursor=page.cursor,pluginsRev=page.pluginsRev))
     }
+    repository.deleteUnusedMedia(unused)
     more=page.hasMore
    }
    state=dao.state()?:state
@@ -98,13 +108,22 @@ class SyncEngine internal constructor(private val repository:NotesRepository, pr
    val manifest=api.manifest()
    val catalog=api.syncCatalog()
    persistPluginSnapshot(repository,config,epoch,manifest,catalog,configProvider=configProvider)
+   // Everything else is up to date; the file still needs another pass.
+   uploadFailure?.let {throw it}
    val pending=dao.pendingOutboxCount()+dao.pendingDailyEntries().size
    repository.record("complete")
    SyncStatus.Complete(pending).also { mutableState.value=it }
   } catch(cancelled:CancellationException) { throw cancelled }
   catch(error:Exception) {
-   val reason=if(error is ApiException) error.code else "connection_failed"
-   repository.record("failed",reason)
+   val reason=when(error) {
+    is ApiException -> error.code
+    is SyncStoppedException -> error.code
+    // An unreadable reply usually comes from something between the phone and the server, such as a Wi-Fi sign-in page.
+    is IOException,is SerializationException -> "connection_failed"
+    else -> "local_error"
+   }
+   // A full disk can refuse the log line as well; the status must still leave Running.
+   try {repository.record("failed",reason)} catch(_:SQLException) {}
    val result=if(error is ApiException && error.status==401) SyncStatus.NeedsSignIn else SyncStatus.Waiting(reason)
    mutableState.value=result; result
   }
@@ -327,7 +346,8 @@ class SyncEngine internal constructor(private val repository:NotesRepository, pr
    ownedTransaction { if(!dao.hasOutboxForNote(refresh.id)) { repository.putNote(original);repository.pruneUnlinkedAttachmentReferences(original.id,original.body);dao.removeRefresh(refresh.id) } }
   }
  }
- private suspend fun applyPull(item:PullItem,protectedIds:Set<String>,epoch:String) {
+ /** Returns the files of a note deleted elsewhere, to unlink once the page has committed. */
+ private suspend fun applyPull(item:PullItem,protectedIds:Set<String>,epoch:String):List<String> {
   val dao=repository.dao; val data=item.data
   when(item.kind) {
    "note" -> {
@@ -341,13 +361,17 @@ class SyncEngine internal constructor(private val repository:NotesRepository, pr
    }
    "tombstone" -> {
     val id=data.getValue("id").jsonPrimitive.content; val kind=data["kind"]?.jsonPrimitive?.content?:"note"
-    if(kind=="note") { dao.putTombstone(TombstoneEntity(id,System.currentTimeMillis(),epoch)); if(id !in protectedIds) { dao.remove(id);dao.clearLabels(id) } else dao.get(id)?.note()?.let { repository.putNote(it.copy(trashed=true,syncError="deleted_on_server")) } }
-    else dao.removeOutput(kind,id)
+    if(kind!="note") {dao.removeOutput(kind,id);return emptyList()}
+    dao.putTombstone(TombstoneEntity(id,System.currentTimeMillis(),epoch))
+    if(id in protectedIds) dao.get(id)?.note()?.let { repository.putNote(it.copy(trashed=true,syncError="deleted_on_server")) }
+    else if(repository.hasUnsavedWork(id)) { dao.remove(id);dao.clearLabels(id) }
+    else return repository.removeWithMedia(id)
    }
    "suggestion","annotation" -> { val id=data.getValue("id").jsonPrimitive.content; dao.putOutput(PluginOutputEntity(item.kind,id,data["note_id"]?.jsonPrimitive?.contentOrNull,data.toString())) }
   }
+  return emptyList()
  }
- private suspend fun uploadAttachments(api:ApiClient) {AttachmentUploader(repository,api.config,api,configProvider).uploadAll()}
+ private suspend fun uploadAttachments(api:ApiClient)=AttachmentUploader(repository,api.config,api,configProvider).uploadAll()
 
 }
 /** Retry only transient failures. A real network recovery shortens the timer immediately. */
@@ -395,7 +419,7 @@ class ChangeWaiter(private val configProvider:suspend ()->AuthConfig?,private va
       if(changed && state!=null && repository.dao.state()?.cursor==state.cursor) settled=responseCursor?.let {state.cursor to it}
      }
      is SyncStatus.Waiting -> {
-      if(result.reason in setOf("different_server","different_identity","credentials_changed")) return
+      if(result.needsOwner || result.reason=="credentials_changed") return
       backoff.pause()
      }
      SyncStatus.NeedsSignIn,SyncStatus.SignedOut -> return

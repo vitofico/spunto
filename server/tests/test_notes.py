@@ -1091,3 +1091,70 @@ async def test_recent_search_can_page_without_sorting_the_library(domain, includ
         )
     assert any("note_recent" in row[3] for row in plan)
     assert all("TEMP B-TREE" not in row[3] for row in plan)
+
+
+async def test_repeated_flag_keeps_trash_date_version_and_history(domain, monkeypatch):
+    async def trashed_at():
+        async with domain.store.read() as conn:
+            return (await conn.execute_fetchall("SELECT trashed_at FROM note"))[0][0]
+
+    note = await domain.create("Already in the trash")
+    events = []
+    tick = now_ms()
+    monkeypatch.setattr("spunto.core.notes.now_ms", lambda: tick)
+    trashed = await domain.flags(note["id"], {"trashed": True, "archived": True})
+    since = tick
+    revisions = await domain.revisions(note["id"])
+    monkeypatch.setattr(domain.store, "emit", lambda *args, **kwargs: events.append(args))
+    tick += 3 * 86_400_000
+    again = await domain.flags(note["id"], {"trashed": True, "archived": True})
+    assert await trashed_at() == since
+    assert (again["version"], again["change_seq"]) == (trashed["version"], trashed["change_seq"])
+    assert await domain.revisions(note["id"]) == revisions and not events
+    # The repeat still settles what a delayed, older change may do.
+    stale = await domain.flags(note["id"], {"trashed": False}, {"trashed": tick - 1})
+    assert stale["trashed"] is True
+    # A real change beside a repeated flag leaves the repeated one's date alone.
+    mixed = await domain.flags(note["id"], {"trashed": True, "archived": False})
+    assert await trashed_at() == since and mixed["trashed"] and not mixed["archived"]
+    assert mixed["version"] > trashed["version"]
+    assert "note.trashed" not in [event for event, *_ in events]
+
+
+async def test_full_note_says_so_instead_of_an_impossible_length(signed_in, domain):
+    from datetime import UTC, datetime
+
+    from spunto.core.notes import MAX_BODY
+
+    note = await domain.create("x" * (MAX_BODY - 10))
+    path = f"/api/v1/notes/{note['id']}/append"
+    refused = await signed_in.client.post(path, json={"text": "y" * 20}, headers=ORIGIN)
+    assert refused.status_code == 422 and refused.json()["code"] == "note_full"
+    assert "Start a new note" in refused.json()["detail"]
+    fits = await signed_in.client.post(path, json={"text": "y" * 8}, headers=ORIGIN)
+    assert fits.status_code == 200 and len(fits.json()["body"]) == MAX_BODY
+    captured = datetime(2026, 1, 1, 9, tzinfo=UTC)
+    entry = {"day": captured.date(), "captured_at": captured}
+    daily = await domain.daily_entry(str(uuid.uuid4()), text="First", **entry)
+    await domain.append(daily["id"], "z" * (MAX_BODY - 100))
+    with pytest.raises(Problem) as failure:
+        await domain.daily_entry(str(uuid.uuid4()), text="Later " * 30, **entry)
+    assert failure.value.code == "note_full"
+
+
+async def test_reused_create_key_needs_the_same_request(domain):
+    import json
+
+    first = await domain.create("Saved once", op_id="create-key")
+    assert await domain.create("Saved once", op_id="create-key") == first
+    assert "request_fingerprint" not in first
+    for body, options in (("Another thought", {}), ("Saved once", {"private": True})):
+        with pytest.raises(Problem) as failure:
+            await domain.create(body, op_id="create-key", **options)
+        assert (failure.value.status, failure.value.code) == (409, "idempotency_mismatch")
+    # Receipts written by earlier versions carry no fingerprint and still replay.
+    async with domain.store.write() as conn:
+        await conn.execute(
+            "UPDATE applied_op SET result=? WHERE op_id='create-key'", (json.dumps(first),)
+        )
+    assert await domain.create("Anything", op_id="create-key") == first

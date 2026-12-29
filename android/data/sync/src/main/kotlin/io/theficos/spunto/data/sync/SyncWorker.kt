@@ -10,8 +10,8 @@ import kotlinx.coroutines.flow.first
 class SyncWorker(context:Context,parameters:WorkerParameters):CoroutineWorker(context,parameters) {
  override suspend fun getForegroundInfo():ForegroundInfo {
   val manager=applicationContext.getSystemService(NotificationManager::class.java)
-  manager.createNotificationChannel(NotificationChannel("sync","Note sync",NotificationManager.IMPORTANCE_LOW))
-  return ForegroundInfo(1,Notification.Builder(applicationContext,"sync").setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("Syncing notes").setOngoing(true).build())
+  manager.createNotificationChannel(NotificationChannel("sync",applicationContext.getString(R.string.sync_channel),NotificationManager.IMPORTANCE_LOW))
+  return ForegroundInfo(1,syncNotification(applicationContext))
  }
  override suspend fun doWork():Result {
   val auth=AuthStore(applicationContext)
@@ -19,9 +19,14 @@ class SyncWorker(context:Context,parameters:WorkerParameters):CoroutineWorker(co
   if(!workerIdentityMatches(config,inputData.getString("replica"),inputData.getString("credential"))) return Result.success()
   if(selected.replicaId!=config.replicaId) return Result.success()
   val db=SpuntoDatabase.open(applicationContext,replicaDatabaseName(selected.replicaId))
-  return try { when(SyncEngine(NotesRepository(db,selected.replicaId),auth).sync()) { is SyncStatus.Waiting -> Result.retry(); else -> Result.success() } } finally { db.close() }
+  return try { workResult(SyncEngine(NotesRepository(db,selected.replicaId,mediaDirectories(applicationContext,selected.replicaId)),auth).sync()) } finally { db.close() }
  }
 }
+/** Shown by expedited work on Android 11 and older. */
+internal fun syncNotification(context:Context):Notification=Notification.Builder(context,"sync").setSmallIcon(R.drawable.ic_sync_notification)
+ .setContentTitle(context.getString(R.string.sync_notification)).setOngoing(true).build()
+internal fun workResult(status:SyncStatus):ListenableWorker.Result =
+ if(status is SyncStatus.Waiting && !status.needsOwner) ListenableWorker.Result.retry() else ListenableWorker.Result.success()
 /** Persist the debounce before enqueueing expedited work, which Android cannot delay. */
 class SyncKickWorker(context:Context,parameters:WorkerParameters):CoroutineWorker(context,parameters) {
  override suspend fun doWork():Result {
@@ -42,6 +47,17 @@ class SyncScheduler(private val context:Context) {
  private val manager=WorkManager.getInstance(context.applicationContext)
  private val constraints=Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
  suspend fun schedule() {val data=ticket() ?: return;manager.enqueueUniqueWork("sync-debounce",ExistingWorkPolicy.REPLACE,OneTimeWorkRequestBuilder<SyncKickWorker>().setInputData(data).setConstraints(constraints).setInitialDelay(2,TimeUnit.SECONDS).build()) }
- suspend fun expedite(expected:AuthConfig?=null) {val data=ticket(expected) ?: return;manager.enqueueUniqueWork("sync-now",ExistingWorkPolicy.REPLACE,OneTimeWorkRequestBuilder<SyncWorker>().setInputData(data).setConstraints(constraints).setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST).setBackoffCriteria(BackoffPolicy.EXPONENTIAL,30,TimeUnit.SECONDS).build()) }
+ suspend fun expedite(expected:AuthConfig?=null) {val data=ticket(expected) ?: return;syncNow(data) }
+ /**
+  * A running pass of the same sign-in finishes, so an upload does not start again from its first byte, and one
+  * more pass follows it. Anything else, such as a retry that is still waiting, gives way to a pass that starts now.
+  */
+ internal suspend fun syncNow(data:Data) {
+  val credential=data.getString("credential").orEmpty()
+  val states=manager.getWorkInfosForUniqueWorkFlow("sync-now").first().filter {credential in it.tags}.map {it.state}
+  val running=WorkInfo.State.RUNNING in states
+  if(running && WorkInfo.State.BLOCKED in states) return
+  manager.enqueueUniqueWork("sync-now",if(running) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE,OneTimeWorkRequestBuilder<SyncWorker>().addTag(credential).setInputData(data).setConstraints(constraints).setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST).setBackoffCriteria(BackoffPolicy.EXPONENTIAL,30,TimeUnit.SECONDS).build())
+ }
  suspend fun periodic() {val data=ticket() ?: return;manager.enqueueUniquePeriodicWork("sync-periodic",ExistingPeriodicWorkPolicy.UPDATE,PeriodicWorkRequestBuilder<SyncWorker>(15,TimeUnit.MINUTES).setInputData(data).setConstraints(constraints).setBackoffCriteria(BackoffPolicy.EXPONENTIAL,30,TimeUnit.SECONDS).build()) }
 }

@@ -1,7 +1,7 @@
 @file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package io.theficos.spunto
 
-import android.content.res.Resources
+import android.content.Context
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
@@ -95,16 +95,25 @@ private fun DecisionDatePicker(value:String,enabled:Boolean,onPicked:(String)->U
     }
 }
 
+private const val DECISION_RATIONALE_LIMIT = 700
+internal fun validDecisionRationale(value: String) = value.codePointCount(0, value.length) <= DECISION_RATIONALE_LIMIT
+
 @Composable
 internal fun DecisionCaptureFields(
     decision: DecisionJournal, available: Boolean, editable: Boolean,
     onChange: (DecisionJournal) -> Unit,
 ) {
     if (!available) Text(stringResource(R.string.decision_capture_unavailable), color = MaterialTheme.colorScheme.error)
+    val length = decision.rationale.codePointCount(0, decision.rationale.length)
+    val tooLong = !validDecisionRationale(decision.rationale)
     OutlinedTextField(
-        decision.rationale, { if (it.codePointCount(0, it.length) <= 700) onChange(decision.copy(rationale = it)) },
+        decision.rationale, { onChange(decision.copy(rationale = it)) }, isError = tooLong,
         enabled = editable && available, modifier = Modifier.fillMaxWidth(),
         label = { Text(stringResource(R.string.decision_optional_field, stringResource(R.string.decision_reason))) },
+        supportingText = if (length <= DECISION_RATIONALE_LIMIT - 100) null else ({
+            if (tooLong) Text(stringResource(R.string.thinking_over, length - DECISION_RATIONALE_LIMIT), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            else Text("$length / $DECISION_RATIONALE_LIMIT")
+        }),
     )
     val validDate = validDecisionDate(decision.reviewOn)
     OutlinedTextField(
@@ -207,7 +216,8 @@ private val serverHistoryDate = DateTimeFormatter.ofPattern("d MMMM uuuu, HH:mm 
     .withResolverStyle(ResolverStyle.STRICT)
 
 /** This recognizes the journal command's summary and outcome labels. Note content is rendered separately. */
-internal fun localizedJournalLabel(resources: Resources, value: String): String {
+internal fun localizedJournalLabel(context: Context, value: String): String {
+    val resources = context.resources
     journalStatuses[value]?.let { return resources.getString(it) }
     val locale = resources.configuration.locales[0]
     scheduledReview.matchEntire(value)?.destructured?.let { (status, timing, date) ->
@@ -218,7 +228,7 @@ internal fun localizedJournalLabel(resources: Resources, value: String): String 
     }
     outcomeHistory.matchEntire(value)?.destructured?.let { (status, stamp) ->
         val date = try { LocalDateTime.parse(stamp, serverHistoryDate) } catch (_: DateTimeParseException) { return value }
-        val displayed = date.format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale))
+        val displayed = date.format(momentFormat(context))
         return "${resources.getString(journalStatuses.getValue(status))} · $displayed UTC"
     }
     return value
@@ -277,7 +287,7 @@ internal fun DecisionForm(schema: JsonObject, command: String, initial: JsonObje
             else -> R.string.decision_save
         }),
         hiddenFields = commandFormHiddenFields(schema) + if (inheritedPrivacy) setOf("private") else emptySet(),
-        submitEnabled = online, retainEdits = true,
+        submitEnabled = online, showSubmitWhenReadOnly = true,
         dateAction = { value, setDate -> DecisionDatePicker(value,!running,setDate) },
         choiceLabel = { field, value -> if (field == "status") statusLabels[value.jsonPrimitive.content] else null },
         invalidInputMessage = stringResource(R.string.decision_check_fields),

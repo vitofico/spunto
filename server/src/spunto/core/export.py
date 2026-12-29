@@ -2,10 +2,13 @@
 
 import hashlib
 import json
+import logging
 import os
 import re
+import shutil
 import sqlite3
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 from urllib.parse import unquote
@@ -17,6 +20,8 @@ from spunto.config import Settings
 from spunto.core.notes import iso
 from spunto.core.text import _code_mask, fold
 from spunto.store.db import DB_NAME
+
+log = logging.getLogger(__name__)
 
 
 def _rewrite_links(body: str, replacements: dict[str, str]) -> str:
@@ -30,14 +35,8 @@ def _rewrite_links(body: str, replacements: dict[str, str]) -> str:
             aliases[raw] = value
     urls = "|".join(re.escape(url) for url in sorted(aliases, key=len, reverse=True))
     protected = _code_mask(body)
-    offsets = [0]
-    for line in body.splitlines(keepends=True):
-        offsets.append(offsets[-1] + len(line))
     destinations = set()
     for token in parser.parse(body):
-        if token.type in {"code_block", "fence"} and token.map:
-            start, end = offsets[token.map[0]], offsets[token.map[1]]
-            protected[start:end] = b"\1" * (end - start)
         for child in token.children or []:
             if child.type == "link_open":
                 destinations.add(child.attrGet("href"))
@@ -124,10 +123,44 @@ def notes_markdown(note: dict) -> str:
     )
 
 
+def export_directory(settings: Settings) -> Path:
+    """Archives are staged beside the data: /tmp is often a small part of memory."""
+    directory = settings.data_dir / "exports"
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return directory
+
+
+def clear_exports(data_dir: Path, *, older_than_s: float = 0) -> None:
+    """Remove the copies of notes that an export left behind when the process was killed."""
+    limit = time.time() - older_than_s
+    for directory in (data_dir / "exports", *data_dir.glob("workspaces/*/exports")):
+        for path in directory.glob("*"):
+            try:
+                if path.stat().st_mtime > limit:
+                    continue
+                if path.is_dir():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink()
+            except OSError:
+                log.warning("code=export_cleanup_failed")
+
+
 def build_zip(
-    settings: Settings, principal: Principal, *, strict=False, exclude_private=False, summary=None
+    settings: Settings,
+    principal: Principal,
+    *,
+    directory: Path | None = None,
+    strict=False,
+    exclude_private=False,
+    summary=None,
 ) -> Path:
-    handle = tempfile.NamedTemporaryFile(prefix="spunto-export-", suffix=".zip", delete=False)
+    handle = tempfile.NamedTemporaryFile(
+        prefix="spunto-export-",
+        suffix=".zip",
+        dir=directory or export_directory(settings),
+        delete=False,
+    )
     output = Path(handle.name)
     handle.close()
     conn = sqlite3.connect(f"file:{settings.data_dir / DB_NAME}?mode=ro", uri=True)

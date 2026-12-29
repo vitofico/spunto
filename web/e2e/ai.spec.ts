@@ -664,7 +664,7 @@ test("the library Ask button opens chat with citations and explicit save", async
   });
   await expect(askButton).toHaveCount(1);
   await page.getByRole("button", { name: "Search and commands" }).click();
-  const search = page.getByRole("searchbox", { name: "Search and commands" });
+  const search = page.getByRole("combobox", { name: "Search and commands" });
   await search.fill("Where did I have coffee?");
   await expect(
     page.getByRole("option", { name: /Ask your notes/ }),
@@ -1040,7 +1040,7 @@ for (const width of [1024, 360, 320]) {
       creation.getByRole("button", { name: "Undo", exact: true }),
     ).toBeVisible();
     await expect(
-      creation.getByText(/opening a note leaves the chat/),
+      creation.getByText(/Undo is temporary and only available here/),
     ).toBeVisible();
     await capture("created-undo");
     await input.fill("Add olive oil to that note.");

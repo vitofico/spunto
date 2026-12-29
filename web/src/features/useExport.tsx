@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { t } from "../lib/i18n";
 import { api } from "../lib/api";
+import { useToast } from "../components/core/Toast";
+import { formatBytes } from "./format";
 import { assertCurrentRequest, requestGeneration } from "../lib/identity";
 
 const filename = "spunto-export.zip";
@@ -68,6 +70,7 @@ export function useExport(
   exclude = false,
   report?: (summary?: string) => void,
 ) {
+  const toast = useToast();
   const active = useRef<AbortController | null>(null);
   const [downloaded, setDownloaded] = useState<number | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
@@ -87,6 +90,12 @@ export function useExport(
     setDownloaded(0);
     setWarning(null);
     report?.();
+    let shownAt = 0;
+    const showProgress = (bytes: number) => {
+      if (Date.now() - shownAt < 500) return;
+      shownAt = Date.now();
+      setDownloaded(bytes);
+    };
     try {
       const handle =
         direct && picker
@@ -99,7 +108,7 @@ export function useExport(
         response,
         generation,
         signal,
-        setDownloaded,
+        showProgress,
         handle,
       );
       const missing = Number(
@@ -111,7 +120,10 @@ export function useExport(
       if (missing || exclude)
         report?.(t("transfer.summary", { missing, excluded }));
       if (partial) setWarning(t("transfer.partial"));
-      else onSuccess?.();
+      else {
+        toast.show({ message: t("transfer.done") });
+        onSuccess?.();
+      }
     } catch (error) {
       if (
         !signal.aborted &&
@@ -133,11 +145,15 @@ export function useExport(
     <>
       {downloaded !== null && (
         <div>
-          <span role="status">
-            {downloaded
-              ? t("transfer.bytes", { count: downloaded })
-              : t("settingsdata.preparing_export")}
+          {/* The changing size stays outside the live region, or it is read out over and over. */}
+          <span role="status" className={downloaded ? "sr-only" : undefined}>
+            {t("settingsdata.preparing_export")}
           </span>
+          {downloaded > 0 && (
+            <span>
+              {t("transfer.bytes", { size: formatBytes(downloaded) })}
+            </span>
+          )}
           <button type="button" onClick={() => active.current?.abort()}>
             {t("transfer.cancel")}
           </button>

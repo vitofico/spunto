@@ -47,8 +47,10 @@ class Profile(BaseModel):
         try:
             local = ip_address(hostname).is_private or ip_address(hostname).is_loopback
         except ValueError:
-            local = hostname == "localhost" or hostname.endswith(
-                (".local", ".svc", ".cluster.local")
+            # A name without a dot is a container, a service or a machine on this network.
+            local = bool(hostname) and (
+                "." not in hostname
+                or hostname.endswith((".local", ".svc", ".internal", ".lan", ".home.arpa"))
             )
         return not local or "-cloud" in model or model.endswith(":cloud")
 

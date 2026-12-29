@@ -1,5 +1,5 @@
 import { getLanguage, t, useLanguage } from "../lib/i18n";
-import { useRef, useState } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import {
@@ -12,12 +12,14 @@ import {
   type AccessGrant,
   type Workspace,
 } from "../lib";
-import { choiceLabel } from "./format";
+import { useConfirm } from "../components/core/ConfirmDialog";
+import { useRemovalFocus } from "./focus";
+import { choiceLabel, localMinute } from "./format";
 import { OutgoingShares } from "./OutgoingShares";
 import { NoteAudience } from "./NoteAudience";
 import { FollowSpace } from "./Notifications";
 import { Dialog } from "./Dialog";
-import { ErrorLine } from "./SettingsParts";
+import { ErrorLine, lastError } from "./SettingsParts";
 import styles from "./Feature.module.css";
 
 type GrantRole = Exclude<AccessGrant["role"], "owner">;
@@ -56,13 +58,11 @@ function GrantForm({
     role: GrantRole;
   }>();
   const [expires, setExpires] = useState("");
+  const expiryError = useId();
   const expiry = expires ? new Date(expires).getTime() : null;
+  const past = expiry !== null && !(expiry > Date.now());
   const account = email.trim();
-  const ready =
-    !disabled &&
-    !pending &&
-    !!account &&
-    (expiry === null || (Number.isFinite(expiry) && expiry > Date.now()));
+  const ready = !disabled && !pending && !!account && !past;
   return (
     <form
       className={`${styles.formField} ${styles.grantForm}`}
@@ -127,7 +127,10 @@ function GrantForm({
           <input
             className="field"
             type="datetime-local"
+            min={localMinute()}
             value={expires}
+            aria-invalid={past || undefined}
+            aria-describedby={past ? expiryError : undefined}
             onChange={(event) => {
               revision.current++;
               setSuccess(undefined);
@@ -139,6 +142,11 @@ function GrantForm({
               zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
             })}
           </small>
+          {past && (
+            <small id={expiryError} className="error" role="alert">
+              {t("sharing.expiry_past")}
+            </small>
+          )}
         </label>
       )}
       {space !== undefined && account && (
@@ -184,70 +192,118 @@ function GrantForm({
 }
 function Grants({
   grants,
+  loading,
   changeRole,
+  changing,
   remove,
+  removal,
   pending,
 }: {
-  grants: AccessGrant[];
+  /** Undefined until the list has loaded. */
+  grants?: AccessGrant[];
+  loading: boolean;
   changeRole?: (userId: string, role: GrantRole) => void;
+  /** The role being saved: it shows before the server's list has caught up. */
+  changing?: { userId: string; role: GrantRole };
   remove?: (userId: string) => void;
+  /** What the person loses, said before removing. */
+  removal: (recipient: string) => ReactNode;
   pending: boolean;
 }) {
   useLanguage();
+  const [confirm, dialog] = useConfirm();
+  const { removing, fallback } = useRemovalFocus();
+  if (!grants)
+    return loading ? (
+      <p role="status">{t("settingsaccess.loading_access")}</p>
+    ) : null;
+  const askRemove = async (
+    grant: AccessGrant,
+    recipient: string,
+    opener: HTMLElement,
+  ) => {
+    if (
+      await confirm({
+        opener,
+        title: t("collaboration.remove_access_for_value1", {
+          value1: recipient,
+        }),
+        body: removal(grant.display_name || recipient),
+        confirmLabel: t("collaboration.remove_access"),
+        danger: true,
+      })
+    ) {
+      removing(opener);
+      remove?.(grant.user_id);
+    }
+  };
   return (
-    <ul className={styles.grantList}>
-      {grants.map((grant) => {
-        const recipient = grant.username || grant.email || grant.user_id;
-        return (
-          <li key={grant.user_id}>
-            <div className={styles.grantIdentity}>
-              {grant.display_name || recipient}
-              {grant.display_name && (grant.username || grant.email) && (
-                <small>{recipient}</small>
-              )}
-              {grant.expires_at && (
-                <small>
-                  {t("sharing.expires", {
-                    date: new Date(grant.expires_at).toLocaleString(
-                      getLanguage(),
-                    ),
+    <div ref={fallback} tabIndex={-1}>
+      {!grants.length && (
+        <p className="muted">{t("collaboration.not_shared")}</p>
+      )}
+      <ul className={styles.grantList} data-rows>
+        {grants.map((grant) => {
+          const recipient = grant.username || grant.email || grant.user_id;
+          return (
+            <li key={grant.user_id}>
+              <div className={styles.grantIdentity}>
+                {grant.display_name || recipient}
+                {grant.display_name && (grant.username || grant.email) && (
+                  <small>{recipient}</small>
+                )}
+                {grant.expires_at && (
+                  <small>
+                    {t("sharing.expires", {
+                      date: new Date(grant.expires_at).toLocaleString(
+                        getLanguage(),
+                      ),
+                    })}
+                  </small>
+                )}
+                {(!changeRole || grant.role === "owner") && (
+                  <small>{choiceLabel(grant.role)}</small>
+                )}
+              </div>
+              {changeRole && grant.role !== "owner" && (
+                <select
+                  className="field"
+                  aria-label={t("collaboration.access_for_value1", {
+                    value1: recipient,
                   })}
-                </small>
+                  disabled={pending}
+                  value={
+                    changing?.userId === grant.user_id
+                      ? changing.role
+                      : grant.role
+                  }
+                  onChange={(event) =>
+                    changeRole(grant.user_id, event.target.value as GrantRole)
+                  }
+                >
+                  <RoleOptions />
+                </select>
               )}
-              {(!changeRole || grant.role === "owner") && (
-                <small>{choiceLabel(grant.role)}</small>
+              {remove && grant.role !== "owner" && (
+                <button
+                  data-remove
+                  disabled={pending}
+                  onClick={(event) =>
+                    void askRemove(grant, recipient, event.currentTarget)
+                  }
+                  aria-label={t("collaboration.remove_access_for_value1", {
+                    value1: recipient,
+                  })}
+                >
+                  {t("collaboration.remove_access")}
+                </button>
               )}
-            </div>
-            {changeRole && grant.role !== "owner" && (
-              <select
-                className="field"
-                aria-label={t("collaboration.access_for_value1", {
-                  value1: recipient,
-                })}
-                disabled={pending}
-                value={grant.role}
-                onChange={(event) =>
-                  changeRole(grant.user_id, event.target.value as GrantRole)
-                }
-              >
-                <RoleOptions />
-              </select>
-            )}
-            {remove && grant.role !== "owner" && (
-              <button
-                disabled={pending}
-                onClick={() => remove(grant.user_id)}
-                aria-label={t("collaboration.remove_access_for_value1", {
-                  value1: recipient,
-                })}
-              >
-                {t("collaboration.remove_access")}
-              </button>
-            )}
-          </li>
-        );
-      })}
-    </ul>
+            </li>
+          );
+        })}
+      </ul>
+      {dialog}
+    </div>
   );
 }
 
@@ -355,6 +411,15 @@ function HostedSpaces() {
       api.removeWorkspaceMember(workspace!.id, userId),
     onSuccess: refreshMembers,
   });
+  const personal = spaces.data?.workspaces.find((space) => space.personal);
+  const leave = useMutation({
+    mutationFn: async () => {
+      await api.removeWorkspaceMember(workspace!.id, session!.user_id!);
+      await switchWorkspace(personal!);
+    },
+    onSuccess: () => navigate("/"),
+  });
+  const [confirm, dialog] = useConfirm();
   const accessPending = add.isPending || edit.isPending || remove.isPending;
   return (
     <>
@@ -379,13 +444,22 @@ function HostedSpaces() {
             </Link>
           </div>
           <Grants
-            grants={members.data?.members ?? []}
+            key={workspace.id}
+            grants={members.data?.members}
+            loading={members.isPending}
             changeRole={
               role === "owner"
                 ? (userId, role) => edit.mutate({ userId, role })
                 : undefined
             }
+            changing={edit.isPending ? edit.variables : undefined}
             remove={role === "owner" ? (id) => remove.mutate(id) : undefined}
+            removal={(recipient) =>
+              t("collaboration.remove_from_space", {
+                recipient,
+                space: workspace.name,
+              })
+            }
             pending={accessPending}
           />
           {role === "owner" && (
@@ -397,6 +471,28 @@ function HostedSpaces() {
               pending={add.isPending}
             />
           )}
+          {workspace.role !== "owner" && personal && session?.user_id && (
+            <button
+              disabled={leave.isPending || change.isPending}
+              onClick={async (event) => {
+                if (
+                  await confirm({
+                    opener: event.currentTarget,
+                    title: t("collaboration.leave_space"),
+                    body: t("collaboration.leave_space_body", {
+                      space: workspace.name,
+                    }),
+                    confirmLabel: t("collaboration.leave_space"),
+                    danger: true,
+                  })
+                )
+                  leave.mutate();
+              }}
+            >
+              {t("collaboration.leave_space")}
+            </button>
+          )}
+          {dialog}
         </>
       )}
       <h2>{t("collaboration.create_a_shared_space")}</h2>
@@ -423,21 +519,19 @@ function HostedSpaces() {
         </button>
       </form>
       {role === "owner" && <OutgoingShares />}
-      <ErrorLine
-        error={
-          spaces.error ??
-          members.error ??
-          create.error ??
-          change.error ??
-          add.error ??
-          edit.error ??
-          remove.error
-        }
-      />
+      <ErrorLine error={spaces.error} onRetry={spaces.refetch} />
+      <ErrorLine error={members.error} onRetry={members.refetch} />
+      <ErrorLine error={lastError(create, change, add, edit, remove, leave)} />
     </>
   );
 }
-export function ShareNote({ id }: { id: string }) {
+export function ShareNote({
+  id,
+  title,
+}: {
+  id: string;
+  title?: string | null;
+}) {
   useLanguage();
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -451,6 +545,7 @@ export function ShareNote({ id }: { id: string }) {
       {open && (
         <NoteShareDialog
           id={id}
+          title={title}
           opener={trigger.current}
           close={() => setOpen(false)}
         />
@@ -460,10 +555,12 @@ export function ShareNote({ id }: { id: string }) {
 }
 function NoteShareDialog({
   id,
+  title,
   opener,
   close,
 }: {
   id: string;
+  title?: string | null;
   opener: HTMLElement | null;
   close: () => void;
 }) {
@@ -511,9 +608,22 @@ function NoteShareDialog({
       <p>{t("audience.private")}</p>
       <p>{t("collaboration.give_an_existing_account_access_to_this_note")}</p>
       <Grants
-        grants={query.data?.shares ?? []}
+        grants={query.data?.shares}
+        loading={query.isPending}
         changeRole={(userId, role) => edit.mutate({ userId, role })}
+        changing={edit.isPending ? edit.variables : undefined}
         remove={(userId) => remove.mutate(userId)}
+        removal={(recipient) => (
+          <>
+            <p>
+              {t("collaboration.remove_from_note", {
+                recipient,
+                note: title || t("vocabulary.untitled_note"),
+              })}
+            </p>
+            <p>{t("sharing.membership_remains")}</p>
+          </>
+        )}
         pending={accessPending}
       />
       <GrantForm
@@ -525,9 +635,8 @@ function NoteShareDialog({
         }
         pending={add.isPending}
       />
-      <ErrorLine
-        error={query.error ?? add.error ?? edit.error ?? remove.error}
-      />
+      <ErrorLine error={query.error} onRetry={query.refetch} />
+      <ErrorLine error={lastError(add, edit, remove)} />
     </Dialog>
   );
 }

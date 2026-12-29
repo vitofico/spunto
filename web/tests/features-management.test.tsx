@@ -12,11 +12,16 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api } from "../src/lib/api";
+import { ApiError } from "../src/lib/errors";
+import { searchStorageKey } from "../src/lib/savedSearches";
+import * as session from "../src/lib/query";
 import { SettingsPage } from "../src/features/Settings";
+import { ReviewPage } from "../src/features/Review";
 import { DailySlip, EntryMeta, ReviewLine } from "../src/features/Slots";
 import SuggestionLine from "../src/features/SuggestionLine";
+import PluginRailViews from "../src/features/PluginRailViews";
 import { ToastProvider } from "../src/components/core/Toast";
-import type { Note, Plugin } from "../src/lib/types";
+import type { Note, Plugin, Suggestion } from "../src/lib/types";
 const plugin = {
   id: "tasks",
   name: "Tasks",
@@ -119,6 +124,9 @@ describe("plugin lifecycle controls", () => {
     const exporting = vi
       .spyOn(api, "exportNotes")
       .mockRejectedValue(new Error("Synthetic export failure"));
+    vi.spyOn(window, "fetch").mockImplementation(async () =>
+      Response.json({ state: null }),
+    );
     wrap(<SettingsPage section="data" />);
     expect(await screen.findByLabelText("Choose a Markdown ZIP")).toBeTruthy();
     expect(screen.queryByText(/Blinko/)).toBeNull();
@@ -132,6 +140,33 @@ describe("plugin lifecycle controls", () => {
     expect(
       screen.getByRole("link", { name: "Open Trash" }).getAttribute("href"),
     ).toBe("/trash");
+  });
+  it("claims nothing about Trash or Markdown import before the server has answered", async () => {
+    vi.mocked(api.catalog).mockReturnValue(new Promise(() => {}));
+    vi.spyOn(api, "status").mockReturnValue(new Promise(() => {}));
+    const waiting = wrap(<SettingsPage section="data" />);
+    expect(screen.getByText("Loading status…")).toBeTruthy();
+    expect(screen.queryByText(/notes in Trash/)).toBeNull();
+    expect(screen.queryByText(/import is unavailable/)).toBeNull();
+    waiting.unmount();
+    client.clear();
+    vi.mocked(api.catalog).mockRejectedValue(new Error("No catalog"));
+    vi.mocked(api.status).mockRejectedValue(new Error("No status"));
+    wrap(<SettingsPage section="data" />);
+    expect(await screen.findByText("No catalog")).toBeTruthy();
+    expect(await screen.findByText("No status")).toBeTruthy();
+    expect(screen.queryByText(/notes in Trash/)).toBeNull();
+    expect(screen.queryByText(/import is unavailable/)).toBeNull();
+    vi.mocked(api.catalog).mockResolvedValue({ plugins: [], plugins_rev: 1 });
+    vi.mocked(api.status).mockResolvedValue({
+      ...fixtureStatus,
+      database: { ...fixtureStatus.database, trashed_notes: 2 },
+    });
+    for (const retry of screen.getAllByRole("button", { name: "Try again" }))
+      fireEvent.click(retry);
+    expect(await screen.findByText(/^2 notes in Trash/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Empty/ })).toBeTruthy();
+    expect(await screen.findByText(/import is unavailable/)).toBeTruthy();
   });
   it("shows the configured plugin route in the catalog and permission dialog while off", async () => {
     vi.mocked(api.catalog).mockResolvedValue({
@@ -439,9 +474,15 @@ describe("quiet slots", () => {
     expect(screen.getAllByRole("button", { name: /^Add #label/ })).toHaveLength(
       3,
     );
-    fireEvent.click(screen.getByRole("button", { name: "+3" }));
+    expect(screen.getByRole("group", { name: "Suggestions" })).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "+3 suggestions · Show more" }),
+    );
     expect(screen.getAllByRole("button", { name: /^Add #label/ })).toHaveLength(
       6,
+    );
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Add #label3" }),
     );
   });
   it("names each pill's plugin for assistive tech and dismisses the whole row", async () => {
@@ -479,6 +520,54 @@ describe("quiet slots", () => {
     await waitFor(() => expect(decide).toHaveBeenCalledTimes(2));
     expect(decide).toHaveBeenCalledWith("s0", "dismiss");
     expect(decide).toHaveBeenCalledWith("s1", "dismiss");
+  });
+  it("moves focus to the next suggestion, then to the note, as suggestions are dismissed", async () => {
+    const manifest = {
+      ui: 1,
+      plugins_rev: 1,
+      plugins: [{ ...plugin, state: undefined }],
+    };
+    client.setQueryData(["manifest"], manifest);
+    vi.spyOn(api, "manifest").mockResolvedValue(manifest);
+    vi.spyOn(api, "decideSuggestion").mockResolvedValue({} as never);
+    const pending = (...ids: string[]) => (
+      <QueryClientProvider client={client}>
+        <article aria-label="Note">
+          {ids.length > 0 && (
+            <SuggestionLine
+              note={
+                {
+                  id: "n",
+                  annotations: [],
+                  suggestions: ids.map((id) => ({
+                    id,
+                    plugin: "tasks",
+                    status: "pending",
+                    action: "add_label",
+                    payload: { path: id },
+                  })),
+                } as unknown as Note
+              }
+            />
+          )}
+        </article>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(pending("one", "two"));
+    const dismiss = async (name: string, ...left: string[]) => {
+      const button = screen.getByRole("button", { name }) as HTMLButtonElement;
+      button.focus();
+      await act(async () => fireEvent.click(button));
+      rerender(pending(...left));
+    };
+    await dismiss("Dismiss #one", "two");
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Dismiss #two" }),
+    );
+    await dismiss("Dismiss #two");
+    expect(document.activeElement).toBe(
+      screen.getByRole("article", { name: "Note" }),
+    );
   });
   it("shows a pill's provenance on a touch long-press without accepting it", async () => {
     const manifest = {
@@ -578,7 +667,6 @@ describe("quiet slots", () => {
 
 describe("review and result safety", () => {
   it("waits for the server’s nested-label impact count before enabling Apply", async () => {
-    const { ReviewPage } = await import("../src/features/Review");
     vi.spyOn(api, "manifest").mockResolvedValue({
       ui: 1,
       plugins_rev: 1,
@@ -610,7 +698,9 @@ describe("review and result safety", () => {
         }) as never,
     );
     wrap(<ReviewPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Compare" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Compare #project → #work" }),
+    );
     const apply = screen.getByRole("button", { name: "Apply" });
     expect((apply as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("Counting affected notes…")).toBeTruthy();
@@ -699,7 +789,13 @@ describe("review and result safety", () => {
     fireEvent.click(
       within(dialog).getByRole("button", { name: "Revoke access" }),
     );
+    vi.mocked(api.credentials).mockResolvedValue([session]);
     await waitFor(() => expect(revoke).toHaveBeenCalledWith("other"));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Revoke Chrome on macOS" }),
+      ),
+    );
   });
   it("starts a fresh token after a cancelled or completed privileged form", async () => {
     vi.spyOn(api, "credentials").mockResolvedValue([]);
@@ -840,6 +936,11 @@ describe("review and result safety", () => {
     });
     fireEvent.click(screen.getAllByRole("button", { name: "Create token" })[1]);
     await screen.findByText("test_one_time_secret");
+    // A stray backdrop click or Escape must not lose the only copy.
+    const receipt = screen.getByRole("dialog", { name: "Copy your token now" });
+    fireEvent.click(receipt, { clientX: 10, clientY: 10 });
+    fireEvent(receipt, new Event("cancel", { cancelable: true }));
+    expect(screen.getByText("test_one_time_secret")).toBeTruthy();
     expect(
       JSON.stringify(
         client
@@ -1069,3 +1170,568 @@ it.each(["plugins", "plugins/tasks"])(
     );
   },
 );
+
+it("saves plugin settings when browser storage is blocked and keeps no empty device entry", async () => {
+  vi.mocked(api.catalog).mockResolvedValue({
+    plugins: [{ ...plugin, state: "enabled", switch: "on" }],
+    plugins_rev: 1,
+  });
+  vi.spyOn(api, "pluginSettings").mockResolvedValue({
+    schema: {
+      type: "object",
+      properties: { heading: { type: "string", title: "Heading" } },
+    },
+    values: { heading: "Before" },
+    secrets: {},
+  });
+  const save = vi
+    .spyOn(api, "savePluginSettings")
+    .mockResolvedValue({} as never);
+  const submit = async (value: string) => {
+    const field = await screen.findByLabelText("Heading");
+    fireEvent.change(field, { target: { value } });
+    fireEvent.submit(field.closest("form")!);
+    await waitFor(() =>
+      expect(save).toHaveBeenLastCalledWith("tasks", { heading: value }),
+    );
+  };
+  const key = "spunto-plugin-device-tasks";
+  localStorage.setItem(key, "{}");
+  wrap(<SettingsPage section="plugins/tasks" />);
+  await submit("After");
+  expect(localStorage.getItem(key)).toBeNull();
+  for (const method of ["setItem", "removeItem"] as const)
+    vi.spyOn(Storage.prototype, method).mockImplementation(() => {
+      throw new DOMException("Blocked", "SecurityError");
+    });
+  await waitFor(() =>
+    expect(
+      (screen.getByLabelText("Heading") as HTMLInputElement).disabled,
+    ).toBe(false),
+  );
+  await submit("Later");
+});
+
+function online(value: boolean) {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(value);
+  fireEvent(window, new Event(value ? "online" : "offline"));
+}
+function reviewQueue() {
+  const suggestion = (id: string) => ({
+    id,
+    plugin: "tasks",
+    note_id: null,
+    action: "add_label",
+    payload: { path: id },
+    status: "pending",
+  });
+  const manifest = {
+    ui: 1,
+    plugins_rev: 1,
+    plugins: [{ ...plugin, state: "enabled" }],
+  };
+  vi.spyOn(api, "manifest").mockResolvedValue(manifest as never);
+  return vi.spyOn(api, "suggestions").mockResolvedValue({
+    suggestions: [suggestion("first"), suggestion("second")],
+  } as never);
+}
+it("sends one decision per suggestion however fast the review keys are pressed", async () => {
+  const list = reviewQueue();
+  let finish!: () => void;
+  const decide = vi.spyOn(api, "decideSuggestion").mockImplementation(
+    () =>
+      new Promise((done) => {
+        finish = () => done({} as never);
+      }),
+  );
+  wrap(<ReviewPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "One by one" }));
+  const dialog = document.body.appendChild(document.createElement("dialog"));
+  dialog.setAttribute("open", "");
+  fireEvent.keyDown(document.body, { key: "a" });
+  dialog.remove();
+  fireEvent.keyDown(document.body, { key: "a", repeat: true });
+  fireEvent.keyDown(document.body, { key: "a", metaKey: true });
+  expect(decide).not.toHaveBeenCalled();
+  fireEvent.keyDown(document.body, { key: "a" });
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: /^Apply/ })).toHaveProperty(
+      "disabled",
+      true,
+    ),
+  );
+  fireEvent.keyDown(document.body, { key: "x" });
+  // The list is slow to come back: the decided suggestion is gone meanwhile.
+  list.mockReturnValue(new Promise(() => {}));
+  await act(async () => finish());
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: /^Apply/ })).toHaveProperty(
+      "disabled",
+      false,
+    ),
+  );
+  expect(decide.mock.calls.map(([id, action]) => [id, action])).toEqual([
+    ["first", "accept"],
+  ]);
+  fireEvent.keyDown(document.body, { key: "x" });
+  await waitFor(() =>
+    expect(decide).toHaveBeenLastCalledWith("second", "dismiss"),
+  );
+});
+it("follows the connection in Review without another reason to redraw", async () => {
+  reviewQueue();
+  const decide = vi.spyOn(api, "decideSuggestion");
+  wrap(<ReviewPage />);
+  const names = (await screen.findAllByRole("article")).flatMap((card) =>
+    within(card)
+      .getAllByRole("button")
+      .map((button) => [button.textContent, card.textContent]),
+  );
+  expect(names).toHaveLength(4);
+  for (const action of ["Apply", "Dismiss"])
+    for (const title of ["Add #first", "Add #second"])
+      expect(
+        screen.getByRole("button", { name: `${action} ${title}` }),
+      ).toBeTruthy();
+  online(false);
+  expect(
+    screen.getAllByRole("button", { name: /^Needs a connection/ }),
+  ).toHaveLength(2);
+  for (const dismiss of screen.getAllByRole("button", { name: /^Dismiss/ }))
+    expect(dismiss).toHaveProperty("disabled", true);
+  fireEvent.click(screen.getByRole("button", { name: "One by one" }));
+  fireEvent.keyDown(document.body, { key: "x" });
+  online(true);
+  expect(screen.getByRole("button", { name: /^Apply/ })).toHaveProperty(
+    "disabled",
+    false,
+  );
+  expect(decide).not.toHaveBeenCalled();
+});
+it("runs a note panel command once and shows that it is running", async () => {
+  const panel = {
+    ...plugin,
+    state: "enabled",
+    contributes: { panel: { title: "Tasks", mode: "live" } },
+  };
+  vi.spyOn(api, "manifest").mockResolvedValue({
+    ui: 1,
+    plugins_rev: 1,
+    plugins: [panel],
+  } as never);
+  const load = vi
+    .spyOn(api, "pluginPanel")
+    .mockResolvedValue([
+      { type: "command", id: "sum-up", title: "Sum up" },
+    ] as never);
+  const command = vi
+    .spyOn(api, "command")
+    .mockReturnValue(new Promise(() => {}));
+  online(false);
+  wrap(<NotePanel note={{ id: "n1", version: 1 } as Note} />);
+  await waitFor(() => expect(api.manifest).toHaveBeenCalled());
+  expect(load).not.toHaveBeenCalled();
+  online(true);
+  const run = await screen.findByRole("button", {
+    name: "Sum up",
+    hidden: true,
+  });
+  fireEvent.click(run);
+  expect((await screen.findByText("Running…")).getAttribute("role")).toBe(
+    "status",
+  );
+  fireEvent.click(run);
+  expect(command).toHaveBeenCalledTimes(1);
+});
+it("does not claim there are no tokens when the list could not be loaded", async () => {
+  vi.spyOn(api, "credentials").mockRejectedValue(new Error("Connection lost"));
+  vi.spyOn(api, "meta").mockResolvedValue({} as never);
+  wrap(<SettingsPage section="tokens" />);
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Connection lost",
+  );
+  expect(screen.queryByText("No access tokens yet.")).toBeNull();
+  vi.mocked(api.credentials).mockResolvedValue([]);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("No access tokens yet.")).toBeTruthy();
+});
+it("explains what a custom token expiry needs", async () => {
+  vi.spyOn(api, "credentials").mockResolvedValue([]);
+  vi.spyOn(api, "meta").mockResolvedValue({} as never);
+  wrap(<SettingsPage section="tokens" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Create token" }));
+  fireEvent.change(screen.getByLabelText("Access duration"), {
+    target: { value: "custom" },
+  });
+  const expires = screen.getByLabelText<HTMLInputElement>(/^Expires at/);
+  expect(expires.required).toBe(true);
+  expect(expires.min).not.toBe("");
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.change(expires, { target: { value: "2020-01-02T10:30" } });
+  const problem = screen.getByRole("alert");
+  expect(problem.textContent).toBe("This time has passed. Choose a later one.");
+  expect(expires.getAttribute("aria-describedby")).toBe(problem.id);
+  fireEvent.change(expires, { target: { value: "2099-01-02T10:30" } });
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+const enabled = { ...plugin, state: "enabled", switch: "on" } as Plugin;
+function suggested(
+  action: string,
+  payload: Record<string, unknown>,
+  id = "s1",
+): Suggestion {
+  return {
+    id,
+    plugin: "tasks",
+    note_id: "n",
+    note_version: 3,
+    action,
+    payload,
+    reason: "",
+    status: "pending",
+  } as unknown as Suggestion;
+}
+function useManifestOf(values: Record<string, unknown> = {}) {
+  const manifest = { ui: 1, plugins_rev: 1, plugins: [enabled], ...values };
+  client.setQueryData(["manifest"], manifest);
+  return vi.spyOn(api, "manifest").mockResolvedValue(manifest as never);
+}
+const suggestionLine = (...suggestions: Suggestion[]) =>
+  wrap(
+    <SuggestionLine
+      note={{ id: "n", suggestions, annotations: [] } as unknown as Note}
+    />,
+  );
+const control = (name: string | RegExp) =>
+  screen.getByRole<HTMLButtonElement>("button", { name });
+
+it("leaves browser shortcuts on a focused suggestion alone", async () => {
+  useManifestOf();
+  const decide = vi
+    .spyOn(api, "decideSuggestion")
+    .mockResolvedValue({} as never);
+  suggestionLine(suggested("add_label", { path: "garden" }));
+  const pill = control("Add #garden");
+  fireEvent.keyDown(pill, { key: "a", ctrlKey: true });
+  fireEvent.keyDown(pill, { key: "a", metaKey: true });
+  fireEvent.keyDown(pill, { key: "x", metaKey: true });
+  fireEvent.keyDown(pill, { key: "x", altKey: true });
+  await act(async () => {});
+  expect(decide).not.toHaveBeenCalled();
+  fireEvent.keyDown(pill, { key: "a" });
+  await waitFor(() =>
+    expect(decide.mock.calls.map((call) => call.slice(0, 2))).toEqual([
+      ["s1", "accept"],
+    ]),
+  );
+});
+
+it("decides all suggestions once, reports the ones that failed and refreshes once", async () => {
+  useManifestOf();
+  let refuse!: () => void;
+  const decide = vi
+    .spyOn(api, "decideSuggestion")
+    .mockReturnValueOnce(
+      new Promise((_, reject) => {
+        refuse = () => reject(new Error("The note changed."));
+      }),
+    )
+    .mockResolvedValue({} as never);
+  const refresh = vi.spyOn(client, "invalidateQueries");
+  suggestionLine(
+    ...["one", "two", "three"].map((path) =>
+      suggested("add_label", { path }, path),
+    ),
+  );
+  fireEvent.keyDown(control("Add #one"), { key: "a" });
+  // A second press while the first is running decides nothing twice.
+  await waitFor(() => expect(control("Add #one").disabled).toBe(true));
+  fireEvent.keyDown(control("Add #one"), { key: "a" });
+  await act(async () => refuse());
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "1 suggestion could not be updated. The note changed.",
+  );
+  expect(decide.mock.calls.map(([id]) => id)).toEqual(["one", "two", "three"]);
+  expect(
+    refresh.mock.calls.filter(([filter]) => filter?.queryKey?.[0] === "note"),
+  ).toHaveLength(1);
+});
+
+describe.each(["Review", "the note"])(
+  "comparing a suggestion in %s",
+  (place) => {
+    async function compare(suggestion: Suggestion, open: string) {
+      useManifestOf();
+      vi.spyOn(api, "suggestions").mockResolvedValue({
+        suggestions: [suggestion],
+      });
+      if (place === "Review") {
+        wrap(<ReviewPage />);
+        fireEvent.click(
+          await screen.findByRole("button", { name: /^Compare/ }),
+        );
+      } else {
+        suggestionLine(suggestion);
+        fireEvent.click(control(open));
+      }
+      return within(await screen.findByRole("dialog"));
+    }
+    const rewrite = suggested("replace_body", { body: "new words" });
+    const body = (text: string, version = 3) =>
+      ({ id: "n", title: "Plan", body: text, version }) as never;
+
+    it("waits for the note, and says so when it cannot be loaded", async () => {
+      let fail!: (error: Error) => void;
+      const load = vi.spyOn(api, "note").mockReturnValue(
+        new Promise((_, reject) => {
+          fail = reject;
+        }),
+      );
+      const dialog = await compare(rewrite, "Review edit");
+      const apply = () =>
+        dialog.getByRole<HTMLButtonElement>("button", { name: "Apply" });
+      await dialog.findByText("Loading note…");
+      expect(apply().disabled).toBe(true);
+      load.mockRejectedValue(new Error("Connection lost"));
+      await act(async () => fail(new Error("Connection lost")));
+      expect((await dialog.findByRole("alert")).textContent).toBe(
+        "Connection lost",
+      );
+      expect(apply().disabled).toBe(true);
+      load.mockResolvedValue(body("old words", 4));
+      fireEvent.click(dialog.getByRole("button", { name: "Try again" }));
+      expect(
+        await dialog.findByText(
+          "The note changed. Read the latest version before accepting.",
+        ),
+      ).toBeTruthy();
+      expect(apply().disabled).toBe(true);
+    });
+
+    it("applies a rewrite only while a change is ticked and shows a refusal in the dialog", async () => {
+      vi.spyOn(api, "note").mockResolvedValue(body("old words"));
+      const decide = vi
+        .spyOn(api, "decideSuggestion")
+        .mockRejectedValue(
+          new ApiError(409, "suggestion_stale", undefined, "The note changed."),
+        );
+      const dialog = await compare(rewrite, "Review edit");
+      const change = await dialog.findByRole("checkbox", { name: "Change 1" });
+      const apply = dialog.getByRole<HTMLButtonElement>("button", {
+        name: "Apply",
+      });
+      await waitFor(() => expect(apply.disabled).toBe(false));
+      fireEvent.click(change);
+      expect(apply.disabled).toBe(true);
+      fireEvent.click(change);
+      expect(apply.disabled).toBe(false);
+      fireEvent.click(apply);
+      expect((await dialog.findByRole("alert")).textContent).toBe(
+        "The note changed.",
+      );
+      expect(decide).toHaveBeenCalledExactlyOnceWith("s1", "accept");
+      expect(screen.getAllByRole("alert")).toHaveLength(1);
+      fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("merges only the two versions that were compared", async () => {
+      const versions: Record<string, number> = { n: 3, other: 7 };
+      vi.spyOn(api, "note").mockImplementation(
+        async (id) =>
+          ({
+            id,
+            title: id,
+            body: `${id} text`,
+            version: versions[id],
+          }) as never,
+      );
+      const merge = suggested("merge_notes", {
+        source_id: "other",
+        target_id: "n",
+        source_version: 7,
+        target_version: 3,
+      });
+      const dialog = await compare(merge, "Compare notes");
+      const apply = () =>
+        dialog.getByRole<HTMLButtonElement>("button", {
+          name: /^(Apply|Merge notes)$/,
+        });
+      await dialog.findByText("other text");
+      await waitFor(() => expect(apply().disabled).toBe(false));
+      versions.other = 8;
+      await act(() =>
+        client.invalidateQueries({ queryKey: ["note", "other"] }),
+      );
+      expect(await dialog.findByRole("alert")).toBeTruthy();
+      expect(apply().disabled).toBe(true);
+    });
+  },
+);
+
+it("keeps the first of two quick arrangement changes", async () => {
+  const views = ["a", "b"].map((id) => ({ id, title: `View ${id}` }));
+  vi.mocked(api.catalog).mockResolvedValue({
+    plugins: [{ ...enabled, contributes: { views } } as Plugin],
+    plugins_rev: 1,
+  });
+  const save = vi
+    .spyOn(api, "saveSettings")
+    .mockImplementation(
+      async (values) => ({ ...(await loaded), ...values }) as never,
+    );
+  const loaded = api.settings();
+  wrap(<SettingsPage section="plugins" />);
+  const box = (name: string) =>
+    screen.findByRole<HTMLInputElement>("checkbox", { name, hidden: true });
+  const first = await box("Show View a in the rail");
+  // Whatever still asks for the settings gets no answer for now.
+  vi.mocked(api.settings).mockReturnValue(new Promise(() => {}));
+  fireEvent.click(first);
+  await waitFor(() => expect(first.checked).toBe(false));
+  await waitFor(() => expect(first.disabled).toBe(false));
+  fireEvent.click(await box("Show View b in the rail"));
+  await waitFor(() =>
+    expect(save.mock.lastCall?.[0]).toEqual({
+      hidden_views: ["tasks/a", "tasks/b"],
+    }),
+  );
+});
+
+describe("plugin views in the rail", () => {
+  const other = {
+    ...enabled,
+    id: "stats",
+    position: 1,
+    contributes: { views: [{ id: "stats", title: "Statistics" }] },
+  } as Plugin;
+  const rail = () =>
+    wrap(
+      <ToastProvider>
+        <PluginRailViews />
+      </ToastProvider>,
+    );
+  afterEach(() => {
+    localStorage.clear();
+    history.replaceState(null, "", "/");
+  });
+
+  it("knows the hidden views without the owner's settings and lets only owners pin", async () => {
+    useManifestOf({
+      plugins: [enabled, other],
+      hidden_views: ["tasks/tasks"],
+    });
+    const role = vi
+      .spyOn(session, "useWorkspaceRole")
+      .mockReturnValue("viewer");
+    const view = rail();
+    expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual(
+      ["Statistics"],
+    );
+    fireEvent.click(control("Show more views"));
+    expect(screen.getByRole("link", { name: "Tasks" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Pin/ })).toBeNull();
+    expect(api.settings).not.toHaveBeenCalled();
+    view.unmount();
+    role.mockReturnValue("owner");
+    rail();
+    fireEvent.click(control("Show more views"));
+    expect(control("Pin · Tasks")).toBeTruthy();
+  });
+
+  it("says why a view could not be pinned, then pins it at once", async () => {
+    const manifest = useManifestOf({
+      plugins: [enabled, other],
+      hidden_views: ["tasks/tasks", "stats/stats"],
+    });
+    const save = vi
+      .spyOn(api, "saveSettings")
+      .mockRejectedValueOnce(new Error("Settings are locked"));
+    rail();
+    fireEvent.click(control("Show more views"));
+    fireEvent.click(control("Pin · Tasks"));
+    expect(await screen.findByText("Settings are locked")).toBeTruthy();
+    save.mockImplementation(async (values) => values as never);
+    manifest.mockReturnValue(new Promise(() => {}));
+    fireEvent.click(control("Pin · Tasks"));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Pin · Tasks" })).toBeNull(),
+    );
+    expect(save).toHaveBeenLastCalledWith({ hidden_views: ["stats/stats"] });
+    expect(screen.getByRole("link", { name: "Tasks" })).toBeTruthy();
+  });
+
+  it("marks the open pinned search and the open list of due decisions", () => {
+    vi.spyOn(session, "useOwner").mockReturnValue("me");
+    localStorage.setItem(
+      searchStorageKey("me"),
+      JSON.stringify(
+        ["rail", "road"].map((name) => ({
+          id: name,
+          name,
+          query: `/search?q=${name}`,
+          pinned: true,
+        })),
+      ),
+    );
+    localStorage.setItem("spunto:due-decisions:me", "1");
+    useManifestOf({ plugins: [{ ...enabled, id: "decision-journal" }] });
+    history.replaceState(null, "", "/search?q=rail");
+    rail();
+    const current = () =>
+      screen
+        .getAllByRole("link")
+        .filter((link) => link.getAttribute("aria-current") === "page")
+        .map((link) => link.textContent);
+    expect(current()).toEqual(["rail"]);
+    act(() => history.pushState(null, "", "/decisions?due=1"));
+    expect(current()).toEqual(["Due for review only"]);
+  });
+});
+
+it("names each copy button on the Agents page after what it copies", async () => {
+  vi.spyOn(api, "meta").mockResolvedValue({
+    public_url: "https://notes.example.org",
+    mcp_url: "https://notes.example.org/mcp",
+  } as never);
+  wrap(<SettingsPage section="agents" />);
+  const buttons = await screen.findAllByRole("button", {
+    name: /^Copy instructions · ./,
+  });
+  expect(
+    new Set(buttons.map((button) => button.getAttribute("aria-label"))).size,
+  ).toBe(4);
+});
+it("says a full Review answer is a minimum, and never calls a skipped one finished", async () => {
+  const list = reviewQueue();
+  const [sample] = (await api.suggestions("review")).suggestions;
+  list.mockResolvedValue({
+    suggestions: Array.from({ length: 500 }, (_, index) => ({
+      ...sample,
+      id: `s${index}`,
+    })),
+  });
+  wrap(
+    <>
+      <ReviewLine />
+      <ReviewPage />
+    </>,
+  );
+  expect(await screen.findByText("500+ waiting")).toBeTruthy();
+  expect(screen.getByText(/^500\+ suggestions/)).toBeTruthy();
+  cleanup();
+  // The rest of this answer belongs to a plugin that is off here.
+  list.mockResolvedValue({
+    suggestions: Array.from({ length: 500 }, (_, index) => ({
+      ...sample,
+      id: `s${index}`,
+      plugin: index ? "elsewhere" : sample.plugin,
+    })),
+  });
+  wrap(<ReviewPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "One by one" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Skip/ }));
+  expect(screen.getByRole("heading", { name: "1+ waiting" })).toBeTruthy();
+  expect(screen.queryByText("All caught up")).toBeNull();
+});

@@ -5,7 +5,7 @@ import { Icon } from "../components/core/Icon";
 import { AppearancePanel } from "./AppearancePanel";
 import { ProfilePanel } from "./ProfilePanel";
 import { AccountPanel } from "./AccountPanel";
-import { useHosted } from "../lib/query";
+import { useHosted, useWorkspaceRole } from "../lib/query";
 import styles from "./Feature.module.css";
 import { AISettings } from "./AISettings";
 import { SpacesPanel } from "./Collaboration";
@@ -30,6 +30,8 @@ const sections = () => [
   ["data", t("settings.data")],
   ["about", t("about.title")],
 ];
+/** The server refuses these to editors and viewers of a shared space. */
+const ownerSections = ["devices", "tokens", "agents"];
 export function SettingsPage({
   section = "appearance",
   onShowGuide,
@@ -39,6 +41,7 @@ export function SettingsPage({
 }) {
   useLanguage();
   const hosted = useHosted();
+  const owner = useWorkspaceRole() === "owner";
   const parts = section.replace(/^\//, "").split("/");
   const selected = parts[0] || "appearance";
   const unreadWhatsNew = useUnreadWhatsNew(selected === "whats-new");
@@ -47,10 +50,13 @@ export function SettingsPage({
   const [openedFrom, setOpenedFrom] = useState<string>();
   const chooser = useRef<HTMLButtonElement>(null);
   const expanded = openedFrom === section;
-  const visible = sections().filter(
+  const available = sections().filter(
     ([id]) => (id !== "account" && id !== "spaces") || hosted,
   );
-  const title = visible.find(([id]) => id === selected)?.[1];
+  const visible = owner
+    ? available
+    : available.filter(([id]) => !ownerSections.includes(id));
+  const title = available.find(([id]) => id === selected)?.[1];
   const closeChooser = () => {
     setOpenedFrom(undefined);
     if (chooser.current?.getClientRects().length) chooser.current.focus();
@@ -122,7 +128,12 @@ export function SettingsPage({
         )}
       </nav>
       <section className={styles.section}>
-        {selected === "account" && hosted ? (
+        {!owner && ownerSections.includes(selected) ? (
+          <>
+            <h1>{title}</h1>
+            <p>{t("settings.owner_manages")}</p>
+          </>
+        ) : selected === "account" && hosted ? (
           <AccountPanel />
         ) : selected === "spaces" && hosted ? (
           <SpacesPanel />

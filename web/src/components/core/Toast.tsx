@@ -19,8 +19,13 @@ export type ToastOptions = {
 };
 type Shown = ToastOptions & { id: number };
 
-const ToastContext = createContext<{ show: (toast: ToastOptions) => void }>({
+const ToastContext = createContext<{
+  show: (toast: ToastOptions) => void;
+  /** Runs the action of the toast on screen, if it has one. */
+  act: () => void;
+}>({
   show: () => {},
+  act: () => {},
 });
 
 /** One line at the bottom ("Archived · Undo"); a new toast replaces the current one. */
@@ -37,10 +42,23 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     setHeld(false);
     setOpen(true);
   }, []);
-  const value = useMemo(() => ({ show }), [show]);
+  function act() {
+    setOpen(false);
+    toast?.onAction?.();
+  }
+  const action = useRef<() => void>(undefined);
+  action.current = open && toast?.actionLabel ? act : undefined;
+  const value = useMemo(
+    () => ({ show, act: () => action.current?.() }),
+    [show],
+  );
   useEffect(() => {
     if (!open || held || !toast) return;
-    const timer = setTimeout(() => setOpen(false), toast.timeoutMs ?? 6000);
+    // An action needs time to be read and reached from the keyboard.
+    const timer = setTimeout(
+      () => setOpen(false),
+      toast.timeoutMs ?? (toast.actionLabel ? 12000 : 6000),
+    );
     return () => clearTimeout(timer);
   }, [open, held, toast]);
   return (
@@ -60,13 +78,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         >
           {toast && <span key={toast.id}>{toast.message}</span>}
           {toast?.actionLabel && (
-            <button
-              className="button"
-              onClick={() => {
-                setOpen(false);
-                toast.onAction?.();
-              }}
-            >
+            <button className="button" aria-keyshortcuts="z" onClick={act}>
               {toast.actionLabel}
             </button>
           )}

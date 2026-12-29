@@ -956,6 +956,32 @@
         "title": "Impact",
         "type": "object"
       },
+      "ImportState": {
+        "properties": {
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "queued",
+                  "running",
+                  "failed",
+                  "done"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "ImportState",
+        "type": "object"
+      },
       "Item": {
         "properties": {
           "change_seq": {
@@ -1014,6 +1040,17 @@
           "dead_count": {
             "title": "Dead Count",
             "type": "integer"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
           },
           "last_success_at": {
             "anyOf": [
@@ -2287,6 +2324,19 @@
           "status"
         ],
         "title": "Result",
+        "type": "object"
+      },
+      "RetriedJobs": {
+        "properties": {
+          "queued": {
+            "title": "Queued",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "queued"
+        ],
+        "title": "RetriedJobs",
         "type": "object"
       },
       "ReviewedEdit": {
@@ -3657,6 +3707,49 @@
         ]
       }
     },
+    "/api/v1/jobs/{plugin_id}/retry": {
+      "post": {
+        "description": "Queue the failed background jobs of one plugin, or of the core, once more.",
+        "operationId": "retry_jobs_api_v1_jobs__plugin_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "title": "Plugin Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetriedJobs"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry Jobs",
+        "tags": [
+          "Plugins"
+        ]
+      }
+    },
     "/api/v1/labels": {
       "get": {
         "operationId": "list_labels_api_v1_labels_get",
@@ -4701,6 +4794,28 @@
         "summary": "Manifest",
         "tags": [
           "Plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/markdown-import/job": {
+      "get": {
+        "description": "How the last confirmed import is going; null before the first one.",
+        "operationId": "import_state_api_v1_plugins_markdown_import_job_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Import State",
+        "tags": [
+          "Imports"
         ]
       }
     },

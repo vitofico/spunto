@@ -10,6 +10,11 @@ class AIError(Exception):
         super().__init__(self.code)
 
     @property
+    def rejected(self):
+        """The provider refused this one request; its other calls can still work."""
+        return self.category == "provider" and self.status in {400, 413, 422}
+
+    @property
     def detail(self):
         """Useful owner guidance without provider response bodies or note content."""
         if self.code == "ai_model_locality_changed":
@@ -44,6 +49,11 @@ class AIError(Exception):
             return "The AI model or endpoint was not found. Check the model in Settings → AI."
         if self.status == 429:
             return "The AI provider reached its usage limit. Wait before trying again."
+        if self.rejected:
+            return (
+                "The AI provider did not accept this request. "
+                "Try a shorter text or another model in Settings → AI."
+            )
         if self.category == "validation":
             return (
                 "The model returned an invalid answer. "

@@ -7,6 +7,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -28,7 +29,8 @@ import androidx.compose.ui.unit.dp
    }
    WhitespaceSummary(changes)
    val display=if(full) changes else focusedTextChanges(changes,stringResource(R.string.plugin_ui_unchanged))
-   SelectionContainer {Text(buildAnnotatedString {
+   val spoken=spokenChanges(display,stringResource(R.string.plugin_ui_removed),stringResource(R.string.plugin_ui_added))
+   SelectionContainer {Text(modifier=Modifier.semantics {contentDescription=spoken},text=buildAnnotatedString {
     display.forEach {change -> when(change.kind) {
      TextChangeKind.Unchanged -> append(change.text)
      TextChangeKind.Removed -> withStyle(SpanStyle(color=colors.onErrorContainer,background=colors.errorContainer,textDecoration=TextDecoration.LineThrough)) {append(change.text)}

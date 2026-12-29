@@ -22,6 +22,11 @@
     <string name="settings_sync_activity">Activité de synchronisation</string>
     <string name="settings_recent_sync_attempts_for_troubleshooting">Tentatives récentes de synchronisation pour le dépannage</string>
     <string name="settings_no_sync_activity_yet">Aucune activité de synchronisation pour le moment.</string>
+    <string name="settings_sync_attempt_complete">Terminée</string>
+    <string name="settings_sync_attempt_unreachable">La connexion a échoué</string>
+    <string name="settings_sync_attempt_sign_in">Session expirée</string>
+    <string name="settings_sync_attempt_changed">La bibliothèque du serveur a changé. Synchronisez à nouveau.</string>
+    <string name="settings_sync_attempt_failed">Non terminée</string>
     <string name="settings_spunto_sync_log">Journal de synchronisation Spunto</string>
     <string name="settings_copy_diagnostic_log">Copier le journal de diagnostic</string>
     <string name="settings_privacy">Confidentialité</string>

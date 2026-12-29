@@ -9,6 +9,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import type { components } from "../lib/api-types";
+import { useConfirm } from "../components/core/ConfirmDialog";
 import { ApiError } from "../lib/errors";
 import { requestGeneration } from "../lib/identity";
 import { useBrowserOnline, useWorkspaceRole } from "../lib/query";
@@ -29,7 +30,7 @@ type Insert = (
   file: File,
   signal: AbortSignal,
   format: (snippet: string) => string,
-) => Promise<void>;
+) => Promise<unknown>;
 type Props = { opener: HTMLElement | null; onClose: () => void } & (
   | { insert: Insert; onSaved?: never }
   | { insert?: never; onSaved: (choice: Choice) => void }
@@ -95,8 +96,15 @@ function errorKey(error: unknown) {
   if (error instanceof ApiError) {
     if (error.code === "ai_image_changed") return "images.changed";
     if (error.code === "ai_image_invalid") return "images.invalid";
+    if (error.code === "ai_image_rejected") return "images.rejected";
     if (error.code === "ai_quota_exhausted") return "images.quota";
+    if (error.code === "ai_image_timeout") return "images.timeout";
+    if (error.code === "ai_image_unavailable") return "images.unavailable";
     if (error.status === 403) return "errors.this_action_is_not_permitted";
+    if (error.status === 0) return "images.unreachable";
+    if (error.status === 429) return "errors.wait_a_little_before_trying_again";
+    if (error.status >= 500)
+      return "errors.the_server_could_not_complete_this_action_try";
   }
   return "images.unavailable";
 }
@@ -118,12 +126,13 @@ export default function ImageGeneration({
   const [prompt, setPrompt] = useState("");
   const [alt, setAlt] = useState("");
   const [caption, setCaption] = useState("");
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<string | ApiError>();
   const [pending, setPending] = useState<
     "catalog" | "create" | "save" | "upload"
   >();
   const [preview, setPreview] = useState<{ file: File; url: string }>();
   const [decoded, setDecoded] = useState(false);
+  const [confirm, confirmation] = useConfirm();
   const active = useRef<AbortController | null>(null);
   const objectURL = useRef<string | null>(null);
   const help = useId();
@@ -142,6 +151,21 @@ export default function ImageGeneration({
   function close() {
     cancel();
     onClose();
+  }
+  /** Escape or a click outside: easy to do by accident, and an image costs a provider call. */
+  async function leave() {
+    if (
+      insert &&
+      (preview || pending === "create") &&
+      !(await confirm({
+        title: t("images.discard_title"),
+        body: t("images.discard_body"),
+        confirmLabel: t("images.discard"),
+        danger: true,
+      }))
+    )
+      return;
+    close();
   }
 
   const load = useCallback(
@@ -313,9 +337,15 @@ export default function ImageGeneration({
         return imageMarkdown(snippet, alt, caption);
       });
       if (!controller.signal.aborted) close();
-    } catch {
+    } catch (error) {
       if (!controller.signal.aborted)
-        setError("editor.could_not_attach_the_image_try_again");
+        setError(
+          !(error instanceof ApiError)
+            ? "editor.could_not_attach_the_image_try_again"
+            : error.status
+              ? error
+              : "images.unreachable",
+        );
     } finally {
       if (active.current === controller) {
         active.current = null;
@@ -328,7 +358,7 @@ export default function ImageGeneration({
     <Dialog
       opener={opener}
       title={insert ? t("images.title") : t("images.settings")}
-      onClose={close}
+      onClose={() => void leave()}
       footer={
         <>
           <button type="button" onClick={close}>
@@ -511,10 +541,11 @@ export default function ImageGeneration({
         )}
         {problem && (
           <p role="alert" className="error">
-            {t(problem)}
+            {problem instanceof ApiError ? problem.message : t(problem)}
           </p>
         )}
       </div>
+      {confirmation}
     </Dialog>
   );
 }

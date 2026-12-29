@@ -3,6 +3,7 @@ import DOMPurify from "dompurify";
 import { Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
+import { isUnavailable } from "../lib/errors";
 import { NoteDiff } from "../components/core/NoteDiff";
 import { lazy, Suspense, type ReactNode } from "react";
 const SchemaForm = lazy(() =>
@@ -121,7 +122,7 @@ export function NoteReference({
     queryFn: () => api.note(id),
     retry: false,
   });
-  if (query.isError)
+  if (isUnavailable(query.error))
     return <span className="muted">{t("vocabulary.note_unavailable")}</span>;
   if (keepConversation) {
     const title = query.data?.title || t("slots.open_note");

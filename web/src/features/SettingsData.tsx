@@ -42,7 +42,7 @@ export function Data() {
   const importer = catalog.data?.plugins.find(
     (plugin) => plugin.id === "markdown-import",
   );
-  const count = status.data?.database?.trashed_notes ?? 0;
+  const count = status.data?.database?.trashed_notes;
   const deletion = useMutation({
     mutationFn: (revision: string) => api.emptyTrash(revision),
     onSuccess: () => {
@@ -117,18 +117,26 @@ export function Data() {
             </button>
           )}
         </>
+      ) : catalog.isPending ? (
+        <p className="muted">{t("settingsplugins.loading_plugins")}</p>
+      ) : !catalog.data ? (
+        <ErrorLine error={catalog.error} onRetry={catalog.refetch} />
       ) : (
         <p className="muted">
           {t("settingsdata.markdown_import_is_not_available_on_this_server")}
         </p>
       )}
       <h2>{t("app.trash")}</h2>
-      {owner && (
-        <p className="muted">{t("settingsdata.trash_count", { count })}</p>
+      {owner && (count !== undefined || status.isPending) && (
+        <p className="muted">
+          {count === undefined
+            ? t("settingsstatus.loading_status")
+            : t("settingsdata.trash_count", { count })}
+        </p>
       )}
       <div className={styles.row}>
         <Link href="/trash">{t("settingsdata.open_trash")}</Link>
-        {owner && count > 0 && (
+        {owner && !!count && (
           <button
             className="danger"
             disabled={deletion.isPending}
@@ -167,7 +175,8 @@ export function Data() {
           </button>
         )}
       </div>
-      <ErrorLine error={status.error ?? deletion.error} />
+      <ErrorLine error={status.error} onRetry={status.refetch} />
+      <ErrorLine error={deletion.error} />
       {dialog}
       {enable && importer && pluginCanEnable(importer) && (
         <PermissionDialog

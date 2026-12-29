@@ -2,6 +2,7 @@ import { useState, type RefObject } from "react";
 import { useOwner } from "../../lib/query";
 import { useShortcuts } from "../../lib/localShortcuts";
 import { t } from "../../lib/i18n";
+import { fold } from "../../lib/text";
 import styles from "./DraftWriting.module.css";
 type Props = {
   selection: string;
@@ -37,9 +38,7 @@ function Patterns({
   const [deleting, setDeleting] = useState<string>();
   const duplicate = items.find(([key]) => key === name.trim());
   const shown = items.filter(([key, value]) =>
-    [key, value].some((text) =>
-      text.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
-    ),
+    [key, value].some((text) => fold(text).includes(fold(query.trim()))),
   );
   const hasSelection = !!selection.trim();
   const [undo, setUndo] = useState<{

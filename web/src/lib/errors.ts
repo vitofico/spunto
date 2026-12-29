@@ -109,6 +109,10 @@ export function problem(
     wait > 0 ? Math.ceil(wait) : undefined,
   );
 }
+/** The server answered that this item cannot be had, as opposed to a request that may work later. */
+export function isUnavailable(error: unknown) {
+  return error instanceof ApiError && !error.retryable;
+}
 export function safeError(error: unknown) {
   return error instanceof ApiError ? error : new ApiError(0, "unreachable");
 }

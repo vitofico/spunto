@@ -23,6 +23,7 @@ import {
   useWorkspaceRole,
   useBrowserOnline,
 } from "../lib/query";
+import { fold } from "../lib/text";
 import type { Args, Schema } from "../lib/types";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
 import styles from "./ThinkingDesk.module.css";
@@ -64,9 +65,6 @@ export default function ThinkingDesk({ desk }: { desk?: string }) {
     <DeskLanding key={owner} />
   );
 }
-
-const fold = (text: string) =>
-  text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
 
 function DeskLanding() {
   const online = useBrowserOnline();

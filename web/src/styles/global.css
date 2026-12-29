@@ -1306,6 +1306,9 @@ mark[data-match] {
   color: var(--ink-3);
   overflow-wrap: anywhere;
 }
+.palette-status:empty {
+  margin: 0;
+}
 .palette-status.error {
   color: var(--danger);
 }

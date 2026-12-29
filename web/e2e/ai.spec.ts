@@ -664,7 +664,7 @@ test("the library Ask button opens chat with citations and explicit save", async
   });
   await expect(askButton).toHaveCount(1);
   await page.getByRole("button", { name: "Search and commands" }).click();
-  const search = page.getByRole("searchbox", { name: "Search and commands" });
+  const search = page.getByRole("combobox", { name: "Search and commands" });
   await search.fill("Where did I have coffee?");
   await expect(
     page.getByRole("option", { name: /Ask your notes/ }),

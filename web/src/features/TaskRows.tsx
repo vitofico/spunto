@@ -6,6 +6,7 @@ import { invalidateContent, useWorkspaceRole } from "../lib/query";
 import type { Note } from "../lib/types";
 import { t } from "../lib/i18n";
 import { toggleRenderedCheckbox } from "../components/core/NoteCard";
+import { useToast } from "../components/core/Toast";
 export function renderedTasks(note: Note) {
   const container = document.createElement("template");
   container.innerHTML = note.html ?? "";
@@ -38,6 +39,8 @@ export function renderedTasks(note: Note) {
 }
 export default function TaskRows({ notes }: { notes: Note[] }) {
   const role = useWorkspaceRole();
+  const toast = useToast();
+  const fail = (error: Error) => toast.show({ message: error.message });
   const groups = useMemo(
     () => notes.map((note) => ({ note, tasks: renderedTasks(note) })),
     [notes],
@@ -50,8 +53,29 @@ export default function TaskRows({ notes }: { notes: Note[] }) {
       if (body === latest.body) throw new Error(t("tasks.changed"));
       return api.updateNote(note.id, body, latest.version);
     },
+    onSuccess: (saved, { offset }) =>
+      toast.show({
+        message: t("tasks.completed"),
+        actionLabel: t("settingsplugins.undo"),
+        onAction: () =>
+          void api
+            .updateNote(
+              saved.id,
+              toggleRenderedCheckbox(saved.body, offset),
+              saved.version,
+            )
+            .catch(fail)
+            .finally(() => void invalidateContent()),
+      }),
+    onError: fail,
     onSettled: () => void invalidateContent(),
   });
+  /** Ticked from the click until the refreshed list drops the task. */
+  const ticked = (note: Note, offset: number) =>
+    (update.isPending || update.isSuccess) &&
+    update.variables.offset === offset &&
+    update.variables.note.id === note.id &&
+    update.variables.note.version === note.version;
   return (
     <>
       {groups.map(
@@ -74,8 +98,12 @@ export default function TaskRows({ notes }: { notes: Note[] }) {
                     <label>
                       <input
                         type="checkbox"
-                        checked={false}
-                        disabled={role === "viewer" || update.isPending}
+                        checked={ticked(note, task.offset)}
+                        disabled={
+                          role === "viewer" ||
+                          update.isPending ||
+                          ticked(note, task.offset)
+                        }
                         onChange={() =>
                           update.mutate({ note, offset: task.offset })
                         }
@@ -87,11 +115,6 @@ export default function TaskRows({ notes }: { notes: Note[] }) {
               </ul>
             </article>
           ),
-      )}
-      {update.error && (
-        <p className="error" role="alert">
-          {update.error.message}
-        </p>
       )}
     </>
   );

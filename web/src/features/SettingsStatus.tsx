@@ -65,9 +65,10 @@ export function StatusPage() {
       <h1>{t("aisettings.server_status")}</h1>
       {query.isPending ? (
         <p>{t("settingsstatus.loading_status")}</p>
-      ) : query.isError ? (
-        <ErrorLine error={query.error} onRetry={query.refetch} />
       ) : (
+        <ErrorLine error={query.error} onRetry={query.refetch} />
+      )}
+      {data && (
         <>
           <p className="muted">
             Spunto {String(data?.version)} {t("settingsstatus.database_schema")}{" "}
@@ -116,7 +117,9 @@ export function StatusPage() {
               : backup?.last_at
                 ? t("settingsstatus.last_backup_value1_value2_ago", {
                     value1: formatWhen(backup.last_at),
-                    value2: plural(Math.round(backup.age_hours ?? 0), "hour"),
+                    value2: duration(
+                      Math.round((backup.age_hours ?? 0) * 3600),
+                    ),
                   })
                 : t("settingsstatus.no_backup_yet")}
           </p>
@@ -182,7 +185,7 @@ export function StatusPage() {
               {item.oldest_runnable_age_seconds !== null && (
                 <p>
                   {t("jobs.age", {
-                    minutes: Math.floor(item.oldest_runnable_age_seconds / 60),
+                    duration: duration(item.oldest_runnable_age_seconds),
                   })}
                 </p>
               )}
@@ -216,9 +219,24 @@ export function StatusPage() {
             )}
             .
           </p>
-          <button onClick={() => void query.refetch()}>
-            {t("settingsstatus.refresh_status")}
+          <button
+            aria-disabled={query.isFetching}
+            onClick={() => {
+              if (!query.isFetching) void query.refetch();
+            }}
+          >
+            {query.isFetching
+              ? t("settingsstatus.refreshing")
+              : t("settingsstatus.refresh_status")}
           </button>
+          <p role="status" className={styles.facts}>
+            {t("settingsstatus.updated", {
+              when: new Date(query.dataUpdatedAt).toLocaleString(
+                getLanguage(),
+                { dateStyle: "medium", timeStyle: "medium" },
+              ),
+            })}
+          </p>
         </>
       )}
     </div>

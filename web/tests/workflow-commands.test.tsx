@@ -19,6 +19,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Router, useLocation } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { api } from "../src/lib/api";
+import { ApiError } from "../src/lib/errors";
 import { setLanguage } from "../src/lib/i18n";
 import { PaletteCommands, SlashCommands } from "../src/features/Slots";
 import type { Note, Plugin, Schema } from "../src/lib/types";
@@ -560,7 +561,7 @@ it("focuses the result and presents visible note references as a navigable list"
     return <output>{location}</output>;
   }
   vi.spyOn(api, "note").mockImplementation(async (id) => {
-    if (id === "missing") throw new Error("Unavailable");
+    if (id === "missing") throw new ApiError(404, "not_found");
     return { id, title: "Source note" } as never;
   });
   const open = vi.fn();
@@ -750,7 +751,6 @@ it("lists a command that is both a note action and a palette command once, on th
 });
 
 it("preserves typed entries after a stale form rejection and explains safe recovery", async () => {
-  const { ApiError } = await import("../src/lib/errors");
   vi.spyOn(api, "command").mockRejectedValue(
     new ApiError(409, "version_conflict"),
   );
@@ -1401,4 +1401,23 @@ it("shows when an outcome was recorded on the reader's own clock", () => {
     if (zone === undefined) delete process.env.TZ;
     else process.env.TZ = zone;
   }
+});
+
+it("keeps a link to a referenced note unless the server says it is gone", async () => {
+  const { NoteReference } = await import("../src/features/Vocabulary");
+  vi.spyOn(api, "note").mockImplementation(async (id) => {
+    throw new ApiError(id === "gone" ? 404 : 503, "request_failed");
+  });
+  render(
+    wrap(
+      <>
+        <NoteReference id="busy" />
+        <NoteReference id="gone" />
+      </>,
+    ),
+  );
+  await screen.findByText("Note unavailable");
+  expect(
+    screen.getAllByRole("link").map((link) => link.getAttribute("href")),
+  ).toEqual(["/n/busy"]);
 });

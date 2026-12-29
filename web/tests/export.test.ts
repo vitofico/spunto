@@ -1,5 +1,9 @@
 import { expect, it, vi } from "vitest";
-import { saveExport } from "../src/features/useExport";
+import { act, render, renderHook } from "@testing-library/react";
+import { createElement } from "react";
+import { saveExport, useExport } from "../src/features/useExport";
+import { ToastProvider } from "../src/components/core/Toast";
+import { api } from "../src/lib/api";
 import { requestGeneration, invalidateRequests } from "../src/lib/identity";
 
 function target() {
@@ -71,3 +75,49 @@ it.each(["cancel", "switch"])(
     expect(sink.close).not.toHaveBeenCalled();
   },
 );
+
+it("shows a readable size without a render per chunk, and says when it is done", async () => {
+  URL.createObjectURL = () => "blob:fixture";
+  URL.revokeObjectURL = () => {};
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  let chunks = 100;
+  let last!: () => void;
+  vi.spyOn(api, "exportNotes").mockResolvedValue(
+    new Response(
+      new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          if (chunks-- > 0) return controller.enqueue(new Uint8Array(2e6));
+          await new Promise<void>((resolve) => (last = resolve));
+          controller.close();
+        },
+      }),
+    ),
+  );
+  let renders = 0;
+  const { result } = renderHook(
+    () => {
+      renders++;
+      return useExport();
+    },
+    { wrapper: ToastProvider },
+  );
+  let done!: Promise<void>;
+  await act(async () => {
+    done = result.current.start();
+    await vi.waitFor(() => expect(last).toBeTruthy());
+  });
+  expect(renders).toBeLessThan(10);
+  const { container } = render(
+    createElement("div", null, result.current.progress),
+  );
+  expect(container.textContent).toMatch(/\d MB downloaded/);
+  expect(container.querySelector("[role=status]")?.textContent).toBe(
+    "Preparing export…",
+  );
+  await act(async () => {
+    last();
+    await done;
+  });
+  expect(result.current.busy).toBe(false);
+  expect(document.body.textContent).toContain("Export finished");
+});

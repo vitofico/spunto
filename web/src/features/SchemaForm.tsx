@@ -1,5 +1,5 @@
 import { t, useLanguage } from "../lib/i18n";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import type { Args, Json, Schema } from "../lib/types";
@@ -164,6 +164,25 @@ function StringList({
     </div>
   );
 }
+/** What the form shows for a setting before anyone edits it. */
+function startingValues(schema: Schema, initial: Args) {
+  return Object.fromEntries(
+    Object.entries(schema.properties ?? {})
+      .filter(([, prop]) => !prop["x-secret"])
+      .map(([key, prop]) => [
+        key,
+        initial[key] ??
+          prop.default ??
+          (prop.type === "boolean"
+            ? false
+            : prop.type === "array"
+              ? []
+              : prop.type === "number" || prop.type === "integer"
+                ? (prop.minimum ?? 0)
+                : ""),
+      ]),
+  ) as Args;
+}
 /** A setting can sit in a closed section: open it, or there is nothing to focus. */
 function focusField(id: string) {
   const field = document.getElementById(id);
@@ -213,28 +232,31 @@ export function SchemaForm({
 }) {
   useLanguage();
   const id = useId();
-  const [values, setValues] = useState<Args>(
-    () =>
-      Object.fromEntries(
-        Object.entries(schema.properties ?? {})
-          .filter(([, prop]) => !prop["x-secret"])
-          .map(([key, prop]) => [
-            key,
-            initial[key] ??
-              prop.default ??
-              (prop.type === "boolean"
-                ? false
-                : prop.type === "array"
-                  ? []
-                  : prop.type === "number" || prop.type === "integer"
-                    ? (prop.minimum ?? 0)
-                    : ""),
-          ]),
-      ) as Args,
-  );
+  const [values, setValues] = useState(() => startingValues(schema, initial));
   const [entries, setEntries] = useState<Record<string, string>>({});
   const [error, setError] = useState<ReturnType<typeof validateSettings>>(null);
   const locked = disabled || busy || readOnly;
+  // Values saved here or on another device arrive while the form is open: they replace
+  // what it shows, unless someone is editing it.
+  const source = JSON.stringify(initial);
+  const [baseline, setBaseline] = useState({ source, values });
+  if (source !== baseline.source) {
+    const next = startingValues(schema, initial);
+    setBaseline({ source, values: next });
+    if (
+      JSON.stringify(values) === JSON.stringify(baseline.values) &&
+      !Object.values(entries).some((entry) => entry.trim())
+    )
+      setValues(next);
+  }
+  // The button is disabled while saving, which drops the focus it had.
+  const submit = useRef<HTMLButtonElement>(null);
+  const wasBusy = useRef(false);
+  useEffect(() => {
+    if (wasBusy.current && !busy && document.activeElement === document.body)
+      submit.current?.focus({ preventScroll: true });
+    wasBusy.current = busy;
+  }, [busy]);
   if (!validSchema(schema))
     return (
       <p className="error" role="alert">
@@ -506,6 +528,7 @@ export function SchemaForm({
       )}
       {!readOnly && properties.some(([, prop]) => !prop["x-secret"]) && (
         <button
+          ref={submit}
           className="primary"
           disabled={disabled || busy || submitDisabled || unchanged}
         >

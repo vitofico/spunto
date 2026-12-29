@@ -10,6 +10,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { navigate } from "wouter/use-browser-location";
 import { api } from "../src/lib/api";
+import { setLanguage } from "../src/lib/i18n";
 import { Palette } from "../src/components/core/Palette";
 import Search from "../src/pages/Search";
 
@@ -44,7 +45,7 @@ afterEach(() => {
 it("palette rows are chosen with the arrows and opened with Enter", async () => {
   const close = vi.fn();
   wrap(<Palette onClose={close} />);
-  const input = screen.getByRole("searchbox", { name: "Search and commands" });
+  const input = screen.getByRole("combobox", { name: "Search and commands" });
   fireEvent.change(input, { target: { value: "trash" } });
   // The search row is active as soon as there is a query.
   await waitFor(() =>
@@ -126,7 +127,7 @@ it("the highlighted row stays highlighted when plugin rows arrive above it", asy
   );
   const close = vi.fn();
   wrap(<Palette onClose={close} />);
-  const input = screen.getByRole("searchbox", { name: "Search and commands" });
+  const input = screen.getByRole("combobox", { name: "Search and commands" });
   await act(() => new Promise((settle) => setTimeout(settle, 50)));
   fireEvent.keyDown(input, { key: "ArrowDown" });
   fireEvent.keyDown(input, { key: "ArrowDown" });
@@ -143,10 +144,17 @@ it("the highlighted row stays highlighted when plugin rows arrive above it", asy
 
 it("palette leaves out groups with nothing to offer", async () => {
   wrap(<Palette onClose={() => {}} />);
-  fireEvent.change(screen.getByRole("searchbox"), {
+  fireEvent.change(screen.getByRole("combobox"), {
     target: { value: "zzzz" },
   });
-  expect(await screen.findByText("No notes match this search.")).toBeTruthy();
+  const input = screen.getByRole("combobox");
+  expect(input.getAttribute("aria-expanded")).toBe("true");
+  // The region is there before its text, so the empty result is announced.
+  const status = screen.getByRole("status");
+  expect(status.textContent).toBe("");
+  await waitFor(() =>
+    expect(status.textContent).toBe("No notes match this search."),
+  );
   expect(screen.queryByRole("group", { name: "Actions" })).toBeNull();
   expect(screen.queryByRole("group", { name: "This note" })).toBeNull();
 });
@@ -244,11 +252,59 @@ it("keeps questions as search and omits library actions from the palette", async
     ],
   });
   wrap(<Palette onClose={() => {}} />);
-  const input = screen.getByRole("searchbox", { name: "Search and commands" });
+  const input = screen.getByRole("combobox", { name: "Search and commands" });
   expect(screen.queryByRole("option", { name: /Ask your notes/ })).toBeNull();
   expect(screen.queryByRole("option", { name: /Library stats/ })).toBeNull();
   fireEvent.change(input, { target: { value: "What did I decide?" } });
   const result = await screen.findByRole("option", { selected: true });
   expect(result.textContent).toMatch(/^Search for/);
   expect(screen.queryByRole("option", { name: /Ask your notes/ })).toBeNull();
+});
+
+it("Escape that cancels an input method's composition leaves the palette open", () => {
+  const close = vi.fn();
+  wrap(<Palette onClose={close} />);
+  const input = screen.getByRole("combobox");
+  fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+  fireEvent.keyDown(input, { key: "Escape", keyCode: 229 });
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it("puts the label typed in full first, then prefixes, then the most used", async () => {
+  vi.mocked(api.labels).mockResolvedValue({
+    labels: [
+      ["artwork", 1],
+      ["home/workshop", 1],
+      ["homework", 2],
+      ["network", 9],
+      ["teamwork", 3],
+      ["work", 1],
+    ].map(([path, count]) => ({ key: path, path, count })),
+    total: 6,
+  } as Awaited<ReturnType<typeof api.labels>>);
+  wrap(<Palette onClose={() => {}} />);
+  await screen.findByRole("option", { name: /^#artwork/ });
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "work" } });
+  expect(
+    screen
+      .getAllByRole("option", { name: /^#/ })
+      .map((row) => row.firstChild?.nextSibling?.textContent),
+  ).toEqual(["work", "home/workshop", "network", "teamwork"]);
+});
+
+it("finds an action typed without its accents", async () => {
+  await setLanguage("fr");
+  try {
+    wrap(<Palette onClose={() => {}} />);
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: "reglages" },
+    });
+    expect(
+      await screen.findByRole("option", { name: /^Réglages/ }),
+    ).toBeTruthy();
+  } finally {
+    await act(() => setLanguage("en"));
+  }
 });

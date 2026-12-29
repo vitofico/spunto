@@ -4,6 +4,8 @@ import { NoteReference } from "./Vocabulary";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../lib/api";
+import { isUnavailable } from "../lib/errors";
+import { ErrorLine } from "./SettingsParts";
 import { t, useLanguage } from "../lib/i18n";
 import { isBundledPlugin } from "../lib/localizePlugins";
 import type { Annotation, Args, Note, Plugin } from "../lib/types";
@@ -246,6 +248,8 @@ export function RelatedSource({ seed, id }: { seed: Note; id: string }) {
                   : t("slots.open_note")}
               </Link>
             </>
+          ) : query.error && !isUnavailable(query.error) ? (
+            <ErrorLine error={query.error} onRetry={query.refetch} />
           ) : (
             <p>{t("vocabulary.note_unavailable")}</p>
           ))}

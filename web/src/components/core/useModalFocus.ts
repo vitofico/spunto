@@ -31,6 +31,8 @@ export function useModalFocus(
       if (event.defaultPrevented || document.querySelector("dialog[open]"))
         return;
       if (event.key === "Escape") {
+        // This Escape cancels an input method's composition, not the dialog.
+        if (event.isComposing || event.keyCode === 229) return;
         event.preventDefault();
         event.stopPropagation();
         close.current();

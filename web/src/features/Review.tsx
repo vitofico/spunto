@@ -152,11 +152,10 @@ export function ReviewPage() {
         plugins.some((p) => p.id === "decision-journal") && (
           <DueReview owner={owner} key={owner} />
         )}
+      <ErrorLine error={query.error} onRetry={query.refetch} />
       {query.isPending ? (
         <p>{t("review.loading_suggestions")}</p>
-      ) : query.isError ? (
-        <ErrorLine error={query.error} onRetry={query.refetch} />
-      ) : !suggestions.length ? (
+      ) : !query.data ? null : !suggestions.length ? (
         <div className="empty">
           <h2>{t("review.all_caught_up")}</h2>
           {skip.length > 0 && (

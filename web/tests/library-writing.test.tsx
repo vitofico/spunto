@@ -10,6 +10,7 @@ import { useState, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { it, expect, vi, beforeEach, afterEach } from "vitest";
 import { api } from "../src/lib/api";
+import { ApiError } from "../src/lib/errors";
 import { Editor } from "../src/components/core/Editor";
 import { writingSections } from "../src/components/core/draftWritingRanges";
 import { localPreferenceKey } from "../src/lib/localShortcuts";
@@ -239,6 +240,45 @@ it("loads related paragraph 40 on demand and never displays stale evidence", asy
     expect(screen.queryByText("Synthetic passage")).toBeNull(),
   );
   expect(command).not.toHaveBeenCalled();
+});
+it("offers another try when related evidence could not be loaded", async () => {
+  const passage = vi
+    .spyOn(api, "request")
+    .mockRejectedValueOnce(new ApiError(503, "request_failed"))
+    .mockRejectedValueOnce(new ApiError(404, "not_found"));
+  wrap(<RelatedSource seed={{ ...note, id: "seed" }} id={note.id} />);
+  fireEvent.click(screen.getByText("Why related?"));
+  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("Note unavailable")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(passage).toHaveBeenCalledTimes(2);
+});
+it("keeps the review list when refreshing it fails", async () => {
+  vi.mocked(api.manifest).mockResolvedValue({
+    ui: 1,
+    plugins_rev: 1,
+    plugins: [{ ...ask, state: "enabled", switch: "on" }],
+  });
+  const suggestions = vi.spyOn(api, "suggestions").mockResolvedValue({
+    suggestions: [
+      {
+        id: "one",
+        plugin: "ask",
+        note_id: null,
+        note_version: null,
+        action: "label_change",
+        payload: { old: "ideas", new: "thoughts" },
+        reason: "Bring the labels together",
+        status: "pending",
+      },
+    ],
+  } as unknown as Awaited<ReturnType<typeof api.suggestions>>);
+  wrap(<ReviewPage />);
+  expect(await screen.findByText("Bring the labels together")).toBeTruthy();
+  suggestions.mockRejectedValue(new Error("Server away"));
+  await client.invalidateQueries({ queryKey: ["suggestions"] });
+  expect(await screen.findByText("Server away")).toBeTruthy();
+  expect(screen.getByText("Bring the labels together")).toBeTruthy();
 });
 it("compares baseline and live collection revisions and hides content on changed access", async () => {
   const history = vi

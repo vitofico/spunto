@@ -21,6 +21,7 @@ import { Link, useLocation } from "wouter";
 import { api } from "../lib/api";
 import { isBundledPlugin, localizeCatalog } from "../lib/localizePlugins";
 import { hasNoteToolInput } from "../lib/noteToolInputs";
+import { fold } from "../lib/text";
 import { useToast } from "../components/core/Toast";
 import { Icon, type IconName } from "../components/core/Icon";
 import type { Args, Command, NoteDetail, Plugin } from "../lib/types";
@@ -431,9 +432,7 @@ export function PluginCommands({
               : undefined,
         })),
     )
-    .filter((c) =>
-      c.title.toLowerCase().includes(query.toLowerCase().replace(/^\//, "")),
-    );
+    .filter((c) => fold(c.title).includes(fold(query).replace(/^\//, "")));
   const waiting =
     slash ||
     !online ||
@@ -448,7 +447,7 @@ export function PluginCommands({
                   const at = commandSurfaces(plugin, command);
                   return (
                     matchesSurface(plugin, command, at) &&
-                    command.title.toLowerCase().includes(query.toLowerCase())
+                    fold(command.title).includes(fold(query))
                   );
                 })
                 .map((command) => ({ plugin, command }))

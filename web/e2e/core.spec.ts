@@ -222,7 +222,7 @@ test("all plugins off is complete; capture, label completion and keyboard palett
     page.getByRole("dialog", { name: "Search and commands" }),
   ).toBeVisible();
   await page
-    .getByRole("searchbox", { name: "Search and commands" })
+    .getByRole("combobox", { name: "Search and commands" })
     .fill("second");
   await page
     .getByRole("dialog", { name: "Search and commands" })
@@ -253,7 +253,7 @@ test("palette waits for typing to pause, identifies hits and drops stale results
   ).toBeVisible();
   await page.keyboard.press("Control+k");
   const dialog = page.getByRole("dialog", { name: "Search and commands" });
-  const input = dialog.getByRole("searchbox", { name: "Search and commands" });
+  const input = dialog.getByRole("combobox", { name: "Search and commands" });
   const hit = dialog.getByRole("option", {
     name: /A first thought.*Read it again/,
   });
@@ -401,7 +401,7 @@ test("All notes restores its own focus after Search has been closed", async ({
   const search = page.getByRole("button", { name: "Search", exact: true });
   await search.click();
   await expect(
-    page.getByRole("searchbox", { name: "Search and commands" }),
+    page.getByRole("combobox", { name: "Search and commands" }),
   ).toBeFocused();
   await page.getByRole("button", { name: "Close search and commands" }).click();
   await expect(search).toBeFocused();
@@ -450,7 +450,7 @@ test("mobile overlays contain focus and restore it without leaving the note", as
   const search = page.getByRole("button", { name: "Search", exact: true });
   await search.click();
   await expect(
-    page.getByRole("searchbox", { name: "Search and commands" }),
+    page.getByRole("combobox", { name: "Search and commands" }),
   ).toBeFocused();
   await page.getByRole("button", { name: "Close search and commands" }).click();
   await expect(search).toBeFocused();
@@ -895,7 +895,7 @@ test("accented labels stay distinct at capture and discoverable in the palette",
   await expect.poll(() => state.notes()[0].body).toBe("Idea #perche #perché");
   await page.keyboard.press("Control+k");
   const dialog = page.getByRole("dialog", { name: "Search and commands" });
-  const query = dialog.getByRole("searchbox");
+  const query = dialog.getByRole("combobox");
   for (const name of ["ideas", " #IDEAS ", "#ideas/books"]) {
     await query.fill(name);
     await expect(

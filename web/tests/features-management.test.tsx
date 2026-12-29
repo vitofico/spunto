@@ -137,6 +137,33 @@ describe("plugin lifecycle controls", () => {
       screen.getByRole("link", { name: "Open Trash" }).getAttribute("href"),
     ).toBe("/trash");
   });
+  it("claims nothing about Trash or Markdown import before the server has answered", async () => {
+    vi.mocked(api.catalog).mockReturnValue(new Promise(() => {}));
+    vi.spyOn(api, "status").mockReturnValue(new Promise(() => {}));
+    const waiting = wrap(<SettingsPage section="data" />);
+    expect(screen.getByText("Loading status…")).toBeTruthy();
+    expect(screen.queryByText(/notes in Trash/)).toBeNull();
+    expect(screen.queryByText(/import is unavailable/)).toBeNull();
+    waiting.unmount();
+    client.clear();
+    vi.mocked(api.catalog).mockRejectedValue(new Error("No catalog"));
+    vi.mocked(api.status).mockRejectedValue(new Error("No status"));
+    wrap(<SettingsPage section="data" />);
+    expect(await screen.findByText("No catalog")).toBeTruthy();
+    expect(await screen.findByText("No status")).toBeTruthy();
+    expect(screen.queryByText(/notes in Trash/)).toBeNull();
+    expect(screen.queryByText(/import is unavailable/)).toBeNull();
+    vi.mocked(api.catalog).mockResolvedValue({ plugins: [], plugins_rev: 1 });
+    vi.mocked(api.status).mockResolvedValue({
+      ...fixtureStatus,
+      database: { ...fixtureStatus.database, trashed_notes: 2 },
+    });
+    for (const retry of screen.getAllByRole("button", { name: "Try again" }))
+      fireEvent.click(retry);
+    expect(await screen.findByText(/^2 notes in Trash/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Empty/ })).toBeTruthy();
+    expect(await screen.findByText(/import is unavailable/)).toBeTruthy();
+  });
   it("shows the configured plugin route in the catalog and permission dialog while off", async () => {
     vi.mocked(api.catalog).mockResolvedValue({
       plugins: [imagePlugin],
@@ -897,6 +924,11 @@ describe("review and result safety", () => {
     });
     fireEvent.click(screen.getAllByRole("button", { name: "Create token" })[1]);
     await screen.findByText("test_one_time_secret");
+    // A stray backdrop click or Escape must not lose the only copy.
+    const receipt = screen.getByRole("dialog", { name: "Copy your token now" });
+    fireEvent.click(receipt, { clientX: 10, clientY: 10 });
+    fireEvent(receipt, new Event("cancel", { cancelable: true }));
+    expect(screen.getByText("test_one_time_secret")).toBeTruthy();
     expect(
       JSON.stringify(
         client

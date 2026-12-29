@@ -80,7 +80,7 @@ async function palette(page: Page, title: string) {
   });
   await expect(dialog).toBeVisible();
   await dialog
-    .getByRole("searchbox", { name: "Search and commands" })
+    .getByRole("combobox", { name: "Search and commands" })
     .fill(title);
   return dialog;
 }

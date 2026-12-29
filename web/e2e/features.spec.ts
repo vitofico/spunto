@@ -364,6 +364,23 @@ test("tokens default to read and excluded private/external text; one-time secret
     page.getByRole("dialog", { name: "Copy your token now" }),
   ).toBeVisible();
   await expect(page.getByText("spunto_test_only_one_time_value")).toBeVisible();
+  // Neither a stray Escape nor a backdrop click may lose the only copy.
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await page.mouse.click(2, 2);
+  await expect(page.getByText("spunto_test_only_one_time_value")).toBeVisible();
+  // A server on plain HTTP has no clipboard API, and the page behind the dialog is inert.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { value: undefined });
+    document.execCommand = () => {
+      const field = document.activeElement;
+      document.title =
+        field instanceof HTMLTextAreaElement ? "copied " + field.value : "";
+      return true;
+    };
+  });
+  await page.getByRole("button", { name: "Copy token" }).click();
+  await expect(page).toHaveTitle("copied spunto_test_only_one_time_value");
   expect(state.tokenBody()).toMatchObject({
     scope: "read",
     private_ok: false,

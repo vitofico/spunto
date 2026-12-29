@@ -13,6 +13,7 @@ import { api } from "../src/lib/api";
 import type { Plugin } from "../src/lib/types";
 import { SettingsPage } from "../src/features/Settings";
 import { ToastProvider } from "../src/components/core/Toast";
+import { setLanguage } from "../src/lib/i18n";
 
 const removed: Plugin = {
   id: "retained-demo",
@@ -124,6 +125,7 @@ afterEach(() => {
   cleanup();
   client.clear();
   vi.restoreAllMocks();
+  history.replaceState(null, "", "/");
 });
 
 it("waits for catalog eligibility and never requests Removed or unknown settings", async () => {
@@ -625,4 +627,147 @@ it("combines multi-word discovery with scope and state filters without toggling 
   fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
   expect(screen.getByText("Retained demo")).toBeTruthy();
   expect(api.enablePlugin).not.toHaveBeenCalled();
+});
+
+it.each(["decision-journal", "label-suggestions"])(
+  "starts the %s page with its name",
+  async (id) => {
+    vi.mocked(api.catalog).mockResolvedValue(
+      catalog([{ ...installed, id, name: "Named", origin: "bundled" }]),
+    );
+    renderPage(`plugins/${id}`);
+    await screen.findByRole("heading", { level: 1, name: /./ });
+    const page = document.querySelector("section")!;
+    await waitFor(() =>
+      expect(page.querySelector("h1,h2,input")?.tagName).toBe("H1"),
+    );
+  },
+);
+
+it("keeps the settings form, its focus and later edits through a save", async () => {
+  vi.mocked(api.catalog).mockResolvedValue(catalog([installed]));
+  let stored = "Synthetic old value";
+  vi.mocked(api.pluginSettings).mockImplementation(async () => {
+    await new Promise((settle) => setTimeout(settle, 10));
+    return { ...staleSettings, values: { legacy_value: stored } };
+  });
+  let finish!: () => void;
+  const save = vi.spyOn(api, "savePluginSettings").mockImplementation(
+    (_, values) =>
+      new Promise((resolve) => {
+        finish = () => {
+          stored = String(values.legacy_value).trim();
+          resolve(undefined);
+        };
+      }),
+  );
+  renderPage(`plugins/${installed.id}`);
+  const field = await screen.findByLabelText<HTMLInputElement>("Old setting");
+  const button = screen.getByRole("button", { name: "Save settings" });
+  fireEvent.change(field, { target: { value: "new " } });
+  button.focus();
+  fireEvent.click(button);
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  // Browsers drop the focus of a button that gets disabled; jsdom does not.
+  button.blur();
+  await act(async () => finish());
+  expect(await screen.findByText("Settings saved.")).toBeTruthy();
+  expect(document.activeElement).toBe(button);
+  // The refetch brings what the server kept, into the same field.
+  await waitFor(() => expect(field.value).toBe("new"));
+  expect(field.isConnected).toBe(true);
+
+  fireEvent.change(field, { target: { value: "newer" } });
+  await waitFor(() => expect(screen.queryByText("Settings saved.")).toBeNull());
+  stored = "from another device";
+  await act(() => client.invalidateQueries({ queryKey: ["plugin-settings"] }));
+  expect(field.value).toBe("newer");
+
+  save.mockRejectedValue(new Error("Refused"));
+  fireEvent.click(button);
+  const alert = await screen.findByText("Refused");
+  expect(
+    alert.compareDocumentPosition(
+      screen.getByRole("heading", { name: "Activity" }),
+    ) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
+
+it("shows settings changed elsewhere in a form nobody is editing", async () => {
+  vi.mocked(api.catalog).mockResolvedValue(catalog([installed]));
+  renderPage(`plugins/${installed.id}`);
+  const field = await screen.findByLabelText<HTMLInputElement>("Old setting");
+  vi.mocked(api.pluginSettings).mockResolvedValue({
+    ...staleSettings,
+    values: { legacy_value: "from another device" },
+  });
+  await act(() => client.invalidateQueries({ queryKey: ["plugin-settings"] }));
+  await waitFor(() => expect(field.value).toBe("from another device"));
+});
+
+it("keeps the plugin filters in the address, through a plugin page and back", async () => {
+  vi.mocked(api.catalog).mockResolvedValue(
+    catalog([
+      { ...installed, state: "waiting", switch: "on" },
+      { ...installed, id: "other", name: "Other" },
+    ]),
+  );
+  history.replaceState({ spuntoDepth: 3 }, "", "/settings/plugins");
+  const list = renderPage("plugins");
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Needs attention 1" }),
+  );
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "tasks" },
+  });
+  expect(history.state).toEqual({ spuntoDepth: 3 });
+  const open = screen.getByRole("link", { name: /^Tasks/ });
+  expect(open.getAttribute("href")).toBe(
+    "/settings/plugins/tasks?state=attention&q=tasks",
+  );
+  fireEvent.click(open);
+  list.unmount();
+  const page = renderPage("plugins/tasks");
+  const heading = await screen.findByRole("heading", { level: 1 });
+  fireEvent.click(
+    within(heading.closest("section")!).getByRole("link", { name: /Plugins$/ }),
+  );
+  page.unmount();
+  renderPage("plugins");
+  expect(
+    screen
+      .getByRole("button", { name: "Needs attention 1" })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+  expect(screen.queryByRole("link", { name: /^Other/ })).toBeNull();
+  expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("tasks");
+});
+
+it("names the AI models and their hosts in the reader's language", async () => {
+  const route = (host: string) => ({
+    profile: "p",
+    host,
+    model: "fixture",
+    leaves_network: false,
+  });
+  const plugin = (embed: string): Plugin => ({
+    ...installed,
+    permissions: ["ai.chat", "ai.embed"],
+    ai_destinations: { chat: route("one.test"), embed: route(embed) },
+  });
+  vi.mocked(api.catalog).mockResolvedValue(catalog([plugin("one.test")]));
+  await setLanguage("it");
+  try {
+    renderPage("plugins");
+    expect(
+      await screen.findByText(/^Chat fixture · .*fixture su one\.test/),
+    ).toBeTruthy();
+    publish([plugin("two.test")]);
+    const summary = await screen.findByText(
+      /^Chat fixture su one\.test · .*fixture su two\.test/,
+    );
+    expect(summary.textContent).not.toContain(" at ");
+  } finally {
+    await act(() => setLanguage("en"));
+  }
 });

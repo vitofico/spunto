@@ -438,6 +438,47 @@ it("reports enabled AI on server status rather than the M3 off placeholder", asy
   expect(screen.queryByText("Off.")).toBeNull();
 });
 
+it("shows readable ages on server status, and keeps the page when a refresh fails", async () => {
+  const status = vi.spyOn(api, "status").mockResolvedValue({
+    ...fixtureStatus,
+    backup: {
+      ...fixtureStatus.backup,
+      last_at: "2026-10-14T08:30:00Z",
+      age_hours: 0.2,
+    },
+    job_progress: [
+      {
+        plugin_id: "tasks",
+        runnable_count: 1,
+        scheduled_count: 0,
+        running_count: 0,
+        dead_count: 0,
+        oldest_runnable_age_seconds: 259200,
+        last_success_at: null,
+        next_retry_at: null,
+      },
+    ],
+  } as unknown as Awaited<ReturnType<typeof api.status>>);
+  wrap(<StatusPage />);
+  expect(await screen.findByText(/Last backup .* 12 minutes ago/)).toBeTruthy();
+  expect(screen.getByText("Oldest ready job has waited 3 days.")).toBeTruthy();
+  let fail!: () => void;
+  status.mockReturnValue(
+    new Promise((_, reject) => {
+      fail = () => reject(new Error("Server away"));
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
+  const busy = await screen.findByRole("button", { name: "Refreshing…" });
+  expect(busy.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(busy);
+  expect(status).toHaveBeenCalledTimes(2);
+  await act(async () => fail());
+  expect(await screen.findByText("Server away")).toBeTruthy();
+  expect(screen.getByText(/12 minutes ago/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Refresh status" })).toBeTruthy();
+});
+
 it("counts note references and hides an empty wrapped live panel", async () => {
   const related: Plugin = {
     ...ask,

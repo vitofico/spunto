@@ -452,6 +452,7 @@ function TokenCreator({
       {secret && (
         <Dialog
           title={t("settingsaccess.copy_your_token_now")}
+          dismissible={false}
           onClose={() => setSecret(null)}
           footer={
             <>

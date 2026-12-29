@@ -79,6 +79,57 @@ async def test_spa_theme_assets_and_api_boundaries(server, tmp_path):
     ).status_code == 422
 
 
+async def test_built_text_files_are_compressed_once_and_ranges_stay_plain(
+    server, tmp_path, monkeypatch
+):
+    from spunto.api import web
+
+    root = tmp_path / "web"
+    (root / "assets").mkdir(parents=True)
+    (root / "fonts").mkdir()
+    script = root / "assets" / "app-12345678.js"
+    script.write_text("export const caffè = 1;\n" * 200)
+    (root / "assets" / "tiny-12345678.js").write_text("export{}")
+    (root / "fonts" / "inter-roman.cb91e4a081bc.woff2").write_bytes(b"font" * 1000)
+    server.services.settings.web_dir = root
+    compressed = []
+    original = web.gzip.compress
+    monkeypatch.setattr(
+        web.gzip, "compress", lambda data, **kw: compressed.append(1) or original(data, **kw)
+    )
+
+    async def get(path, encoding="identity", **headers):
+        return await server.client.get(path, headers={"Accept-Encoding": encoding, **headers})
+
+    path = "/assets/app-12345678.js"
+    plain = await get(path)
+    assert "content-encoding" not in plain.headers and plain.content == script.read_bytes()
+    packed = await get(path, "br, gzip;q=0.5")
+    assert packed.headers["content-encoding"] == "gzip" and packed.content == plain.content
+    assert int(packed.headers["content-length"]) < len(plain.content) / 5
+    for name in ("cache-control", "content-type", "last-modified", "vary"):
+        assert packed.headers[name] == plain.headers[name]
+    assert plain.headers["vary"] == "Accept-Encoding"
+    assert packed.headers["etag"] != plain.headers["etag"]
+    assert "content-encoding" not in (await get(path, "gzip;q=0")).headers
+    head = await server.client.head(path, headers={"Accept-Encoding": "gzip"})
+    assert head.headers["content-length"] == packed.headers["content-length"]
+    for tag, status in ((plain.headers["etag"], 206), (packed.headers["etag"], 200)):
+        part = await get(path, "gzip", Range="bytes=0-5", **{"If-Range": tag})
+        assert part.status_code == status and "content-encoding" not in part.headers
+        assert part.content == plain.content[: 6 if status == 206 else None]
+    assert len(compressed) == 1
+    script.write_text("export const replaced = true;\n" * 200)
+    assert (await get(path, "gzip")).content == script.read_bytes()
+    assert len(compressed) == 2
+    # Fonts are packed already, small files gain nothing, and answers may hold secrets.
+    for other in ("/fonts/inter-roman.cb91e4a081bc.woff2", "/assets/tiny-12345678.js", "/"):
+        assert "content-encoding" not in (await get(other, "gzip")).headers
+    await setup(server)
+    await note(server, "word " * 1000)
+    assert "content-encoding" not in (await get("/api/v1/notes", "gzip")).headers
+
+
 async def test_session_identity_survives_rotation_and_is_owner_only(server):
     assert (await server.client.get("/api/v1/auth/session")).status_code == 401
     await setup(server)

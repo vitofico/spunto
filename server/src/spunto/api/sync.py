@@ -1,5 +1,6 @@
 """Device-only ordered sync, durable operation receipts and restore reconciliation."""
 
+import asyncio
 import gzip
 import hashlib
 import json
@@ -11,7 +12,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from spunto.api.deps import PrincipalDep, ServicesDep
+from spunto.api.deps import PrincipalDep, ServicesDep, accepts_gzip
 from spunto.api.errors import Problem
 from spunto.api.notes import Source
 from spunto.auth.tokens import Principal
@@ -22,6 +23,10 @@ from spunto.store.db import now_ms
 
 router = APIRouter(prefix="/api/v1/sync", tags=["Sync"])
 PAGE_BYTES = 2_000_000
+
+
+def _encode(value) -> bytes:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
 
 
 async def device(principal: PrincipalDep):
@@ -422,7 +427,7 @@ async def pull(
                 (seq, seq, seq, seq, limit + 1),
             )
         )
-        items, size = [], 0
+        items, size, new_seq = [], 0, seq
         # Bound prefetched bodies and stop at the exact same item boundary as a single-row pull.
         note_ids = [change["id"] for change in changes[:limit] if change["kind"] == "note"]
         ready = {}
@@ -473,13 +478,13 @@ async def pull(
                 )[0]
                 data = {**dict(row), "deleted_at": iso(row["deleted_at"])}
             item = {"kind": kind, "change_seq": change["change_seq"], "data": data}
-            item_size = len(json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode())
-            if items and size + item_size > PAGE_BYTES - 1024:
+            encoded_item = _encode(item)
+            if items and size + len(encoded_item) > PAGE_BYTES - 1024:
                 break
-            items.append(item)
-            size += item_size
+            items.append(encoded_item)
+            size += len(encoded_item)
+            new_seq = change["change_seq"]
         has_more = len(changes) > len(items)
-        new_seq = items[-1]["change_seq"] if items else seq
         if not has_more:
             # Plugin switches spend a change_seq without a row; a cursor left behind them
             # makes /changes/wait report "changed" forever and the phone sync in a loop.
@@ -489,7 +494,6 @@ async def pull(
         "cursor": f"{epoch}.{new_seq}",
         "has_more": has_more,
         "plugins_rev": int(meta["plugins_rev"]),
-        "items": items,
     }
     credential_store = services.store
     if services.hosted:
@@ -502,16 +506,11 @@ async def pull(
         await conn.execute(
             "UPDATE credential SET last_sync_at=? WHERE id=?", (now_ms(), principal.id)
         )
-    encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
-    accepted = request.headers.get("accept-encoding", "").lower().split(",")
-    gzip_ok = any(
-        entry.strip().split(";", 1)[0] == "gzip"
-        and not re.search(r";\s*q=0(?:\.0*)?(?:\s*$|;)", entry)
-        for entry in accepted
-    )
-    if gzip_ok:
+    encoded = _encode(payload)[:-1] + b',"items":[' + b",".join(items) + b"]}"
+    if accepts_gzip(request):
+        # zlib releases the interpreter lock, so other requests run during a large page.
         return Response(
-            gzip.compress(encoded, mtime=0),
+            await asyncio.to_thread(gzip.compress, encoded, 5, mtime=0),
             media_type="application/json",
             headers={"Content-Encoding": "gzip", "Vary": "Accept-Encoding"},
         )

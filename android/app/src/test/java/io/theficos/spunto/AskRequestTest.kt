@@ -142,6 +142,36 @@ class AskRequestTest {
   assertEquals(listOf(4),turns)
  }
 
+ @Test fun questionAfterAStoppedOneFirstEndsItOnTheServer()=runBlocking {
+  val continuation=buildJsonObject {put("conversation_id","existing");put("after_turn",4)}
+  val requests=mutableListOf<Pair<String,JsonObject>>()
+  var active=true
+  suspend fun ask(stopped:Int,serverTurn:Int=5)=conversationAskRequest("Next?",continuation,{command,args ->
+   requests+=command to args
+   if(command=="clear-conversation") {
+    active=false
+    buildJsonObject {put("ui",1);put("items",JsonArray(listOf(buildJsonObject {put("type","command");put("id","ask");put("title","Ask a follow-up");put("args",buildJsonObject {put("conversation_id","existing");put("after_turn",5)})})))}
+   } else {
+    if(active) throw ApiException(409,"ask_question_in_progress")
+    if(args.getValue("after_turn").jsonPrimitive.int!=serverTurn) throw ApiException(409,"ask_conversation_changed")
+    JsonPrimitive("Answer")
+   }
+  },{true},{},stopped=stopped,stopSupported=true)
+  assertEquals(JsonPrimitive("Answer"),ask(stopped=1))
+  assertEquals(listOf(
+   "clear-conversation" to buildJsonObject {put("conversation_id","existing");put("stop",true)},
+   "ask" to buildJsonObject {put("conversation_id","existing");put("after_turn",5);put("question","Next?")},
+  ),requests)
+
+  requests.clear();active=true
+  try {ask(stopped=0);fail("Nothing was stopped here")} catch(error:ApiException) {assertEquals("ask_question_in_progress",error.code)}
+  assertEquals(listOf("ask"),requests.map {it.first})
+
+  requests.clear()
+  try {ask(stopped=1,serverTurn=6);fail("Another device changed the conversation")} catch(error:ApiException) {assertEquals("ask_conversation_changed",error.code)}
+  assertEquals("The server already said which turn comes next",listOf("clear-conversation","ask"),requests.map {it.first})
+ }
+
  @Test fun oldServerReceivesExactlyOneLegacyQuestionWithoutConversationArguments()=runBlocking {
   val requests=mutableListOf<Pair<String,JsonObject>>()
   val answer=buildJsonObject {put("type","markdown");put("text","Legacy answer with sources")}

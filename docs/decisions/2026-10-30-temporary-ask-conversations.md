@@ -59,7 +59,8 @@ component type or plugin permission. The three declared commands are `ask`,
   Clear does not undo an accepted note-creation request.
 - Since Ask 1.4, `clear-conversation({conversation_id: ..., stop: true})` drops only
   the question being answered. Its late answer is refused, earlier turns stay, and
-  the reply carries the current continuation controls.
+  the reply carries the current continuation controls. The web sends it on Stop,
+  Android before the next question.
 
 Android selects the conversation protocol only when the current Ask manifest
 advertises `clear-conversation`. Against older servers it sends a one-shot

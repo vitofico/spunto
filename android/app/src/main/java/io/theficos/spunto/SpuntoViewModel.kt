@@ -232,7 +232,7 @@ class SpuntoViewModel internal constructor(application:Application,val container
   val epoch=pluginReplicaEpoch
   fun valid()=config!=null && workspaceIsOwner.value && auth.value==config && pluginReplicaEpoch==epoch && container.manifest.enabled("ask") && current()
   try {
-   completeAskRequest(request={config?.let {conversationAskRequest(question,continuation,{command,args -> pluginApi(it,container.context.resources).request("/api/v1/plugins/ask/commands/$command","POST",args)},::valid,onHandle,conversationSupported=supportsAskConversation(container.manifest.value),noteActionsSupported=supportsAskNoteActions(container.manifest.value,it.workspaceRole),conversational=conversational,notesOnly=notesOnly,collectionId=collectionId,chatModel=chatModel,chatModelLocalOnly=chatModelLocalOnly,stopped=stopped)}},onComplete=onComplete,onResult={if(valid()) onResult(it)})
+   completeAskRequest(request={config?.let {conversationAskRequest(question,continuation,{command,args -> pluginApi(it,container.context.resources).request("/api/v1/plugins/ask/commands/$command","POST",args)},::valid,onHandle,conversationSupported=supportsAskConversation(container.manifest.value),noteActionsSupported=supportsAskNoteActions(container.manifest.value,it.workspaceRole),conversational=conversational,notesOnly=notesOnly,collectionId=collectionId,chatModel=chatModel,chatModelLocalOnly=chatModelLocalOnly,stopped=stopped,stopSupported=supportsAskStop(container.manifest.value))}},onComplete=onComplete,onResult={if(valid()) onResult(it)})
   } catch(cancelled:CancellationException) {throw cancelled}
   catch(error:Exception) {
    if(valid() && error is ApiException && error.code=="ask_collection_changed") onCollectionChanged()

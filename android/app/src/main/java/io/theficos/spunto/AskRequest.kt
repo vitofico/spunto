@@ -22,6 +22,9 @@ internal fun supportsAskConversation(manifest:JsonObject):Boolean = manifest.obj
 internal fun supportsConversationalAsk(manifest:JsonObject):Boolean =
  supportsAskVersion(manifest,2)
 
+/** Since Ask 1.4 a running question can be dropped without losing its conversation. */
+internal fun supportsAskStop(manifest:JsonObject):Boolean = supportsAskVersion(manifest,4)
+
 internal fun supportsDraftWriting(manifest:JsonObject,existingNote:Boolean=false):Boolean =
  supportsAskVersion(manifest,3,minPatch=if(existingNote) 1 else 0) && libraryCommandAvailable(manifest,"ask","ask")
 
@@ -42,7 +45,7 @@ private fun supportsAskVersion(manifest:JsonObject,minMinor:Int,minPatch:Int=0):
 }
 
 /** Allocate a handle before inference so even the first pending turn can be cleared. */
-internal suspend fun conversationAskRequest(question:String,continuation:JsonObject?,request:suspend (String,JsonObject)->JsonElement,current:()->Boolean,onHandle:(JsonObject)->Unit,conversationSupported:Boolean=true,noteActionsSupported:Boolean=false,conversational:Boolean=false,notesOnly:Boolean=false,collectionId:String?=null,chatModel:String?=null,chatModelLocalOnly:Boolean=false,stopped:Int=0):JsonElement? {
+internal suspend fun conversationAskRequest(question:String,continuation:JsonObject?,request:suspend (String,JsonObject)->JsonElement,current:()->Boolean,onHandle:(JsonObject)->Unit,conversationSupported:Boolean=true,noteActionsSupported:Boolean=false,conversational:Boolean=false,notesOnly:Boolean=false,collectionId:String?=null,chatModel:String?=null,chatModelLocalOnly:Boolean=false,stopped:Int=0,stopSupported:Boolean=false):JsonElement? {
  if(!conversationSupported) return if(current()) request("ask",buildJsonObject {put("question",question)}) else null
  val handle=continuation ?: withContext(NonCancellable) {
   val started=request("ask",buildJsonObject {put("start",true);chatModel?.let {put("chat_model",it);if(chatModelLocalOnly) put("chat_model_local_only",true)};if(noteActionsSupported && collectionId==null) put("note_actions",true);if(conversational) put("conversational",true);collectionId?.let {put("collection_id",it)}})
@@ -52,11 +55,17 @@ internal suspend fun conversationAskRequest(question:String,continuation:JsonObj
  } ?: return null
  currentCoroutineContext().ensureActive()
  if(!current()) return null
- // The server may have finished a question stopped here, so the conversation can be up to that many turns further on.
+ // The server still works on a question stopped here and refuses another one until that is dropped.
+ val freed=if(stopped>0 && stopSupported) askContinuation(request("clear-conversation",buildJsonObject {put("conversation_id",handle.string("conversation_id"));put("stop",true)})) else null
+ currentCoroutineContext().ensureActive()
+ if(!current()) return null
+ val turn=freed ?: handle
+ // An older server may have finished it instead, so the conversation can be up to that many turns further on.
+ val ahead=if(freed==null) stopped else 0
  var skipped=0
  while(true) try {
-  return request("ask",buildJsonObject {handle.forEach {(key,value)->put(key,value)};if(skipped>0) put("after_turn",handle.getValue("after_turn").jsonPrimitive.int+skipped);put("question",question);chatModel?.let {put("chat_model",it);if(chatModelLocalOnly) put("chat_model_local_only",true)};if(conversational && notesOnly) put("notes_only",true)})
+  return request("ask",buildJsonObject {turn.forEach {(key,value)->put(key,value)};if(skipped>0) put("after_turn",turn.getValue("after_turn").jsonPrimitive.int+skipped);put("question",question);chatModel?.let {put("chat_model",it);if(chatModelLocalOnly) put("chat_model_local_only",true)};if(conversational && notesOnly) put("notes_only",true)})
  } catch(error:ApiException) {
-  if(error.code!="ask_conversation_changed" || ++skipped>stopped) throw error
+  if(error.code!="ask_conversation_changed" || ++skipped>ahead) throw error
  }
 }

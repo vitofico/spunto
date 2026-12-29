@@ -59,7 +59,7 @@ internal fun dailyEntryShortcut(container:ReplicaContainer):List<ShortcutInfo> {
      minutes=60*h+m
      prefs.edit().putInt(DAILY_MINUTES,minutes).apply()
     },minutes/60,minutes%60,android.text.format.DateFormat.is24HourFormat(context)).show()
-   }) {Text(context.getString(R.string.daily_boundary,java.time.LocalTime.of(minutes/60,minutes%60).format(DateTimeFormatter.ofPattern(clockPattern(context),context.resources.configuration.locales[0]))))}
+   }) {Text(context.getString(R.string.daily_boundary,java.time.LocalTime.of(minutes/60,minutes%60).format(DateTimeFormatter.ofPattern(clockPattern(context),LocalConfiguration.current.locales[0]))))}
   }
   PendingEntries(model)
  }

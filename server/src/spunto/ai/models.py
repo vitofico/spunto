@@ -8,10 +8,13 @@ import httpx
 
 from spunto.ai.adapters import quiet_provider_logs
 from spunto.ai.errors import AIError
+from spunto.ai.profiles import CAPABILITIES
 
 MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}\Z")
 ROUTE_REVISION = re.compile(r"[a-f0-9]{64}\Z")
-MAX_MODELS = 128
+MAX_MODELS = 1000
+# Each native model needs a further request for its capabilities.
+MAX_NATIVE_MODELS = 128
 MAX_BYTES = 1_048_576
 
 
@@ -77,6 +80,26 @@ def router_model(profile, row, name):
     return model
 
 
+def named_rows(rows, key):
+    """The rows with a usable model ID; one unusual ID must not hide all the others."""
+    if not isinstance(rows, list):
+        raise AIError("provider", "ai_inventory_unavailable")
+    named = [
+        row
+        for row in rows
+        if isinstance(row, dict) and isinstance(row.get(key), str) and MODEL_ID.fullmatch(row[key])
+    ]
+    if rows and not named:
+        raise AIError("provider", "ai_inventory_unavailable")
+    return named
+
+
+def bounded(rows, key, profile, limit):
+    """At most this many rows, starting with the models the operator configured."""
+    configured = {getattr(profile, cap + "_model") for cap in (*CAPABILITIES, "image")}
+    return sorted(rows, key=lambda row: row[key] not in configured)[:limit]
+
+
 def supports_endpoint(row, endpoint):
     paths = row.get("supported_endpoints")
     return isinstance(paths, list) and any(
@@ -133,15 +156,13 @@ async def inventory(profile, *, transport=None, images_only=False):
         async def native():
             root = profile.base_url.removesuffix("/v1")
             value = await request("GET", root + "/api/tags")
-            rows = value.get("models")
-            if not isinstance(rows, list) or len(rows) > MAX_MODELS:
-                raise AIError("provider", "ai_inventory_unavailable")
+            rows = bounded(
+                named_rows(value.get("models"), "name"), "name", profile, MAX_NATIVE_MODELS
+            )
             semaphore = asyncio.Semaphore(4)
 
             async def model(row):
-                name = row.get("name") if isinstance(row, dict) else None
-                if not isinstance(name, str) or not MODEL_ID.fullmatch(name):
-                    raise AIError("provider", "ai_inventory_unavailable")
+                name = row["name"]
                 capabilities = None
                 try:
                     async with semaphore:
@@ -194,15 +215,15 @@ async def inventory(profile, *, transport=None, images_only=False):
                 else:
                     models = None
                 if models is None:
-                    path = "/v1/models?limit=128" if profile.provider == "anthropic" else "/models"
+                    path = (
+                        f"/v1/models?limit={MAX_MODELS}"
+                        if profile.provider == "anthropic"
+                        else "/models"
+                    )
                     value = await request("GET", profile.base_url + path)
-                    rows = value.get("data")
-                    if (
-                        not isinstance(rows, list)
-                        or (not images_only and len(rows) > MAX_MODELS)
-                        or value.get("has_more")
-                    ):
-                        raise AIError("provider", "ai_inventory_unavailable")
+                    rows = named_rows(value.get("data"), "id")
+                    if images_only:
+                        rows = [row for row in rows if image_endpoint(row, row["id"], profile)]
                     models = []
                     router = value.get("svincolo")
                     if (
@@ -211,14 +232,8 @@ async def inventory(profile, *, transport=None, images_only=False):
                         and (not isinstance(router, dict) or router.get("api_version") != 1)
                     ):
                         raise AIError("provider", "ai_inventory_unavailable")
-                    for row in rows:
-                        name = row.get("id") if isinstance(row, dict) else None
-                        if not isinstance(name, str) or not MODEL_ID.fullmatch(name):
-                            raise AIError("provider", "ai_inventory_unavailable")
-                        if images_only and not image_endpoint(row, name, profile):
-                            continue
-                        if len(models) >= MAX_MODELS:
-                            raise AIError("provider", "ai_inventory_unavailable")
+                    for row in bounded(rows, "id", profile, MAX_MODELS):
+                        name = row["id"]
                         if isinstance(router, dict) and router.get("api_version") == 1:
                             models.append(router_model(profile, row, name))
                             continue

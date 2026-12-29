@@ -17,6 +17,7 @@
     <string name="image_unconfigured">Aucun modèle d’image disponible. Demandez au propriétaire d’en configurer un sur le serveur.</string>
     <string name="image_generation_failed">La génération d’images est indisponible sur ce serveur. La note est intacte.</string>
     <string name="image_invalid">L’image reçue est incorrecte ou trop grande.</string>
+    <string name="image_rejected">Le modèle n’a pas accepté cette description. Modifiez-la et réessayez.</string>
     <string name="image_changed">Le modèle a changé. Vérifiez les nouveaux choix avant de renvoyer votre demande.</string>
     <string name="image_quota">La limite d’images est atteinte. Réessayez plus tard.</string>
     <string name="image_editor_changed">La note a changé. Fermez l’aperçu et rouvrez l’éditeur.</string>

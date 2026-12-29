@@ -179,6 +179,12 @@ def image_problem(exc):
         return Problem(502, exc.code, "The provider did not return a supported image.")
     if exc.code == "ai_provider_timeout":
         return Problem(503, "ai_image_timeout", "Image generation timed out.")
+    if exc.code == "ai_image_rejected":
+        return Problem(
+            422,
+            exc.code,
+            "The provider did not accept this description or size. Change it and try again.",
+        )
     return Problem(503, "ai_image_unavailable", "Image generation is unavailable.")
 
 

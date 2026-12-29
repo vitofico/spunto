@@ -152,6 +152,7 @@ export function StatusPage() {
                 : t("settingsstatus.indexing_paused")}
             </p>
           )}
+          {!!ai?.stats?.length && <h3>{t("settingsstatus.ai_use")}</h3>}
           {ai?.stats?.map((stat, index) => (
             <p className={styles.facts} key={index}>
               {name(stat.plugin_id)} ·{" "}

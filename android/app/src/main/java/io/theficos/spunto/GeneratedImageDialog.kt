@@ -42,6 +42,7 @@ private suspend fun preview(image:GeneratedImage):Preview=withContext(Dispatcher
 internal fun imageError(failure:Exception):Int=when((failure as? ApiException)?.code) {
     "ai_external_refused" -> R.string.image_external_refused
     "ai_image_invalid" -> R.string.image_invalid
+    "ai_image_rejected" -> R.string.image_rejected
     "ai_image_changed" -> R.string.image_changed
     "ai_quota_exhausted" -> R.string.image_quota
     else -> when {

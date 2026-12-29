@@ -19,7 +19,7 @@ Complete one-time setup with the code printed in the container log. For an estab
 
 `/healthz` is liveness; `/readyz` confirms readiness. Startup applies numbered migrations after a pre-migration snapshot. A database newer than the running code refuses startup. Run `spunto --help` and subcommand help for the installed version. `GET /api/v1/status` accepts an owner session or a dedicated status token, reports database counts/size and backup age, and exposes no note bodies. Alert on `backup.age_hours` over 30 and on a missing backup. Status includes plugin state, queued/running/dead jobs, destination-host counts, AI health, daily call counts and vector-index progress. Provider problems do not block core startup or capture.
 
-Core retention and backups use the same sleeping, persistent worker as plugins. Retention runs daily at 04:00 in `TZ`; a missed slot runs once after restart. By default it permanently removes notes trashed for 30 days, prunes revisions older than 180 days while retaining the newest 20 per note, and expires applied-operation retry records after 30 days. `SPUNTO_TRASH_DAYS` and `SPUNTO_REVISION_DAYS` configure the first two periods.
+Core retention and backups use the same sleeping, persistent worker as plugins. Retention runs daily at 04:00 in `TZ`; a missed slot runs once after restart. By default it permanently removes notes trashed for 30 days, prunes revisions older than 180 days while retaining the newest 20 per note, expires applied-operation retry records after 30 days, and removes AI usage counts older than 400 days. The status page shows the last 30 days of AI use. `SPUNTO_TRASH_DAYS` and `SPUNTO_REVISION_DAYS` configure the first two periods.
 
 ## Published container images
 

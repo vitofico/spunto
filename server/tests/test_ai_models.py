@@ -714,6 +714,29 @@ async def test_discovery_redirects_bodies_and_unknown_compatibility_are_bounded(
         assert (await inventory(profile, transport=httpx.MockTransport(proxy)))[0][
             "id"
         ] == "proxy-model"
+
+    # A long list keeps the configured model, and one unusual ID hides nothing else.
+    configured = profile.model_copy(update={"chat_model": "z-configured"})
+    names = [f"model-{i}" for i in range(1200)] + ["not a model ID", "z-configured"]
+
+    def aggregator(request):
+        if request.url.path == "/api/tags":
+            return httpx.Response(404)
+        return httpx.Response(200, json={"data": [{"id": name} for name in names]})
+
+    rows = await inventory(configured, transport=httpx.MockTransport(aggregator))
+    assert len(rows) == 1000
+    assert "z-configured" in {row["id"] for row in rows}
+
+    def many_local(request):
+        if request.url.path == "/api/show":
+            return httpx.Response(200, json={"capabilities": ["completion"]})
+        return httpx.Response(200, json={"models": [{"name": name} for name in names]})
+
+    rows = await inventory(configured, transport=httpx.MockTransport(many_local))
+    assert len(rows) == 128
+    assert "z-configured" in {row["id"] for row in rows}
+
     with pytest.raises(AIError):
         await inventory(
             profile,

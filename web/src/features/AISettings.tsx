@@ -579,7 +579,8 @@ function AIAllowance({ quota }: { quota: AIQuota }) {
     timeZone: "UTC",
   });
   const paused = quota.actions.filter(
-    (row) => row.limit !== null && row.used >= row.limit,
+    // A limit of zero never renews: the plan does not include the action.
+    (row) => row.limit !== null && row.limit > 0 && row.used >= row.limit,
   );
   return (
     <>
@@ -599,10 +600,40 @@ function AIAllowance({ quota }: { quota: AIQuota }) {
             <dd>
               {row.limit === null
                 ? t("aisettings.used", { count: row.used })
-                : t("aisettings.used_limit", {
-                    count: row.used,
-                    limit: row.limit,
-                  })}
+                : row.limit === 0
+                  ? t("aisettings.not_in_plan")
+                  : t("aisettings.used_limit", {
+                      count: row.used,
+                      limit: row.limit,
+                    })}
+            </dd>
+          </div>
+        ))}
+        {quota.resources?.map((row) => (
+          <div key={row.resource}>
+            <dt>
+              {t(
+                row.resource === "ask_daily"
+                  ? "aisettings.ask_today"
+                  : "aisettings.transcription_time",
+              )}
+            </dt>
+            <dd>
+              {row.limit === 0
+                ? t("aisettings.not_in_plan")
+                : row.resource === "ask_daily"
+                  ? t("aisettings.used_until", {
+                      count: row.used,
+                      limit: row.limit,
+                      time: new Date(row.resets_at).toLocaleTimeString(
+                        getLanguage(),
+                        { hour: "numeric", minute: "2-digit" },
+                      ),
+                    })
+                  : t("aisettings.used_minutes", {
+                      count: Math.ceil(row.used / 60),
+                      limit: Math.floor(row.limit / 60),
+                    })}
             </dd>
           </div>
         ))}

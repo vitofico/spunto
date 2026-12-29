@@ -12,6 +12,13 @@ services:
       - /tmp
     ports:
       - "127.0.0.1:8080:8080"                   # put a TLS proxy (Caddy, Traefik) in front
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/readyz', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10m                         # a large database can take minutes to migrate
+      start_interval: 2s
     volumes:
       - spunto-data:/data
     environment:
@@ -19,6 +26,7 @@ services:
       SPUNTO_OWNER_PASSWORD_HASH_FILE: /run/secrets/owner_password_hash
       TZ: UTC                                   # replace with your time zone
       # Optional AI, the default setup (D16): chat and vision on Ollama cloud, embeddings on the host's Ollama.
+      # The cloud key is a secret: also uncomment both ollama_key entries below and set SPUNTO_OLLAMA_KEY_FILE.
       # SPUNTO_AI_PROFILES: local,cloud
       # SPUNTO_AI_LOCAL_BASE_URL: http://host.docker.internal:11434/v1
       # SPUNTO_AI_LOCAL_EMBED_MODEL: embeddinggemma          # ollama pull embeddinggemma
@@ -34,8 +42,11 @@ services:
       - "host.docker.internal:host-gateway"     # reach the host's Ollama on Linux too
     secrets:
       - owner_password_hash
+      # - ollama_key
 secrets:
   owner_password_hash:
     file: ${SPUNTO_OWNER_HASH_FILE:?set the absolute path of the protected owner Argon2id hash file}
+  # ollama_key:
+  #   file: ${SPUNTO_OLLAMA_KEY_FILE:?set the absolute path of the protected Ollama API key file}
 volumes:
   spunto-data: {}

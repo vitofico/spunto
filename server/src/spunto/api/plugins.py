@@ -90,18 +90,28 @@ async def _call(awaitable):
         wait = {"Retry-After": str(math.ceil(error.retry_after))}
         detail = error.detail
         if language() != "en":
+            message = (
+                "{action} is not included in your plan. Notes and search keep working."
+                if error.limit == 0
+                else "{action} has reached today's limit ({limit}). It resumes on {date}. "
+                "Notes and search keep working."
+                if error.resource == "ask_daily"
+                else "{action} has reached its limit ({limit}). It resumes on {date}. "
+                "Notes and search keep working."
+            )
             detail = tr(
-                "{action} has reached its limit ({limit}). It resumes on {date}. "
-                "Notes and search keep working.",
+                message,
                 action=tr(TITLES[error.action]),
-                limit=error.limit,
+                limit=error.amount,
                 date=error.resets_at.date().isoformat(),
             )
         raise Problem(429, error.code, detail, wait) from None
     except AIError as error:
         if error.code == "ai_source_changed":
             raise Problem(409, error.code, tr(error.detail)) from None
-        status = {"validation": 422, "refused": 403}.get(error.category, 503)
+        status = (
+            422 if error.rejected else {"validation": 422, "refused": 403}.get(error.category, 503)
+        )
         detail = tr(error.detail)
         headers = None
         if status == 503 and error.retry_after:

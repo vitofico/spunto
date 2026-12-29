@@ -17,7 +17,10 @@ class FakeProvider:
         self.response_format = "json_schema"
         self.requests = []
         self.started = asyncio.Event()
+        self.retry_after = None
+        self.transcript = "loop " * 30
         self.on_embed = None
+        self.reject_text = None
         self.on_chat = None
         self.label_answer = {"labels": [{"path": "project/Spunto", "confidence": 0.95}]}
         self.ask_answer = None
@@ -107,8 +110,12 @@ class FakeProvider:
             return JSONResponse(
                 {"error": "fixture provider does not support this request format"}, 400
             )
-        if mode in {"400", "500", "401", "404"}:
-            return JSONResponse({"error": "fixture provider body must never escape"}, int(mode))
+        if mode in {"400", "413", "429", "500", "401", "404"}:
+            return JSONResponse(
+                {"error": "fixture provider body must never escape"},
+                int(mode),
+                {"Retry-After": self.retry_after} if self.retry_after else None,
+            )
         if mode in {"router_length", "router_invalid"}:
             return JSONResponse(
                 {
@@ -141,6 +148,8 @@ class FakeProvider:
         body, mode = await self.capture(request)
         if mode == "500":
             return JSONResponse({"error": "fixture provider body must never escape"}, 500)
+        if self.reject_text and any(self.reject_text in text for text in body["input"]):
+            return JSONResponse({"error": "fixture provider body must never escape"}, 413)
         data = [{"index": i, "embedding": [1.0, 0.2, 0.3]} for i, _ in enumerate(body["input"])]
         if mode == "oversized":
             data[0]["embedding"] = [1.0] * 8193
@@ -167,7 +176,7 @@ class FakeProvider:
         if mode in {"500", "401", "404"}:
             return JSONResponse({"error": "fixture provider body must never escape"}, int(mode))
         return {
-            "text": "test\u0000" if mode == "valid" else "loop " * 30,
+            "text": "test\u0000" if mode == "valid" else self.transcript,
             "usage": {"type": "tokens", "input_tokens": 30, "output_tokens": 5},
         }
 

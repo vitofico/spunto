@@ -22,6 +22,15 @@ _STOP = set(
     "para pero por porque qué quien se sin sobre son su sus te tu un una y yo".split()
 )
 _GAP = "\n[…]\n"
+_CANARY_CHARS = 16
+
+
+def unfenced(body, *texts):
+    """Whether a note a plugin has read was pasted into text outside its fence.
+
+    A shorter note, such as "ok", also occurs in ordinary instructions.
+    """
+    return len(body.strip()) >= _CANARY_CHARS and any(body in text for text in texts)
 
 
 async def evidence(conn, note):

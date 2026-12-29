@@ -34,6 +34,7 @@ class Studio:
         self.catalog = {"data": self.rows, "svincolo": {"api_version": 1}}
         self.calls = []
         self.result = {"data": [{"b64_json": PNG}]}
+        self.status = 200
 
     def __call__(self, request):
         if request.method == "GET":
@@ -41,7 +42,7 @@ class Studio:
             return httpx.Response(200, json=self.catalog)
         assert request.url.path == "/v1/images/generations"
         self.calls.append(request)
-        return httpx.Response(200, json=self.result)
+        return httpx.Response(self.status, json=self.result)
 
 
 @pytest.fixture
@@ -180,6 +181,19 @@ async def test_quota_and_invalid_preview(studio):
     assert len(provider.calls) == 1
 
 
+async def test_a_refused_description_is_not_reported_as_an_outage(studio):
+    server, provider, _ = studio
+    body = {**await choice(server.client), "prompt": "Bridge"}
+    provider.status = 400
+    refused = await server.client.post(PATH, headers=ORIGIN, json=body)
+    assert refused.status_code == 422 and refused.json()["code"] == "ai_image_rejected"
+    # The refusal concerns this description only, so the next one goes out at once.
+    provider.status = 500
+    outage = await server.client.post(PATH, headers=ORIGIN, json=body)
+    assert outage.status_code == 503 and outage.json()["code"] == "ai_image_unavailable"
+    assert len(provider.calls) == 2
+
+
 @pytest.mark.parametrize("ceiling", ["provider", "request"])
 async def test_a_slow_image_is_reported_as_a_timeout(studio, monkeypatch, ceiling):
     server, _, gateway = studio
@@ -293,5 +307,5 @@ async def test_image_ceiling_applies_to_image_models(studio):
     server, provider, _ = studio
     provider.catalog = {"data": [{"id": f"text-{i}"} for i in range(150)] + [{"id": "gpt-image-1"}]}
     assert [r["model"] for r in (await server.client.get(PATH)).json()["models"]] == ["gpt-image-1"]
-    provider.catalog = {"data": [{"id": f"gpt-image-{i}"} for i in range(129)]}
-    assert (await server.client.get(PATH)).status_code == 503
+    provider.catalog = {"data": [{"id": f"gpt-image-{i}"} for i in range(1200)]}
+    assert len((await server.client.get(PATH)).json()["models"]) == 1000

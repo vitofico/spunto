@@ -39,11 +39,12 @@ def _log_failure(plugin_id, operation, error):
         sqlstate if isinstance(sqlstate, str) and re.fullmatch(r"[0-9A-Z]{5}", sqlstate) else "-"
     )
     logging.getLogger("spunto.plugin").warning(
-        "plugin=%s operation=%s code=plugin_call_failed error=%s sqlstate=%s",
+        "plugin=%s operation=%s code=plugin_call_failed error=%s sqlstate=%s ai_code=%s",
         plugin_id,
         operation,
         type(error).__name__,
         sqlstate,
+        error.code if isinstance(error, AIError) else "-",
     )
 
 
@@ -1635,11 +1636,23 @@ class Host:
             from spunto.ai.vectors import VectorUnavailable
 
             _log_failure("core", "embed", error)
+            if isinstance(error, AIError) and error.rejected and len(rows) > 1:
+                # One note the provider refuses must not use up the attempts of the others.
+                for row in rows:
+                    if asyncio.current_task().cancelling():
+                        await self._pause(row)
+                    else:
+                        await self._run_embeds([row])
+                return
             eligibility_changed = isinstance(error, AIError) and error.code == "ai_note_refused"
             if (
                 isinstance(error, VectorUnavailable)
                 or eligibility_changed
-                or (isinstance(error, AIError) and error.category in {"provider", "unavailable"})
+                or (
+                    isinstance(error, AIError)
+                    and error.category in {"provider", "unavailable"}
+                    and not error.rejected
+                )
             ):
                 for row in rows:
                     await self._pause(row)
@@ -1816,7 +1829,9 @@ class Host:
                     eligibility_changed
                     or isinstance(error, VectorUnavailable)
                     or (
-                        isinstance(error, AIError) and error.category in {"provider", "unavailable"}
+                        isinstance(error, AIError)
+                        and error.category in {"provider", "unavailable"}
+                        and not error.rejected
                     )
                 ):
                     if not await self._pause(row):

@@ -103,6 +103,31 @@ async def test_worker_batch_outage_preserves_all_attempts_and_leases(store, prof
         await gateway.close()
 
 
+async def test_one_refused_note_does_not_stop_the_rest_of_its_batch(store, profile):
+    for i in range(3):
+        await make_note(store, "accepted " + str(i))
+    refused = await make_note(store, "oversized fixture")
+    fake = FakeProvider()
+    gateway, index, host = await services(store, profile, fake)
+    fake.reject_text = "oversized"
+    try:
+        await host._run(await host._claim())
+        assert await count(store, "embedding_note") == 3
+        for attempts in range(1, 6):
+            async with store.read() as conn:
+                rows = await conn.execute_fetchall("SELECT note_id,status,attempts FROM job")
+            status = "dead" if attempts == 5 else "queued"
+            assert [tuple(row) for row in rows] == [(refused["id"], status, attempts)]
+            async with store.write() as conn:
+                await conn.execute("UPDATE job SET run_after=0")
+            if status == "queued":
+                await host._run(await host._claim())
+        assert gateway.queues["local"].paused_until == 0
+    finally:
+        await host.close()
+        await gateway.close()
+
+
 async def test_worker_batch_cancellation_restores_all_jobs_without_attempt(store, profile):
     for i in range(3):
         await make_note(store, "cancelled " + str(i))

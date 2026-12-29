@@ -261,6 +261,7 @@ it("keeps the preview when insertion fails and allows a deliberate retry", async
 it.each([
   [429, "ai_quota_exhausted", /allowance/],
   [502, "ai_image_invalid", /unreadable/],
+  [422, "ai_image_rejected", /did not accept this description/],
   [503, "ai_image_unavailable", /image model is configured/],
   [503, "ai_image_timeout", /took too long/],
   [429, "rate_limited", /Wait a little/],

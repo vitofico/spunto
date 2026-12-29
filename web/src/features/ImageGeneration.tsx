@@ -96,6 +96,7 @@ function errorKey(error: unknown) {
   if (error instanceof ApiError) {
     if (error.code === "ai_image_changed") return "images.changed";
     if (error.code === "ai_image_invalid") return "images.invalid";
+    if (error.code === "ai_image_rejected") return "images.rejected";
     if (error.code === "ai_quota_exhausted") return "images.quota";
     if (error.code === "ai_image_timeout") return "images.timeout";
     if (error.code === "ai_image_unavailable") return "images.unavailable";

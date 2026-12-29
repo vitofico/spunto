@@ -447,6 +447,17 @@ async def test_generic_account_limits_are_atomic_shared_and_keep_reads_export(ho
             await quota.reserve("transcribe", seconds=20)
         await quota.release(*reserved)
         await quota.reserve("transcribe", seconds=60)
+        from datetime import UTC, datetime, timedelta
+
+        daily, monthly = (await quota.status())["resources"]
+        assert (daily["resource"], daily["used"], daily["limit"]) == ("ask_daily", 2, 2)
+        tomorrow = datetime.now(UTC).date() + timedelta(days=1)
+        assert daily["resets_at"] == f"{tomorrow}T00:00:00Z"
+        assert (monthly["resource"], monthly["used"], monthly["limit"]) == (
+            "transcription_seconds_monthly",
+            60,
+            60,
+        )
         await manager.account_policy.take(alice["account"]["id"], "mcp_writes_daily")
         await manager.account_policy.take(alice["account"]["id"], "mcp_writes_daily")
         from spunto.api.errors import Problem
@@ -1700,11 +1711,11 @@ async def test_ai_allowance_is_per_account_across_spaces_and_pauses_with_a_reaso
         clock=lambda: clock[0],
     )
     await month.reserve("ask")
-    for name in ("ask", "vision"):
-        with pytest.raises(QuotaExceeded) as refused:
+    for name, reason in (("ask", "resumes on 1 November"), ("vision", "not included in your plan")):
+        with pytest.raises(QuotaExceeded, match="ai_quota_exhausted") as refused:
             await month.reserve(name)
-    assert refused.value.retry_after == 60
-    assert "resumes on 1 November" in refused.value.detail
+        assert refused.value.retry_after == 60
+        assert reason in refused.value.detail
     clock[0] = datetime(2026, 11, 1, tzinfo=UTC)
     assert await month.reserve("ask") == ("ask", "2026-11")
 

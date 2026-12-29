@@ -163,6 +163,34 @@ async def test_validation_retry_can_succeed_and_remembers_ignored_schema(fixture
     assert "Required schema" in fake.requests[-1]["body"]["messages"][0]["content"]
 
 
+async def test_schema_workaround_needs_a_successful_retry_and_expires(
+    fixture_gateway, store, monkeypatch
+):
+    from spunto.ai import gateway as gateway_module
+
+    gateway, fake = fixture_gateway
+    clock = now_ms()
+    monkeypatch.setattr(gateway_module, "now_ms", lambda: clock)
+    fake.modes.extend(["missing", "missing"])
+    with pytest.raises(AIError, match="ai_invalid_output"):
+        await gateway.chat(Probe, "one bad answer")
+    assert not (await gateway.status())["quirks"]
+
+    fake.modes.extend(["missing", "valid"])
+    assert (await gateway.chat(Probe, "the schema helped")).ok
+    assert (await gateway.status())["quirks"] == [
+        {"schema_prompt": True, "expires_at": clock + 24 * 60 * 60 * 1000}
+    ]
+    clock += 24 * 60 * 60 * 1000
+    assert not (await gateway.status())["quirks"]
+    async with store.write() as conn:
+        await conn.execute(
+            "UPDATE meta SET value=? WHERE key LIKE 'ai:quirk:%'", ('{"schema_prompt":true}',)
+        )
+    await gateway.chat(Probe, "an older entry without an expiry")
+    assert "Required schema" not in fake.requests[-1]["body"]["messages"][0]["content"]
+
+
 async def test_schema_400_fallback_requires_valid_output_and_expires(
     fixture_gateway, store, profile, monkeypatch
 ):
@@ -254,6 +282,107 @@ async def test_provider_error_is_safe_and_pauses_shared_profile(fixture_gateway,
     assert len(fake.requests) == 1
 
 
+async def test_a_refused_request_does_not_pause_the_profile(fixture_gateway):
+    gateway, fake = fixture_gateway
+    fake.modes.append("413")
+    with pytest.raises(AIError, match="ai_provider_http_error") as failure:
+        await gateway.chat(Probe, "too large")
+    assert failure.value.rejected and failure.value.retry_after is None
+    assert "did not accept this request" in failure.value.detail
+    assert len(fake.requests) == 1
+    assert (await gateway.chat(Probe, "next")).ok
+
+
+@pytest.mark.parametrize(
+    ("header", "delay"),
+    [
+        ("5", 5),
+        ("0", 1),
+        ("9999", 1800),
+        ("Thu, 01 Jan 2099 00:00:00 GMT", 1800),
+        ("soon", 30),
+        (None, 30),
+    ],
+)
+async def test_rate_limit_pause_follows_the_provider(fixture_gateway, profile, header, delay):
+    gateway, fake = fixture_gateway
+    gateway.queues["local"] = ProfileQueue(profile, clock=lambda: 1000.0)
+    fake.modes.append("429")
+    fake.retry_after = header
+    with pytest.raises(AIError, match="ai_provider_http_error") as failure:
+        await gateway.chat(Probe, "check")
+    assert failure.value.retry_after == delay
+    assert gateway.queues["local"].paused_until == 1000.0 + delay
+
+
+async def test_provider_failure_log_names_the_connection_but_no_content(fixture_gateway, caplog):
+    gateway, fake = fixture_gateway
+    fake.modes.append("401")
+    with pytest.raises(AIError):
+        await gateway.chat(Probe, "synthetic private prompt", plugin_id="tidy")
+    lines = [r.getMessage() for r in caplog.records if r.name == "spunto.ai"]
+    assert lines == [
+        "profile=local capability=chat plugin=tidy code=ai_provider_http_error status=401"
+    ]
+
+
+async def test_ai_statistics_cover_the_last_thirty_days(fixture_gateway, store):
+    from datetime import UTC, datetime, timedelta
+
+    gateway, _ = fixture_gateway
+    today = datetime.now(UTC).date()
+    async with store.write() as conn:
+        for age in range(730):
+            await conn.execute(
+                "INSERT INTO ai_stat(day,plugin_id,capability,outcome,n,input_tokens,output_tokens)"
+                " VALUES(?,'ask','chat','ok',2,10,1)",
+                ((today - timedelta(days=age)).isoformat(),),
+            )
+    assert (await gateway.status())["stats"] == [
+        {
+            "day": today.isoformat(),
+            "plugin_id": "ask",
+            "capability": "chat",
+            "outcome": "ok",
+            "n": 60,
+            "input_tokens": 300,
+            "output_tokens": 30,
+        }
+    ]
+
+
+async def test_health_checks_different_providers_at_the_same_time(store, profile):
+    names = ("first", "second")
+    profiles = {name: profile.model_copy(update={"name": name}) for name in names}
+    settings = settings_for(profile).model_copy(
+        update={
+            "ai_profiles": profiles,
+            "ai_chat_profile": "first",
+            "ai_embed_profile": "second",
+            "ai_vision_profile": "first",
+            "ai_transcribe_profile": None,
+        }
+    )
+    # Each provider answers only once both have been asked.
+    waiting = asyncio.Barrier(2)
+    fake = FakeProvider()
+    fake.on_embed = waiting.wait
+
+    async def first_chat():
+        fake.on_chat = None
+        await waiting.wait()
+
+    fake.on_chat = first_chat
+    gateway = Gateway(store, settings, transport=httpx.ASGITransport(fake.app))
+    try:
+        async with asyncio.timeout(5):
+            health = await gateway.health_check()
+        assert all(row["ok"] for row in health)
+        assert [row["capability"] for row in health] == list(settings.ai_bindings)
+    finally:
+        await gateway.close()
+
+
 async def test_timeout_bounds_slow_calls(store, profile):
     profile = profile.model_copy(update={"timeout_s": 0.01})
     fake = FakeProvider(modes=["slow", "slow"])
@@ -292,6 +421,9 @@ async def test_native_anthropic_sdk_recorded_responses_and_effort(store):
         outbound = fake.requests[0]["body"]
         assert outbound["output_config"]["format"]["type"] == "json_schema"
         assert outbound["output_config"]["effort"] == "low"
+        assert outbound["max_tokens"] == 4096
+        await gateway.chat(Probe, "check", purpose="translate")
+        assert fake.requests[-1]["body"]["max_tokens"] == 16_000
         assert "tools" not in outbound
         for stop, code in [("refusal", "ai_answer_refused"), ("max_tokens", "ai_output_truncated")]:
             fake.modes.append(stop)
@@ -342,6 +474,12 @@ async def test_scoped_gateway_rejects_raw_borrowed_note_and_checks_permission(fi
         await scoped.chat(Probe, "Prompt borrowed canary body")
     assert not fake.requests
     assert calls == ["ai.chat"]
+    with pytest.raises(AIError, match="ai_unfenced_note"):
+        await scoped.embed(["borrowed canary body"])
+    # A note that is only a common word also occurs in ordinary instructions.
+    ctx._borrowed_notes = {"id": "notes"}
+    assert (await scoped.chat(Probe, "Summarize these notes")).ok
+    assert await scoped.embed(["notes about gardens"])
 
 
 async def test_queue_prioritizes_interactive_and_cancellation_releases_capacity(profile):
@@ -456,6 +594,13 @@ async def test_transcription_strips_control_characters_and_refuses_repeated_outp
     with pytest.raises(AIError, match="ai_invalid_transcript"):
         await gateway.transcribe(b"fixture", "audio/wav", duration_s=1)
     assert len(fake.requests) == 3
+    fake.mode = "loop"
+    fake.transcript = "thank you " * 20
+    with pytest.raises(AIError, match="ai_invalid_transcript"):
+        await gateway.transcribe(b"fixture", "audio/wav", duration_s=60)
+    fake.transcript = "well no no no no that is not right"
+    result = await gateway.transcribe(b"fixture", "audio/wav", duration_s=5)
+    assert result.text == fake.transcript
 
 
 @pytest.mark.parametrize("mode", ["wrong_types", "bad_dimension", "oversized"])
@@ -681,6 +826,24 @@ async def test_private_ollama_endpoint_cloud_models_are_marked_remote(profile, m
     assert profile.model_copy(update={"chat_model": model}).leaves_network("chat")
 
 
+@pytest.mark.parametrize(
+    ("host", "remote"),
+    [
+        ("ollama", False),
+        ("host.docker.internal", False),
+        ("nas.lan", False),
+        ("ollama.home.arpa", False),
+        ("ollama.ai.svc.cluster.local", False),
+        ("api.example.com", True),
+        ("lan.example.com", True),
+    ],
+)
+def test_names_that_resolve_only_locally_stay_on_the_network(profile, host, remote):
+    profile = profile.model_copy(update={"base_url": f"http://{host}:11434/v1"})
+    assert profile.leaves_network("chat") is remote
+    assert profile.with_model("chat", "model-cloud").leaves_network("chat")
+
+
 @pytest.mark.parametrize("cap", ["chat", "embed", "vision", "transcribe"])
 async def test_restricted_caller_cannot_send_fabricated_or_stale_external_note(
     fixture_gateway, store, cap
@@ -885,3 +1048,32 @@ def test_allowances_follow_utc_months_and_core_checks_draw_from_none():
             ("transcribe", "core"),
         ]
     ] == ["ask", "labels", "chat", "vision", "transcribe", "embed", None, None]
+
+
+@pytest.mark.parametrize(
+    ("action", "limit", "resource", "expected"),
+    [
+        ("ask", 20, None, "Ask has used this month's allowance (20) and resumes on 1 November."),
+        ("ask", 5, "ask_daily", "Ask has used today's allowance (5) and resumes on 1 November."),
+        (
+            "transcribe",
+            3600,
+            "transcription_seconds_monthly",
+            "Transcription has used this month's allowance (60 min) and resumes on 1 November.",
+        ),
+        ("vision", 0, None, "Image reading is not included in your plan."),
+    ],
+)
+def test_allowance_message_names_the_limit_that_was_reached(action, limit, resource, expected):
+    from datetime import UTC, datetime
+
+    from spunto.ai.quota import QuotaExceeded
+
+    error = QuotaExceeded(
+        action,
+        limit,
+        datetime(2026, 11, 1, tzinfo=UTC),
+        datetime(2026, 10, 31, 12, tzinfo=UTC),
+        resource,
+    )
+    assert error.detail == expected + " Notes and search keep working."

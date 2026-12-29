@@ -35,6 +35,7 @@ class GeneratedImageTest {
         assertEquals(R.string.image_quota,imageError(ApiException(429,"ai_quota_exhausted")))
         assertEquals(R.string.image_changed,imageError(ApiException(409,"ai_image_changed")))
         assertEquals(R.string.image_invalid,imageError(ApiException(502,"ai_image_invalid")))
+        assertEquals(R.string.image_rejected,imageError(ApiException(422,"ai_image_rejected")))
         assertEquals(R.string.image_generation_failed,imageError(ApiException(404,"not_found")))
     }
 }

@@ -21,9 +21,13 @@ class ProfileQueue:
         self.failures = 0
         self.paused_until = 0
 
-    def pause(self):
+    def pause(self, seconds=None):
+        """Wait as long as the provider asked, or double the delay when it did not say."""
         self.failures += 1
-        self.paused_until = self.clock() + min(1800, 30 * 2 ** min(self.failures - 1, 6))
+        if seconds is None:
+            seconds = min(1800, 30 * 2 ** min(self.failures - 1, 6))
+        # A shorter request from a concurrent call must not end a longer pause.
+        self.paused_until = max(self.paused_until, self.clock() + seconds)
 
     def success(self):
         self.failures = 0

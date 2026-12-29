@@ -544,7 +544,22 @@ it("shows the monthly allowance and which AI actions wait for its renewal", asyn
       actions: [
         { action: "labels", used: 100, limit: 100 },
         { action: "ask", used: 3, limit: 20 },
+        { action: "vision", used: 0, limit: 0 },
         { action: "embed", used: 40, limit: null },
+      ],
+      resources: [
+        {
+          resource: "ask_daily",
+          used: 2,
+          limit: 5,
+          resets_at: "2026-10-20T00:00:00Z",
+        },
+        {
+          resource: "transcription_seconds_monthly",
+          used: 90,
+          limit: 3600,
+          resets_at: "2026-11-01T00:00:00Z",
+        },
       ],
     },
   });
@@ -557,6 +572,9 @@ it("shows the monthly allowance and which AI actions wait for its renewal", asyn
   ).toBeTruthy();
   expect(screen.getByText("3 of 20")).toBeTruthy();
   expect(screen.getByText("40 used")).toBeTruthy();
+  expect(screen.getByText("Not included in your plan")).toBeTruthy();
+  expect(screen.getByText(/^2 of 5, renews at \d/)).toBeTruthy();
+  expect(screen.getByText("2 of 60 min")).toBeTruthy();
 });
 
 it("shows the server's pause reason when Ask has used its allowance", async () => {

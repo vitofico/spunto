@@ -4,6 +4,8 @@ import asyncio
 import base64
 import json
 import logging
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 
 import httpx
 from pydantic import ValidationError
@@ -12,11 +14,32 @@ from spunto.ai.errors import AIError
 from spunto.ai.image_output import MAX_IMAGE_BYTES, read_image
 from spunto.ai.quota import sending, used
 
+# These answers can hold a whole note or page, which needs more than the usual output.
+_LONG_ANSWERS = {"develop", "image-text", "tidy", "translate"}
+
 
 def quiet_provider_logs():
     # The native SDK's DEBUG request options include note bodies and credentials.
     for name in ("anthropic", "httpx", "httpx2", "httpcore", "httpcore2"):
         logging.getLogger(name).setLevel(logging.WARNING)
+
+
+def retry_after(response):
+    """Seconds a busy provider asks to wait, from 1 second to 30 minutes."""
+    if response.status_code not in {429, 503}:
+        return None
+    value = response.headers.get("retry-after", "").strip()
+    try:
+        if value.isdecimal():
+            seconds = int(value)
+        else:
+            until = parsedate_to_datetime(value)
+            if until.tzinfo is None:
+                until = until.replace(tzinfo=UTC)
+            seconds = (until - datetime.now(UTC)).total_seconds()
+    except ValueError, OverflowError:
+        return None
+    return min(1800, max(1, seconds))
 
 
 class OpenAI:
@@ -73,7 +96,15 @@ class OpenAI:
                 if response.status_code == 409 and revision is not None:
                     raise AIError("unavailable", "ai_image_changed", status=409)
                 if not response.is_success:
-                    raise AIError("provider", "ai_image_unavailable", status=response.status_code)
+                    failure = AIError(
+                        "provider",
+                        "ai_image_unavailable",
+                        status=response.status_code,
+                        retry_after=retry_after(response),
+                    )
+                    if failure.rejected:
+                        failure.code = "ai_image_rejected"
+                    raise failure
                 return await read_image(response, min(limit, MAX_IMAGE_BYTES))
         except httpx.TimeoutException, TimeoutError:
             raise AIError("provider", "ai_provider_timeout") from None
@@ -103,7 +134,12 @@ class OpenAI:
                         and error.get("finish_reason") == "length"
                     ):
                         raise AIError("validation", "ai_output_truncated")
-            raise AIError("provider", "ai_provider_http_error", status=response.status_code)
+            raise AIError(
+                "provider",
+                "ai_provider_http_error",
+                status=response.status_code,
+                retry_after=retry_after(response),
+            )
         try:
             result = response.json()
         except ValueError:
@@ -268,7 +304,7 @@ class Anthropic:
         try:
             response = await self.client.messages.parse(
                 model=model,
-                max_tokens=4096,
+                max_tokens=16_000 if purpose in _LONG_ANSWERS else 4096,
                 system=system,
                 messages=[{"role": "user", "content": content}],
                 output_format=schema,
@@ -282,8 +318,12 @@ class Anthropic:
         except ValidationError, json.JSONDecodeError:
             raise AIError("validation", "ai_invalid_output") from None
         except self.sdk.APIError as exc:
+            response = getattr(exc, "response", None)
             raise AIError(
-                "provider", "ai_provider_http_error", status=getattr(exc, "status_code", None)
+                "provider",
+                "ai_provider_http_error",
+                status=getattr(exc, "status_code", None),
+                retry_after=None if response is None else retry_after(response),
             ) from None
         used(response.usage.input_tokens, response.usage.output_tokens)
         if response.stop_reason == "max_tokens":

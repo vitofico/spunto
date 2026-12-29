@@ -3,11 +3,13 @@
 import asyncio
 import uuid
 from contextlib import suppress
+from datetime import UTC, datetime, timedelta
 from string import Formatter
 
 import pytest
 
 from spunto.ai.errors import AIError
+from spunto.ai.quota import QuotaExceeded
 from spunto.api.errors import Problem
 from spunto.api.plugins import _call
 from spunto.host.language import LANGUAGES, _catalog, answer_language, negotiate, use_language
@@ -146,6 +148,28 @@ async def test_localized_timeout_and_disabled_plugin(server):
         await _call(timeout())
     assert error.value.code == "ai_provider_timeout"
     assert "Réglages → IA" in error.value.detail
+
+    async def refused():
+        raise AIError("provider", "ai_provider_http_error", status=413)
+
+    with use_language("de"), pytest.raises(Problem) as error:
+        await _call(refused())
+    assert error.value.status == 422 and "nicht angenommen" in error.value.detail
+
+    now = datetime(2026, 10, 31, tzinfo=UTC)
+    for limit, resource, message in (
+        (5, "ask_daily", "limite di oggi raggiunto (5)"),
+        (3600, "transcription_seconds_monthly", "limite raggiunto (60 min)"),
+        (0, None, "non inclusa nel tuo piano"),
+    ):
+
+        async def exceeded(limit=limit, resource=resource):
+            raise QuotaExceeded("ask", limit, now + timedelta(days=1), now, resource)
+
+        with use_language("it"), pytest.raises(Problem) as error:
+            await _call(exceeded())
+        assert error.value.status == 429 and message in error.value.detail
+
     client = server.client
     assert (
         await client.post(

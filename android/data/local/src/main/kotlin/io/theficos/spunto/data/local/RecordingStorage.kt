@@ -2,11 +2,9 @@ package io.theficos.spunto.data.local
 
 import io.theficos.spunto.core.model.*
 import java.io.File
-import java.io.BufferedInputStream
 import java.security.MessageDigest
 
 const val LEGACY_UPLOAD_LIMIT=5_000_000L
-const val APPROVED_UPLOAD_LIMIT=20_000_000L
 const val IMAGE_IMPORT_LIMIT=5_000_000L
 
 data class RecordingFile(val durationMs:Long,val byteSize:Long,val sha256:String)

@@ -555,8 +555,6 @@ async def test_export_reports_missing_and_corrupt_assets_and_strict_refuses(serv
     import json
     import zipfile
 
-    from spunto.core.export import export_is_partial
-
     settings = server.services.settings
     attached = await write_attachment(
         server.services.store, settings, b"synthetic file", filename="file.txt", mime="text/plain"
@@ -570,7 +568,6 @@ async def test_export_reports_missing_and_corrupt_assets_and_strict_refuses(serv
             original.unlink()
         path = build_zip(settings, OWNER)
         try:
-            assert export_is_partial(path)
             report = await importer.run_import(target, importer.read_zip(path.read_bytes()))
             assert report["missing_links"] == 1
             assert report["files"][0]["problems"] == [

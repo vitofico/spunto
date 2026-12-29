@@ -119,8 +119,6 @@ class ApiClient(val config:AuthConfig, client:OkHttpClient=defaultApiHttpClient,
  suspend fun push(epoch:String,ops:List<OutboxOperation>):PushResponse = json.decodeFromJsonElement(request("/api/v1/sync/push","POST",buildJsonObject { put("epoch",epoch);put("ops",JsonArray(ops.map(::wireOperation))) }))
  suspend fun pull(cursor:String):PullResponse = json.decodeFromJsonElement(request("/api/v1/sync/pull",query=mapOf("cursor" to cursor,"limit" to "500")))
  suspend fun syncCatalog():JsonObject=request("/api/v1/plugins",query=mapOf("stats" to "false")).jsonObject
- suspend fun reconcile(epoch:String,notes:List<Note>,baseHashes:Map<String,String> = emptyMap()):ReconcileResponse =
-  reconcileEntries(epoch,notes.map {note -> io.theficos.spunto.data.local.ReconcileEntry(0,note.id,note.bodyHash,note.updatedAt,note.serverRev,if(note.pending) baseHashes[note.id] else note.bodyHash)})
  suspend fun reconcileEntries(epoch:String,notes:List<io.theficos.spunto.data.local.ReconcileEntry>):ReconcileResponse =
   json.decodeFromJsonElement(request("/api/v1/sync/reconcile","POST",buildJsonObject {
    put("epoch",epoch)
@@ -159,7 +157,6 @@ class ApiClient(val config:AuthConfig, client:OkHttpClient=defaultApiHttpClient,
    }
   } finally {temporary.delete()}
  }
- suspend fun upload(path:String,mime:String):JsonObject = uploadNamed(path,mime,File(path).name)
  suspend fun uploadNamed(path:String,mime:String,filename:String,recordingNoteId:String?=null,recordingLanguage:String?=null):JsonObject = withContext(Dispatchers.IO) {
   checkAuthority()
   val file=File(path); val body=MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("file",filename,file.asRequestBody(mime.toMediaType())).build()

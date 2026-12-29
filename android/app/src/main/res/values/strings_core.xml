@@ -61,7 +61,6 @@
     <string name="core_created_through">Created through</string>
     <string name="core_any_date">Any date</string>
     <string name="core_date_created">Date created</string>
-    <string name="core_filter_hint">Choose a period or pick dates. Your notes stay in their usual order.</string>
     <string name="core_last_week">Last 7 days</string>
     <string name="core_last_month">Last 30 days</string>
     <string name="core_choose_start">Choose start date</string>
@@ -141,12 +140,8 @@
     <string name="core_show_version">Show this version</string>
     <string name="core_empty_note">Empty note</string>
     <string name="core_restore_version">Restore this version</string>
-    <string name="core_note_image">Note image</string>
     <string name="core_placeholder">What\'s on your mind?</string>
     <string name="core_recording_start_failed">Couldn\'t start recording. Your text is kept.</string>
-    <string name="core_italian">Italian</string>
-    <string name="core_english">English</string>
-    <string name="core_italian_english">Italian and English</string>
     <string name="core_auto">Auto</string>
     <string name="core_copy_notice">This note changed elsewhere too. Your version is kept as a conflicted copy.</string>
     <string name="core_wait_note">Wait for this note to finish loading.</string>
@@ -157,7 +152,6 @@
     <string name="core_recording_save_failed">Recording could not be finalized. Recover or discard it before saving.</string>
     <string name="core_editor_inactive">Editor is no longer active.</string>
     <string name="core_image_missing">This image is no longer available.</string>
-    <string name="core_image_limit">Choose an image of at most 5 MB.</string>
     <string name="core_image_add_failed">Couldn\'t add this image. Your text is kept.</string>
     <string name="core_note_text">Note text</string>
     <string name="core_mic_off">Microphone access is off for spunto.</string>
@@ -202,16 +196,12 @@
     <string name="core_share_note">Share note</string>
     <string name="core_export_no_app">No app is available to share or save this note.</string>
     <string name="core_export_failed">Couldn\'t share or save this note. Your note and draft are unchanged.</string>
-    <string name="core_share_private">Share private note?</string>
-    <string name="core_save_private">Save private note?</string>
     <string name="core_private_export_warning">This exports the saved Markdown outside Spunto. Attachment files aren\'t included. The copy won\'t be protected by Spunto\'s app lock.</string>
     <string name="core_continue">Continue</string>
-    <string name="core_save_selected_question">Save selected Markdown?</string>
     <string name="core_save_selected_warning">Save the unchanged note text to the document you selected. Attachment files aren\'t included. You may need to unlock Spunto after using the document picker.</string>
     <string name="core_document_unavailable">Document unavailable</string>
     <string name="core_markdown_saved">Markdown saved. Attachment files weren\'t included.</string>
     <string name="core_save_incomplete">Couldn\'t finish saving. The selected document may be empty or incomplete; your note and draft are unchanged.</string>
-    <string name="core_save_selected">Save selected Markdown</string>
     <string name="core_skip">Skip</string>
     <string name="core_already_connected">This phone is already connected, so your notes sync.</string>
     <string name="core_connect_server">Connect to a server</string>

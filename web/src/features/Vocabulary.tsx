@@ -12,7 +12,7 @@ import type { Args, Json, Schema } from "../lib/types";
 import type { Vocabulary } from "./types";
 import styles from "./Feature.module.css";
 import { record, validComponent } from "./vocabularyData";
-export { validComponent, outputText } from "./vocabularyData";
+export { validComponent } from "./vocabularyData";
 export function safePluginHtml(html: string) {
   return DOMPurify.sanitize(html, {
     ALLOWED_TAGS: [

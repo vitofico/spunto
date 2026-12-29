@@ -155,7 +155,7 @@ import kotlinx.serialization.json.*
     onLink={shortcutLink=NotePickerSession.open(model,"links")?.let {it to value.serverRev};shortcutLink!=null},
     onResult={resultFromShortcut=true;deliverToolResult(it)})
   }
-  if(value.conflictOf!=null && !value.trashed) item {ConflictCompare(model,value,onNote)}
+  if(value.conflictOf!=null && !value.trashed) item {ConflictCompare(model,value)}
   refused[id]?.let {code -> item {RefusedChangeNotice(model,id,code,decision=isJournalNote(value,outputs),onEdit=if(!editing && !restoring && !value.trashed) ({caret=null;editing=true}) else null)}}
   if(!editing) item(key="reading-tools") {
    ReadingTools(value,writable,options,words,{options=it}) {history=true}
@@ -307,7 +307,7 @@ import kotlinx.serialization.json.*
 
 /** "Edited on two devices": the original stacked over this copy, lines found in only one of them highlighted, and three ways out. */
 @OptIn(ExperimentalLayoutApi::class)
-@Composable private fun ConflictCompare(model:SpuntoViewModel,copy:Note,onNote:(String)->Unit) {
+@Composable private fun ConflictCompare(model:SpuntoViewModel,copy:Note) {
  val context=LocalContext.current
  val originalId=copy.conflictOf ?: return
  val original by remember(originalId) {model.repository.observe(originalId)}.collectAsState(null)

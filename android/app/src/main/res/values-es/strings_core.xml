@@ -61,7 +61,6 @@
     <string name="core_created_through">Creada hasta</string>
     <string name="core_any_date">Cualquier fecha</string>
     <string name="core_date_created">Fecha de creación</string>
-    <string name="core_filter_hint">Elige un período o unas fechas. Las notas conservan su orden habitual.</string>
     <string name="core_last_week">Últimos 7 días</string>
     <string name="core_last_month">Últimos 30 días</string>
     <string name="core_choose_start">Elegir fecha inicial</string>
@@ -141,12 +140,8 @@
     <string name="core_show_version">Mostrar esta versión</string>
     <string name="core_empty_note">Nota vacía</string>
     <string name="core_restore_version">Restaurar esta versión</string>
-    <string name="core_note_image">Imagen de la nota</string>
     <string name="core_placeholder">¿Qué tienes en mente?</string>
     <string name="core_recording_start_failed">No se pudo iniciar la grabación. Tu texto se conserva.</string>
-    <string name="core_italian">Italiano</string>
-    <string name="core_english">Inglés</string>
-    <string name="core_italian_english">Italiano e inglés</string>
     <string name="core_auto">Automático</string>
     <string name="core_copy_notice">Esta nota también cambió en otro lugar. Tu versión se conserva como copia en conflicto.</string>
     <string name="core_wait_note">Espera a que termine de cargar esta nota.</string>
@@ -157,7 +152,6 @@
     <string name="core_recording_save_failed">No se pudo finalizar la grabación. Recupérala o descártala antes de guardar.</string>
     <string name="core_editor_inactive">El editor ya no está activo.</string>
     <string name="core_image_missing">Esta imagen ya no está disponible.</string>
-    <string name="core_image_limit">Elige una imagen de 5 MB como máximo.</string>
     <string name="core_image_add_failed">No se pudo añadir esta imagen. Tu texto se conserva.</string>
     <string name="core_note_text">Texto de la nota</string>
     <string name="core_mic_off">El acceso al micrófono está desactivado para spunto.</string>
@@ -202,16 +196,12 @@
     <string name="core_share_note">Compartir nota</string>
     <string name="core_export_no_app">No hay ninguna aplicación disponible para compartir o guardar esta nota.</string>
     <string name="core_export_failed">No se pudo compartir o guardar esta nota. La nota y el borrador no han cambiado.</string>
-    <string name="core_share_private">¿Compartir nota privada?</string>
-    <string name="core_save_private">¿Guardar nota privada?</string>
     <string name="core_private_export_warning">Se exporta el Markdown guardado fuera de Spunto. No se incluyen los archivos adjuntos. La copia no estará protegida por el bloqueo de Spunto.</string>
     <string name="core_continue">Continuar</string>
-    <string name="core_save_selected_question">¿Guardar el Markdown seleccionado?</string>
     <string name="core_save_selected_warning">Guarda el texto sin cambios en el documento seleccionado. No se incluyen los archivos adjuntos. Puede que tengas que desbloquear Spunto después de usar el selector de documentos.</string>
     <string name="core_document_unavailable">Documento no disponible</string>
     <string name="core_markdown_saved">Markdown guardado. No se incluyeron los archivos adjuntos.</string>
     <string name="core_save_incomplete">No se pudo terminar de guardar. El documento seleccionado puede estar vacío o incompleto; la nota y el borrador no han cambiado.</string>
-    <string name="core_save_selected">Guardar Markdown seleccionado</string>
     <string name="core_skip">Omitir</string>
     <string name="core_already_connected">Este teléfono ya está conectado, por lo que tus notas se sincronizan.</string>
     <string name="core_connect_server">Conectar con un servidor</string>

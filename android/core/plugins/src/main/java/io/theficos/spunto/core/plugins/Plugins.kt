@@ -41,7 +41,6 @@ class ManifestCache(context:Context,private val publications:PluginPublicationFe
  }
  fun enabled(id:String):Boolean = plugins().firstOrNull { it.string("id")==id }?.let { it.bool("enabled",true) && it.string("state") !in setOf("disabled","off","failed","waiting","removed") } ?: (value["plugins_rev"]==null && id in setOf("dictation","quick-capture"))
  fun plugins():List<JsonObject> = value.objects("plugins")
- fun views():List<Pair<String,JsonObject>> = plugins().filter { enabled(it.string("id")) }.flatMap { plugin -> ((plugin["contributes"] as? JsonObject) ?: plugin).objects("views").map { plugin.string("id") to it } }.filter { (plugin,view) -> (value["hidden_views"] as? JsonArray)?.none { it.jsonPrimitive.content==plugin+"/"+view.string("id") } ?: true }
 }
 /** Closed vocabulary validation and depth bounded fallbacks match the shared web contract. */
 private fun bounded(value:JsonElement?,maximum:Int):Boolean = value is JsonPrimitive && value.isString && value.content.codePointCount(0,value.content.length)<=maximum

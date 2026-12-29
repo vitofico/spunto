@@ -9,7 +9,6 @@
     <string name="decision_no_outcomes">Noch keine Ergebnisse erfasst.</string>
     <string name="decision_reason_evidence">Gründe und Alternativen</string>
     <string name="decision_back_to_wording">Zur ursprünglichen Formulierung</string>
-    <string name="decision_all">Alle Entscheidungen</string>
     <string name="decision_manager_unavailable">Aktiviere das Entscheidungsjournal, um Entscheidungen zu verwalten.</string>
     <string name="decision_enable_assist">Notizassistenz für Vorschläge aus deinen Notizen einrichten</string>
     <string name="decision_assisted_draft">Entscheidungsentwurf</string>
@@ -25,13 +24,11 @@
     <string name="decision_review_distinct">Als eigene Entscheidung prüfen</string>
     <string name="decision_resume_manually">Öffne zuerst die aktuelle Entscheidung oder setze die ausstehende Prüfung fort.</string>
     <string name="decision_search">Entscheidungen suchen</string>
-    <string name="decision_status_filter">Status</string>
     <string name="decision_only_due">Nur fällige Prüfungen</string>
     <string name="decision_first_page">Zur ersten Seite</string>
     <string name="decision_edit_original">Ursprüngliche Notiz bearbeiten</string>
     <string name="decision_trash">Entscheidung in den Papierkorb verschieben</string>
     <string name="decision_trash_explanation">Ergebnisnotizen bleiben in deiner Bibliothek. Stelle die Entscheidung aus dem Papierkorb wieder her, um hier den Verlauf zu sehen.</string>
-    <string name="decision_draft">Entwurf aus Notizen</string>
     <string name="decision_refresh">Erneut versuchen</string>
     <string name="decision_filter_status">Status: %1$s</string>
     <string name="decision_all_status">Jeder Status</string>

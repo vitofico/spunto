@@ -1,7 +1,7 @@
-export { api, request, generatedClient, normalizeNote } from "./api";
-export { ApiError, safeError } from "./errors";
+export { api } from "./api";
+export { safeError } from "./errors";
 export * from "./types";
 export * from "./query";
 export * from "./editor";
-export { labelTokens, fold, toggleCheckbox } from "./text";
+export { labelTokens } from "./text";
 export { createIdempotencyKey } from "./drafts";

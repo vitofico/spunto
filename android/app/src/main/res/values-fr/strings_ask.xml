@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="core_ask_conversation">Conversation</string>
     <string name="core_ask_temporary">Conversation temporaire. Les messages disparaissent quand vous quittez ou recommencez. Les réponses enregistrées et les modifications confirmées explicitement sont conservées.</string>
     <string name="core_new_conversation">Nouvelle conversation</string>
     <string name="core_ask_sources">Sources</string>
@@ -8,9 +7,7 @@
     <string name="core_ask_send">Envoyer la question</string>
     <string name="core_ask_retry">Réessayer</string>
     <string name="core_ask_retry_hint">Réessayez ou commencez une nouvelle conversation si celle-ci a expiré.</string>
-    <string name="core_ask_question_limit">Utilisez 500 caractères maximum.</string>
     <string name="core_ask_failure">Impossible de répondre à cette question.</string>
-    <string name="core_ask_copy">Copier</string>
     <string name="core_ask_copied">Copié</string>
     <string name="core_ask_save">Enregistrer comme note</string>
     <string name="core_ask_saved">Enregistrée comme note</string>
@@ -20,7 +17,6 @@
     <string name="core_ask_action_pending">Opération en cours…</string>
     <string name="core_ask_action_cancelled">Proposition annulée.</string>
     <string name="core_ask_action_failed">Impossible de terminer cette modification. Réessayez ou demandez un nouvel aperçu.</string>
-    <string name="core_ask_undo_complete">Annulation terminée</string>
     <string name="core_ask_undo">Annuler la modification</string>
     <string name="settings_reviews_note_changes">Crée, modifie et annule les modifications des notes uniquement après votre confirmation explicite</string>
     <string name="core_ask_message">Votre message</string>
@@ -47,7 +43,6 @@
     <string name="core_ask_view_preview">Voir l’aperçu initial</string>
     <string name="core_ask_hide_preview">Masquer l’aperçu initial</string>
     <string name="core_ask_continue">Poursuivre la conversation</string>
-    <string name="core_ask_latest_reply">Voir la dernière réponse</string>
     <string name="core_ask_message_notes">Message pour vos notes</string>
     <string name="core_ask_only_notes">Uniquement les notes</string>
     <string name="core_ask_discussion_intro">Pose une question sur tes notes ou explore une idée.</string>

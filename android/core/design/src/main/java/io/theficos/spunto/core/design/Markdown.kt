@@ -96,7 +96,7 @@ fun hasOpenTasks(body:String)=taskMarkers(body).any {!it.checked}
  val document=remember(body,hideLabels) { parser.parse(body).let {if(hideLabels) hidePreviewLabels(it,body) else it} }
  val tasks=remember(body) { taskMarkers(body).associateBy {it.line} }
  val uri=LocalUriHandler.current
- val links=MarkdownLinks(MaterialTheme.colorScheme.primary,SpuntoColors.ruleStrong,{ target -> if(internalMarkdownTarget(target)) onLink?.invoke(target) else if(webTarget(target)) runCatching { uri.openUri(target.substringBefore(':').lowercase()+":"+target.substringAfter(':')) } },onLabel,onText,body,noteNames,MaterialTheme.colorScheme.onPrimaryContainer,icons=maxLines==null)
+ val links=MarkdownLinks(MaterialTheme.colorScheme.primary,{ target -> if(internalMarkdownTarget(target)) onLink?.invoke(target) else if(webTarget(target)) runCatching { uri.openUri(target.substringBefore(':').lowercase()+":"+target.substringAfter(':')) } },onLabel,onText,body,noteNames,MaterialTheme.colorScheme.onPrimaryContainer,icons=maxLines==null)
  if(maxLines!=null) {
   val resources=LocalContext.current.resources
   val excerpt=inline(document,links) {alt -> if(alt.isBlank()) resources.getString(R.string.design_image_label) else resources.getString(R.string.design_image,alt)}
@@ -112,7 +112,7 @@ fun markdownBodyStyle(machine:Boolean,ownerStyle:TextStyle):TextStyle =
  if(machine) ownerStyle.copy(fontFamily=uiFont(),fontSize=17.sp,lineHeight=26.sp) else ownerStyle
 /** Labels are accent and filter by that label; links are ink with a rule-strong underline (03 §5.1), so the two stay distinct. */
 /** A link to another note is a chip: [chip] ink on a tint, named by [names] (what the target is called now) when the caller knows it, else by its saved caption. A clamped preview has no [icons]: Compose leaves inline content out past the first line of ellipsized text. */
-internal class MarkdownLinks(val label:Color,val underline:Color,val open:(String)->Unit,val onLabel:((String)->Unit)?,val onText:((Int?)->Unit)?=null,val body:String="",val names:Map<String,String> = emptyMap(),val chip:Color=Color.Unspecified,val icons:Boolean=true) {
+internal class MarkdownLinks(val label:Color,val open:(String)->Unit,val onLabel:((String)->Unit)?,val onText:((Int?)->Unit)?=null,val body:String="",val names:Map<String,String> = emptyMap(),val chip:Color=Color.Unspecified,val icons:Boolean=true) {
  val labelOffsets by lazy {io.theficos.spunto.core.model.labels(body).map {it.start}.toHashSet()}
  /** Maps a tap in [node]'s rendered text to the source, read from its [line]-th source line to its end. */
  fun tap(node:Node,line:Int=0):((CharSequence,Int)->Unit)? {

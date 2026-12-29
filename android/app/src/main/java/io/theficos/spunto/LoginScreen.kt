@@ -1,6 +1,5 @@
 package io.theficos.spunto
 
-import android.content.res.Resources
 
 import android.Manifest
 import android.content.pm.PackageManager

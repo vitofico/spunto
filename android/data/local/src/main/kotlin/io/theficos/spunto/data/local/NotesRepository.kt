@@ -194,7 +194,6 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private v
   } else dao.putRefresh(RefreshNoteEntity(id))
   copy
  }
- fun timeline() = notes
  fun observe(id: String) = dao.observe(id).map { it?.note() }
  fun observeAll(ids: List<String>) = dao.observeAll(ids).map { rows -> rows.map { it.note() } }
  /** Slip previews never copy full bodies or exceed SQLite's variable budget. */

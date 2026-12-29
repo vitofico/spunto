@@ -946,9 +946,6 @@
   margin: var(--s-4) 0;
   font: 500 var(--t-ui-lg-size) / var(--t-ui-lg-line) var(--f-sans);
 }
-.danger {
-  color: var(--danger);
-}
 .noteRef {
   display: block;
   padding: var(--s-8) 0;

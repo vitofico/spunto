@@ -120,21 +120,6 @@ export function appendLabel(body: string, label: string) {
     ? withTag
     : "#" + label + "\n\n" + body;
 }
-export function toggleCheckbox(body: string, index: number) {
-  if (!Number.isInteger(index) || index < 0) return body;
-  const mask = codeMask(body);
-  const matches = [
-    ...body.matchAll(/^\s*(?:[-+*]|\d+[.)])\s+\[([ xX])\](?=\s)/gm),
-  ].filter((match) => !mask[match.index]);
-  const token = matches[index];
-  if (!token) return body;
-  const position = token.index + token[0].lastIndexOf("[") + 1;
-  return (
-    body.slice(0, position) +
-    (token[1] === " " ? "x" : " ") +
-    body.slice(position + 1)
-  );
-}
 export type DiffLine = { kind: "same" | "add" | "del"; text: string };
 /** Line diff (longest common subsequence) between two texts; very large changes fall back to remove-then-add. */
 export function diffLines(before: string, after: string): DiffLine[] {

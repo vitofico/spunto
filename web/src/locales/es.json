@@ -738,7 +738,6 @@
     "settingsplugins.no_runs_yet": "Todavía no hay ejecuciones.",
     "settingsplugins.no_failures": " · Sin errores",
     "settingsplugins.access_above_describes_the_retained_plugin_no_plugin": "El acceso indicado arriba describe el complemento conservado. No se está ejecutando su código.",
-    "settingsplugins.up_to_3_commands_10_panel_items_and": ". Hasta 3 comandos, 10 elementos de panel y 5 notas automáticas al día.",
     "settingsplugins.adds_agent_tool": "Añade herramienta para agentes",
     "settingsplugins.stored_data": "Datos guardados",
     "settingsplugins.its_notes_stay_they_are_notes": ". Sus notas permanecen: son notas.",

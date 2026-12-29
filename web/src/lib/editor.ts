@@ -24,7 +24,7 @@ import {
   subscribeOwner,
   useOwner,
 } from "./query";
-import { labelKey, labelTokens, toggleCheckbox } from "./text";
+import { labelKey, labelTokens } from "./text";
 import type { Note, NoteFilters, NotePage } from "./types";
 const unavailableStorage: DraftStorage = {
   getItem: () => null,
@@ -384,7 +384,5 @@ export function useDraftEditor({
     resumeReviewed: controller.resumeReviewed,
     discard: controller.discard,
     uploadAttachment: api.uploadAttachment,
-    toggleCheckbox: (index: number) =>
-      controller.setBody(toggleCheckbox(controller.getSnapshot().body, index)),
   };
 }

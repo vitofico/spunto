@@ -630,25 +630,6 @@ kbd {
 .more {
   position: relative;
 }
-.icon-button {
-  width: 32px;
-  min-height: 32px;
-  padding: 0;
-}
-.menu {
-  position: absolute;
-  right: 0;
-  top: calc(100% + var(--s-4));
-  z-index: 30;
-  min-width: 180px;
-  padding: var(--s-4);
-  background: var(--raised);
-  border: 1px solid var(--rule);
-  border-radius: var(--r-14);
-  box-shadow: var(--e2);
-  display: flex;
-  flex-direction: column;
-}
 .menu [role="menuitem"] {
   text-align: left;
   padding: var(--s-8) var(--s-12);
@@ -682,15 +663,6 @@ kbd {
   .menu [role="menuitem"]:hover {
     background: var(--sunken);
   }
-}
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-4);
-}
-.chip .icon {
-  width: 14px;
-  height: 14px;
 }
 .agent-glyph {
   font-family: var(--f-mono);
@@ -1479,7 +1451,9 @@ mark[data-match] {
   outline: none;
 }
 .icon-button {
+  width: 36px;
   min-width: 36px;
+  min-height: 32px;
   padding: var(--s-8);
 }
 /* A small themed menu, drawn like the label autocomplete. */
@@ -1487,6 +1461,8 @@ mark[data-match] {
   position: absolute;
   right: 0;
   top: calc(100% + var(--s-4));
+  display: flex;
+  flex-direction: column;
   min-width: 180px;
   padding: var(--s-8);
   border: 1px solid var(--rule);

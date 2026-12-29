@@ -52,7 +52,12 @@ import java.time.*
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
-fun noteTime(at:Long,locale:java.util.Locale=java.util.Locale.getDefault())=Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM · HH:mm",locale))
+fun noteTime(at:Long,locale:java.util.Locale=java.util.Locale.getDefault(),today:LocalDate=LocalDate.now(),zone:ZoneId=ZoneId.systemDefault())=datedTime(at,"d MMM",locale,today,zone)
+/** The year is shown only when it is not the current one. */
+internal fun datedTime(at:Long,day:String,locale:java.util.Locale,today:LocalDate,zone:ZoneId):String {
+ val time=Instant.ofEpochMilli(at).atZone(zone)
+ return time.format(DateTimeFormatter.ofPattern(if(time.year==today.year) "$day · HH:mm" else "$day yyyy · HH:mm",locale))
+}
 fun payload(raw:String):JsonObject=runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrDefault(JsonObject(emptyMap()))
 
 /** Day headers (03 A1): Today, Yesterday, the weekday for the rest of the week, then one header per month. */
@@ -67,12 +72,9 @@ internal fun timelineGroup(context:Context,at:Long,today:LocalDate=LocalDate.now
 /** Under a day header an entry shows only its time; under a month or Pinned it shows the date too. */
 internal fun entryTime(context:Context,at:Long,group:String?,today:LocalDate=LocalDate.now(),zone:ZoneId=ZoneId.systemDefault()):String {
  val created=Instant.ofEpochMilli(at).atZone(zone)
- val pattern=when {
-  group!=null && group!=context.getString(R.string.core_pinned) && ChronoUnit.DAYS.between(created.toLocalDate(),today) in 0L..6L -> "HH:mm"
-  created.year!=today.year -> "d MMM yyyy · HH:mm"
-  else -> "d MMM · HH:mm"
- }
- return created.format(DateTimeFormatter.ofPattern(pattern,context.resources.configuration.locales[0]))
+ val locale=context.resources.configuration.locales[0]
+ val underDay=group!=null && group!=context.getString(R.string.core_pinned) && ChronoUnit.DAYS.between(created.toLocalDate(),today) in 0L..6L
+ return if(underDay) created.format(DateTimeFormatter.ofPattern("HH:mm",locale)) else noteTime(at,locale,today,zone)
 }
 internal data class TimelineRow(val header:String?,val index:Int,val group:String?)
 /** Headers go before the first entry of each group; pinned notes, which the list puts first, form their own group. */
@@ -88,7 +90,7 @@ internal fun timelineRows(context:Context,notes:List<Note>,grouped:Boolean,today
 internal fun entryDescription(context:Context,note:Note,time:String):String {
  val tasks=taskMarkers(note.body)
  return buildList {
-  add(context.getString(R.string.core_entry_description,time,context.imageLabel(note.title).ifBlank { context.getString(R.string.core_untitled) }))
+  add(context.getString(R.string.core_entry_description,time,context.displayTitle(note)))
   labels(note.body).map { it.path.replace('/',' ') }.distinct().takeIf { it.isNotEmpty() }?.let { add(context.getString(R.string.core_entry_labels,it.joinToString(", "))) }
   if(note.pinned) add(context.getString(R.string.core_pinned))
   if(tasks.isNotEmpty()) add(context.getString(R.string.core_tasks_done,tasks.count { it.checked },tasks.size))
@@ -312,7 +314,7 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
    val previewActions=@Composable {
     if(note.pinned) Icon(painterResource(R.drawable.ic_pin),contentDescription=null,modifier=Modifier.size(14.dp),tint=SpuntoColors.ink3)
     if(note.pending) Text("◯",style=MaterialTheme.typography.labelSmall,color=SpuntoColors.ink3)
-    if(onActions!=null) IconButton(onClick=onActions,modifier=Modifier.size(48.dp).semantics {stateDescription=context.imageLabel(note.title).ifBlank {context.getString(R.string.core_untitled)}}) {Icon(painterResource(R.drawable.ic_more),contentDescription=context.getString(R.string.core_more_actions),modifier=Modifier.size(18.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
+    if(onActions!=null) IconButton(onClick=onActions,modifier=Modifier.size(48.dp).semantics {stateDescription=context.displayTitle(note)}) {Icon(painterResource(R.drawable.ic_more),contentDescription=context.getString(R.string.core_more_actions),modifier=Modifier.size(18.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
    }
    val previewType=SpuntoType.copy(reading=SpuntoType.reading.copy(fontFamily=readingFont(),fontSize=17.sp,lineHeight=26.sp),readingSmall=SpuntoType.readingSmall.copy(fontSize=15.sp,lineHeight=22.sp))
    val hasPreviewTasks=remember(preview.body) {taskMarkers(preview.body).isNotEmpty()}

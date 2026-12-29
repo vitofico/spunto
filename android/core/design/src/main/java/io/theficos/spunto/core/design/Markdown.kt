@@ -87,7 +87,9 @@ fun noteLinkIds(body:String):List<String> {
  }
  walk(parser.parse(body));return result.toList()
 }
-private fun webTarget(target:String)=target.startsWith("https://",ignoreCase=true) || target.startsWith("http://",ignoreCase=true)
+/** The address to open for a web link, or null for anything else. Android matches schemes in lower case only. */
+fun webLink(target:String):String? = target.takeIf {it.startsWith("https://",ignoreCase=true) || it.startsWith("http://",ignoreCase=true)}
+ ?.let {it.substringBefore(':').lowercase()+":"+it.substringAfter(':')}
 internal fun internalMarkdownTarget(target:String):Boolean = target.startsWith("/n/") || attachmentTarget.matches(target)
 internal fun checklistLines(body:String)=taskMarkers(body).map {it.line}
 fun hasOpenTasks(body:String)=taskMarkers(body).any {!it.checked}
@@ -96,7 +98,7 @@ fun hasOpenTasks(body:String)=taskMarkers(body).any {!it.checked}
  val document=remember(body,hideLabels) { parser.parse(body).let {if(hideLabels) hidePreviewLabels(it,body) else it} }
  val tasks=remember(body) { taskMarkers(body).associateBy {it.line} }
  val uri=LocalUriHandler.current
- val links=MarkdownLinks(MaterialTheme.colorScheme.primary,{ target -> if(internalMarkdownTarget(target)) onLink?.invoke(target) else if(webTarget(target)) runCatching { uri.openUri(target.substringBefore(':').lowercase()+":"+target.substringAfter(':')) } },onLabel,onText,body,noteNames,MaterialTheme.colorScheme.onPrimaryContainer,icons=maxLines==null)
+ val links=MarkdownLinks(MaterialTheme.colorScheme.primary,{ target -> if(internalMarkdownTarget(target)) onLink?.invoke(target) else webLink(target)?.let { runCatching { uri.openUri(it) } } },onLabel,onText,body,noteNames,MaterialTheme.colorScheme.onPrimaryContainer,icons=maxLines==null)
  if(maxLines!=null) {
   val resources=LocalContext.current.resources
   val excerpt=inline(document,links) {alt -> if(alt.isBlank()) resources.getString(R.string.design_image_label) else resources.getString(R.string.design_image,alt)}
@@ -267,7 +269,7 @@ internal fun inline(node:Node,links:MarkdownLinks?,imageDescription:(String)->St
      }
      builder.addStringAnnotation(noteChip,(n.sourceSpans.lastOrNull()?.let { it.inputIndex+it.length } ?: 0).toString(),start,builder.length)
     }
-    else if(links!=null && (internalMarkdownTarget(target) || webTarget(target))) builder.withLink(LinkAnnotation.Clickable(target,style) { links.open(target) }) { children() }
+    else if(links!=null && (internalMarkdownTarget(target) || webLink(target)!=null)) builder.withLink(LinkAnnotation.Clickable(target,style) { links.open(target) }) { children() }
     else builder.withStyle(SpanStyle(textDecoration=TextDecoration.Underline)) { children() }
     n.sourceSpans.lastOrNull()?.let {span ->
      if(builder.length>linkStart) builder.addStringAnnotation(sourceLinkEnd,(span.inputIndex+span.length).toString(),linkStart,builder.length)

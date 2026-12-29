@@ -28,12 +28,13 @@ internal fun repairGroups(refused:Map<String,String>,conflicts:List<Note>,attach
 @Composable internal fun SyncRepairsScreen(model:SpuntoViewModel) {
  val context=LocalContext.current
  val nav=LocalNavigator.current
- val refused by model.repository.refused.collectAsState(emptyMap())
+ val refused by model.repository.refused.collectAsState(null)
  val conflicts by model.conflicts.collectAsState()
- val files by model.repository.dao.observeAttachments().collectAsState(emptyList())
+ val files by model.repository.dao.observeAttachments().collectAsState(null)
  val logs by model.repository.dao.logs().collectAsState(emptyList())
- val groups=remember(refused,conflicts,files) {repairGroups(refused,conflicts,files)}
- val ids=remember(groups) {groups.map {it.noteId}}
+ // Null until both lists were read, so the page does not claim that nothing needs attention.
+ val groups=remember(refused,conflicts,files) {refused?.let {changes ->files?.let {repairGroups(changes,conflicts,it)}}}
+ val ids=remember(groups) {groups.orEmpty().map {it.noteId}}
  val notes by remember(ids) {
   if(ids.isEmpty()) kotlinx.coroutines.flow.flowOf(emptyList<Note>())
   else kotlinx.coroutines.flow.combine(ids.chunked(400).map {model.repository.observeAll(it)}) {pages -> pages.flatMap {it}}
@@ -47,11 +48,11 @@ internal fun repairGroups(refused:Map<String,String>,conflicts:List<Note>,attach
    Text(context.getString(R.string.repairs_scope),style=MaterialTheme.typography.bodyMedium)
    logs.firstOrNull()?.let {Text(context.getString(R.string.repairs_last_attempt,noteTime(it.at,locale)),style=MaterialTheme.typography.bodySmall)}
   }
-  if(groups.isEmpty()) item {Text(context.getString(R.string.repairs_empty))}
-  items(groups,key={it.noteId}) {group ->
+  if(groups?.isEmpty()==true) item {Text(context.getString(R.string.repairs_empty))}
+  items(groups.orEmpty(),key={it.noteId}) {group ->
    Surface(color=MaterialTheme.colorScheme.surfaceContainer,shape=MaterialTheme.shapes.medium) {
     Column(Modifier.fillMaxWidth().padding(SpuntoSpacing.s16),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
-     Text(byId[group.noteId]?.title?.ifBlank {context.getString(R.string.core_untitled)} ?: context.getString(R.string.core_note_missing),style=MaterialTheme.typography.titleMedium,modifier=Modifier.semantics {heading()})
+     Text(byId[group.noteId]?.let {context.displayTitle(it)} ?: context.getString(R.string.core_note_missing),style=MaterialTheme.typography.titleMedium,modifier=Modifier.semantics {heading()})
      if(group.conflict) Text(context.getString(R.string.settings_edited_on_two_devices_both_versions_are))
      group.refused?.let {Text(refusedChangeMessage(context.resources,it))}
      group.attachments.forEach {file ->

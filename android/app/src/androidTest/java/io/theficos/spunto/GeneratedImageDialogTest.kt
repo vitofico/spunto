@@ -1,9 +1,14 @@
 package io.theficos.spunto
 
 import android.graphics.Bitmap
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.espresso.Espresso
+import androidx.test.platform.app.InstrumentationRegistry
 import io.theficos.spunto.core.design.SpuntoTheme
 import io.theficos.spunto.data.sync.*
 import org.junit.Assert.*
@@ -57,6 +62,51 @@ class GeneratedImageDialogTest {
             assertEquals(listOf(other to "A pond",other to "A pond"),calls)
             assertEquals(listOf("Lilies" to "Summer"),inserted)
         }
+    }
+
+    @Test fun aStrayTapKeepsTheWordsAndLeavingAFinishedImageAsksFirst() {
+        val png=ByteArrayOutputStream().also {
+            Bitmap.createBitmap(8,8,Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG,100,it)
+        }.toByteArray()
+        var open by mutableStateOf(true)
+        compose.setContent {
+            SpuntoTheme {
+                if(open) GeneratedImageDialog(true,
+                    load={ImageCatalog(listOf(model),null,false)},makeDefault={error("No preference change")},
+                    generate={_,_->GeneratedImage(png,"image/png")},insert={_,_,_->error("Nothing is inserted")},close={open=false})
+            }
+        }
+        fun tapOutside() {
+            val instrumentation=InstrumentationRegistry.getInstrumentation()
+            // The dialog fills a small screen's width, but always leaves room above it.
+            val screen=instrumentation.targetContext.resources.displayMetrics
+            val start=SystemClock.uptimeMillis()
+            for(action in listOf(MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP)) {
+                val event=MotionEvent.obtain(start,SystemClock.uptimeMillis(),action,screen.widthPixels/2f,screen.heightPixels*.07f,0).apply {source=InputDevice.SOURCE_TOUCHSCREEN}
+                instrumentation.uiAutomation.injectInputEvent(event,true)
+                event.recycle()
+            }
+            compose.waitForIdle()
+        }
+        // Nothing to lose yet, so a tap beside the dialog closes it. A new window takes touches a moment after it is drawn.
+        compose.onNode(generateButton).assertIsNotEnabled()
+        repeat(20) {if(open) {tapOutside();Thread.sleep(100)}}
+        compose.runOnIdle {assertFalse(open);open=true}
+        compose.onNode(hasSetTextAction()).performTextInput("A pond")
+        Espresso.closeSoftKeyboard()
+        tapOutside()
+        compose.onNode(hasSetTextAction()).assertTextContains("A pond")
+        compose.onNode(generateButton).performClick()
+        compose.waitUntil(10_000) {compose.onAllNodesWithText("Insert image").fetchSemanticsNodes().size==1}
+        tapOutside()
+        compose.onNodeWithText("Insert image").assertIsDisplayed()
+        Espresso.pressBack()
+        compose.onNodeWithText("Discard unsaved changes?").assertIsDisplayed()
+        compose.onNodeWithText("Keep editing").performClick()
+        compose.onNodeWithText("Insert image").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Discard").performClick()
+        compose.runOnIdle {assertFalse(open)}
     }
 
     @Test fun revisedModelReloadsItsDisclosureWithoutRepeatingGeneration() {

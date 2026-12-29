@@ -38,8 +38,10 @@ class UnsavedChangesTest {
         "/api/v1/ai" -> 200 to """{"can_manage":true,"model_selection":{"revision":"first","selections":{},"defaults":{}}}"""
         "/api/v1/ai/models" -> 200 to """{"profiles":[{"profile":"local","models":[{"id":"small-chat","capabilities":["chat"],"leaves_network":false}]}]}"""
         "/api/v1/plugins/decision-journal/commands/journal" -> if (body["query"] == JsonPrimitive("broken")) 500 to """{"code":"failed","detail":"Synthetic failure"}""" else 200 to """{"ui":1,"items":[{"type":"text","text":"Open"},{"type":"notes","items":[]}]}"""
+        "/api/v1/note-assist/decisions" -> 401 to """{"code":"unauthenticated"}"""
         else -> null
     }
+    private val offlineHint = hasText("Changes need a connection.")
 
     @Composable private fun Host(nav: Navigator, content: @Composable () -> Unit) {
         val scope = rememberCoroutineScope()
@@ -56,7 +58,7 @@ class UnsavedChangesTest {
 
     private val name get() = compose.onNode(hasSetTextAction() and hasText("Collection name"))
 
-    @Test fun collectionEditsSurviveOfflineRestorationAndAnOpenedSource(): Unit = FakeReplica(manifest, ::answer).use { replica ->
+    @Test fun collectionEditsSurviveOfflineRestorationAndAnOpenedSource(): Unit = FakeReplica(manifest, answer = ::answer).use { replica ->
         val nav = Navigator(mutableStateListOf("timeline", route)) {}
         val restoration = StateRestorationTester(compose)
         restoration.setContent { Host(nav) { if (nav.route == route) CollectionsScreen(replica.model, route, onNote = { nav.open("note:$it") }) } }
@@ -96,7 +98,7 @@ class UnsavedChangesTest {
         assertFalse(replica.requests.any { it.second["action"] == JsonPrimitive("save") })
     }
 
-    @Test fun toolbarBackAsksAndLeavingForgetsTheEdits(): Unit = FakeReplica(manifest, ::answer).use { replica ->
+    @Test fun toolbarBackAsksAndLeavingForgetsTheEdits(): Unit = FakeReplica(manifest, answer = ::answer).use { replica ->
         compose.setContent { SpuntoApp(replica.model) }
         exists(hasContentDescription("Open navigation"))
         compose.onNodeWithContentDescription("Open navigation").performClick()
@@ -123,7 +125,7 @@ class UnsavedChangesTest {
         compose.runOnIdle { assertFalse(route in replica.model.collectionSessions) }
     }
 
-    @Test fun modelChoicesAskBeforeBackDropsThem(): Unit = FakeReplica(manifest, ::answer).use { replica ->
+    @Test fun modelChoicesAskBeforeBackDropsThem(): Unit = FakeReplica(manifest, answer = ::answer).use { replica ->
         var left = 0
         var toolbar: (() -> Unit)? = null
         val nav = Navigator(mutableStateListOf("timeline")) {}
@@ -140,7 +142,7 @@ class UnsavedChangesTest {
         compose.runOnIdle { assertEquals(1, left) }
     }
 
-    @Test fun typedOutcomeSurvivesBackUntilDiscarded(): Unit = FakeReplica(manifest, ::answer).use { replica ->
+    @Test fun typedOutcomeSurvivesBackUntilDiscarded(): Unit = FakeReplica(manifest, answer = ::answer).use { replica ->
         val nav = Navigator(mutableStateListOf("timeline")) {}
         runBlocking { replica.model.repository.putNote(Note("choice", "# Take the train", serverRev = 1)) }
         compose.setContent { Host(nav) { DecisionManager(replica.model, "choice", {}, {}, {}, {}) } }
@@ -157,7 +159,96 @@ class UnsavedChangesTest {
         compose.onNode(hasSetTextAction()).assertDoesNotExist()
     }
 
-    @Test fun decisionSearchRunsFromTheKeyboard(): Unit = FakeReplica(manifest, ::answer).use { replica ->
+    @Test fun typedOutcomeSurvivesALostConnectionAndAnExpiredSessionOffersSignIn(): Unit = FakeReplica(manifest, answer = ::answer).use { replica ->
+        val nav = Navigator(mutableStateListOf("timeline")) {}
+        runBlocking { replica.model.repository.putNote(Note("choice", "# Take the train\n\nIt is quicker.", serverRev = 1)) }
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { Host(nav) { DecisionManager(replica.model, "choice", {}, {}, {}, {}) } }
+        exists(hasText("What happened since?") and hasClickAction())
+        compose.onNode(hasText("What happened since?") and hasClickAction()).performClick()
+        val phrase = compose.onNode(hasSetTextAction())
+        val ask = compose.onNode(hasText("What happened since?") and hasClickAction() and hasAnyAncestor(isDialog()))
+        phrase.performTextInput("The train was late")
+        replica.connected.value = false
+        exists(offlineHint)
+        phrase.assertTextContains("The train was late").performTextReplacement("The train was very late")
+        ask.assertIsNotEnabled()
+        replica.connected.value = true
+        compose.waitUntil(15_000) { replica.model.online.value }
+        restoration.emulateSavedInstanceStateRestore()
+        phrase.assertTextContains("The train was very late")
+        ask.performClick()
+        compose.waitUntil(15_000) { replica.model.reauthenticate.value }
+        phrase.assertTextContains("The train was very late")
+    }
+
+    @Test fun decisionReadsOfflineAndLoadsItsOutcomesAfterwards(): Unit = FakeReplica(manifest, answer = ::answer).use { replica ->
+        val nav = Navigator(mutableStateListOf("timeline")) {}
+        runBlocking { replica.model.repository.putNote(Note("choice", "# Take the train\n\nIt is quicker.", serverRev = 1)) }
+        replica.connected.value = false
+        compose.waitUntil(15_000) { !replica.model.online.value }
+        compose.setContent { Host(nav) { DecisionManager(replica.model, "choice", {}, {}, {}, {}) } }
+        exists(hasText("It is quicker."))
+        compose.onNode(offlineHint).assertExists()
+        compose.onNodeWithText("Record outcome manually").assertIsNotEnabled()
+        compose.onNodeWithText("Edit original note").assertIsEnabled()
+        compose.onNodeWithText("View outcomes").assertDoesNotExist()
+        replica.connected.value = true
+        exists(hasText("View outcomes"))
+        compose.onNode(offlineHint).assertDoesNotExist()
+        compose.onNodeWithText("Record outcome manually").assertIsEnabled()
+    }
+
+    @Test fun decisionFiltersAndDraftSurviveRestorationAndALostConnection(): Unit = FakeReplica(manifest, answer = ::answer).use { replica ->
+        val nav = Navigator(mutableStateListOf("timeline")) {}
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { Host(nav) { DecisionManager(replica.model, null, {}, {}, {}, {}) } }
+        val search = compose.onNode(hasSetTextAction() and hasText("Search decisions"))
+        val draft = compose.onNode(hasSetTextAction() and hasText("What did you decide?"))
+        draft.performScrollTo().performTextInput("Rent a bike")
+        search.performScrollTo().performTextInput("train")
+        search.performImeAction()
+        compose.onNodeWithText("Due for review only").performScrollTo().performClick()
+        val sent = { replica.requests.count { it.second["query"] == JsonPrimitive("train") && it.second["due"] == JsonPrimitive(true) } }
+        compose.waitUntil(15_000) { sent() == 1 }
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitUntil(15_000) { sent() == 2 }
+        search.assertTextContains("train")
+        compose.onNodeWithText("Due for review only").assertIsOn()
+        // Wait for the reloaded list: it is what stays readable without a connection.
+        exists(hasText("Open") and !hasClickAction())
+        replica.connected.value = false
+        exists(offlineHint)
+        draft.assertTextContains("Rent a bike")
+        compose.onNodeWithText("Due for review only").assertIsNotEnabled()
+    }
+
+    @Test fun deskFilterSurvivesOpeningADesk(): Unit = FakeReplica(
+        """{"plugins":[{"id":"thinking-desk","version":"1.0.0","enabled":true,"state":"enabled","origin":"bundled","contributes":{"commands":[{"id":"desk"}]}}]}""",
+    ) { path, body ->
+        val open = """{"type":"command","id":"desk","title":"Open desk","args":{"desk_id":"%s"}}"""
+        when {
+            path != "/api/v1/plugins/thinking-desk/commands/desk" -> null
+            body["desk_id"] != null -> 200 to """{"ui":1,"items":[{"type":"text","text":"Inside the desk"}]}"""
+            else -> 200 to """{"ui":1,"items":[{"type":"command","id":"desk","title":"New desk","args":{"action":"new"}},
+                {"type":"text","text":"Zurich"},${open.format("z")},{"type":"text","text":"Paris"},${open.format("p")}]}"""
+        }
+    }.use { replica ->
+        val nav = Navigator(mutableStateListOf("timeline")) {}
+        val session = ThinkingDeskSession()
+        compose.setContent { Host(nav) { ThinkingDeskScreen(replica.model, session) {} } }
+        exists(hasText("Paris"))
+        compose.onNode(hasSetTextAction()).performTextInput("zur")
+        compose.onNodeWithText("Paris").assertDoesNotExist()
+        compose.onNodeWithText("Zurich").performScrollTo().performClick()
+        exists(hasText("Inside the desk"))
+        compose.runOnIdle { session.reset() }
+        exists(hasText("Zurich") and hasClickAction())
+        compose.onNodeWithText("Paris").assertDoesNotExist()
+        compose.onNode(hasSetTextAction()).assertTextContains("zur")
+    }
+
+    @Test fun decisionSearchRunsFromTheKeyboard(): Unit = FakeReplica(manifest, answer = ::answer).use { replica ->
         val nav = Navigator(mutableStateListOf("timeline")) {}
         compose.setContent { Host(nav) { DecisionManager(replica.model, null, {}, {}, {}, {}) } }
         val search = compose.onNode(hasSetTextAction() and hasText("Search decisions"))

@@ -14,6 +14,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
@@ -38,6 +40,11 @@ internal data class ActivityFilter(
         return if (unreadFirst) visible.sortedBy { it.read } else visible
     }
 }
+
+private val ActivityFilterSaver = listSaver<ActivityFilter, Any>(
+    save = { listOf(it.kind, it.unread, it.unreadFirst) },
+    restore = { ActivityFilter(it[0] as String, it[1] as Boolean, it[2] as Boolean) },
+)
 
 private val eventTypes = mapOf(
     "" to R.string.journey_all,
@@ -81,7 +88,7 @@ private val eventTypes = mapOf(
         var busy by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
         var enabled by remember { mutableStateOf(alerts.enabled && alerts.allowed) }
-        var filter by remember { mutableStateOf(ActivityFilter()) }
+        var filter by rememberSaveable(stateSaver = ActivityFilterSaver) { mutableStateOf(ActivityFilter()) }
         var workingId by remember { mutableStateOf<String?>(null) }
         val visible = remember(feed, filter) { filter.applyTo(feed?.notifications.orEmpty()) }
         fun run(id: String? = null, action: suspend () -> Unit) {
@@ -94,7 +101,8 @@ private val eventTypes = mapOf(
                     action()
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (failure: Exception) {
-                    feed = null
+                    // A short outage leaves the loaded list readable; lost access does not.
+                    if (failure is ApiException && failure.status in setOf(401, 403, 404)) feed = null
                     error = if (failure is ApiException) apiErrorMessage(context.resources, failure) else context.getString(R.string.sys_server_unreachable)
                 } finally { workingId = null; busy = false }
             }
@@ -151,7 +159,7 @@ private val eventTypes = mapOf(
                 }
                 if (current != null) {
                     val unread = current.notifications.count { !it.read }
-                    SettingsRow(stringResource(R.string.journey_refresh),
+                    if (error == null) SettingsRow(stringResource(R.string.journey_refresh),
                         if (current.notifications.isEmpty()) null else stringResource(R.string.journey_scope) + " · " + unread,
                         enabled = !busy, onClick = ::refresh)
                     if (current.notifications.isNotEmpty()) {

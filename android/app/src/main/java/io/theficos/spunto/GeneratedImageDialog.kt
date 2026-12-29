@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import io.theficos.spunto.core.model.LocalOperationException
 import io.theficos.spunto.data.sync.*
 import kotlinx.coroutines.*
@@ -100,9 +101,13 @@ internal fun GeneratedImageDialog(
     val model=selected
     val loaded=catalog
     val ready=busy==null
+    // The words and the image, which used the AI allowance, exist only in this dialog.
+    var discarding by remember {mutableStateOf(false)}
+    val leave={if(busy!=Action.Insert) {if(result!=null) discarding=true else close()}}
     val length=prompt.trim().let {it.codePointCount(0,it.length)}
     AlertDialog(
-        onDismissRequest={if(busy!=Action.Insert) close()},
+        onDismissRequest=leave,
+        properties=DialogProperties(dismissOnClickOutside=prompt.isBlank() && shown==null),
         title={Text(stringResource(if(shown==null) R.string.image_generate else R.string.image_preview))},
         text={
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -163,8 +168,9 @@ internal fun GeneratedImageDialog(
                 }
             }
         },
-        dismissButton={TextButton(enabled=busy!=Action.Insert,onClick=close) {Text(stringResource(R.string.core_cancel))}},
+        dismissButton={TextButton(enabled=busy!=Action.Insert,onClick=leave) {Text(stringResource(R.string.core_cancel))}},
     )
+    if(discarding) DiscardChangesDialog(onKeep={discarding=false},onDiscard=close)
 }
 
 @Composable private fun ModelChoices(

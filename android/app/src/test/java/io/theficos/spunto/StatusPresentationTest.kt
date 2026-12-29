@@ -46,4 +46,13 @@ class StatusPresentationTest {
   assertTrue(aiCardSummary(resources,chat).contains("Check the provider connection and model in AI settings."))
   assertFalse(aiCardSummary(resources,chat).contains("Raw English diagnostic"))
  }
+ @Test fun syncAttemptsReadAsWordsInEveryLanguage() {
+  // The outcomes and reasons the sync engine records itself, plus a code only a server knows.
+  val attempts=listOf("complete" to null,"failed" to "connection_failed","failed" to "resync_required","failed" to "unauthenticated","failed" to "some_server_code")
+  for(language in listOf("en","it","fr","es","de")) {
+   val words=attempts.map {(outcome,reason) ->syncAttempt(settingsTestResources(language),outcome,reason)}
+   assertEquals(words.size,words.toSet().size)
+   assertTrue(words.none {'_' in it || it.isBlank()})
+  }
+ }
 }

@@ -23,9 +23,9 @@ import kotlin.concurrent.thread
 /**
  * A signed-in model with its own database and preferences, talking to a server inside the test. [answer] receives
  * the path and the JSON body of a request and returns the status and response, or null for a route it does not know.
- * It may block to keep a request open.
+ * It may block to keep a request open. [hosted] signs in to a shared space on a server with several accounts.
  */
-internal class FakeReplica(manifest: String, private val answer: (String, JsonObject) -> Pair<Int, String>?) : AutoCloseable {
+internal class FakeReplica(manifest: String, hosted: Boolean = false, private val answer: (String, JsonObject) -> Pair<Int, String>?) : AutoCloseable {
     private val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as SpuntoApplication
     private val prefix = "fake-${UUID.randomUUID()}-"
     private val files = File(app.cacheDir, prefix).apply { mkdirs() }
@@ -54,7 +54,8 @@ internal class FakeReplica(manifest: String, private val answer: (String, JsonOb
                 app.openOrCreateDatabase(databaseName(name), mode, factory, errorHandler)
             override fun getSharedPreferences(name: String, mode: Int) = app.getSharedPreferences(prefix + name, mode)
         }
-        val config = AuthConfig("http://127.0.0.1:${server.localPort}", "synthetic", "test", "Phone", true)
+        val config = AuthConfig("http://127.0.0.1:${server.localPort}", "synthetic", "test", "Phone", true,
+            "account".takeIf { hosted }, "space".takeIf { hosted }, "owner".takeIf { hosted })
         val auth = AuthStore(context)
         runBlocking { auth.save(config) }
         container = ReplicaContainer(context, config.replicaId, 1, auth, AppLock(context), connected,

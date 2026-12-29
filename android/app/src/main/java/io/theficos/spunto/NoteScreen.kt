@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
@@ -27,10 +28,18 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.activity.compose.BackHandler
@@ -53,11 +62,11 @@ import kotlinx.serialization.json.*
  // Loading and missing differ: a note still being read shows nothing rather than "unavailable".
  val loaded by remember(id) { model.repository.observe(id).map { it to true } }.collectAsState(null to false)
  val note=loaded.first
- var editing by remember(id) { mutableStateOf(startEditing) }
+ var editing by rememberSaveable(id) { mutableStateOf(startEditing) }
  var caret by remember(id) { mutableStateOf<Int?>(null) }
  var actions by remember(id) { mutableStateOf(false) }
- var history by remember(id) { mutableStateOf(model.historyFor.value==id) }
- var about by remember(id) { mutableStateOf(false) }
+ var history by rememberSaveable(id) { mutableStateOf(model.historyFor.value==id) }
+ var about by rememberSaveable(id) { mutableStateOf(false) }
  var commandResult by remember(id) { mutableStateOf<JsonObject?>(null) }
  var shortcutLink by remember(id) {mutableStateOf<Pair<NotePickerSession,Int>?>(null)}
  val noteActionsFocus=remember(id) {FocusRequester()}
@@ -87,7 +96,7 @@ import kotlinx.serialization.json.*
   Text(context.getString(if(loaded.second) R.string.core_note_missing else R.string.core_loading),Modifier.padding(SpuntoSpacing.s20).semantics {liveRegion=LiveRegionMode.Polite},color=MaterialTheme.colorScheme.onSurfaceVariant)
   return
  }
- var options by remember(id) {mutableStateOf(ReadingOptions())}
+ var options by rememberSaveable(id,stateSaver=ReadingOptionsSaver) {mutableStateOf(ReadingOptions())}
  val words=remember(value.body) {readingWordCount(value.body)}
  val readingList=rememberLazyListState()
  val online by model.online.collectAsState()
@@ -171,7 +180,7 @@ import kotlinx.serialization.json.*
    else Box(Modifier.fillMaxWidth().pointerInput(Unit) {awaitEachGesture {awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial);caret=null}}.clickable(enabled=writable && !value.trashed && !restoring && !options.mode,onClickLabel=context.getString(R.string.core_edit_note),interactionSource=remember {MutableInteractionSource()},indication=null) {editing=true}) {
     CompositionLocalProvider(LocalSpuntoType provides options.applyTo(SpuntoType,value.machine)) {
      SelectableNoteText(value.privateNote) {
-      Markdown(value.body,onLink={if(it.startsWith("/n/")) onNote(it.substringAfter("/n/")) else if(recordingAttachmentLinks(value.body).any {link ->link.second==it}) recordingTarget=it},onLabel={nav.filter("label:$it")},onText={caret=it},onToggle=if(writable && !value.trashed && !restoring && !options.mode) ({model.toggleTask(value,it)}) else null,noteNames=linkedById.mapValues {it.value.title.ifBlank {context.getString(R.string.core_untitled)}})
+      Markdown(value.body,onLink={if(it.startsWith("/n/")) onNote(it.substringAfter("/n/")) else if(recordingAttachmentLinks(value.body).any {link ->link.second==it}) recordingTarget=it},onLabel={nav.filter("label:$it")},onText={caret=it},onToggle=if(writable && !value.trashed && !restoring && !options.mode) ({model.toggleTask(value,it)}) else null,noteNames=linkedById.mapValues {context.displayTitle(it.value)})
      }
     }
    }
@@ -202,13 +211,21 @@ import kotlinx.serialization.json.*
    }
   }
  }
- if(about) ModalBottomSheet(onDismissRequest={about=false},scrimColor=MaterialTheme.colorScheme.scrim) {Column(Modifier.padding(SpuntoSpacing.s20).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s12)) {Text(context.getString(R.string.core_about_note),style=MaterialTheme.typography.titleLarge);Text(context.getString(R.string.core_created_updated,noteTime(value.createdAt,locale),noteTime(value.updatedAt,locale)));value.sourceUrl?.let {Text(it)};PluginPanels(model,value,onNote);Spacer(Modifier.height(SpuntoSpacing.s32))}}
+ if(about) ModalBottomSheet(onDismissRequest={about=false},scrimColor=MaterialTheme.colorScheme.scrim) {Column(Modifier.padding(SpuntoSpacing.s20).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s12)) {Text(context.getString(R.string.core_about_note),style=MaterialTheme.typography.titleLarge);Text(context.getString(R.string.core_created_updated,noteTime(value.createdAt,locale),noteTime(value.updatedAt,locale)));value.sourceUrl?.let {NoteSource(it)};PluginPanels(model,value,onNote);Spacer(Modifier.height(SpuntoSpacing.s32))}}
  recordingTarget?.takeIf {target ->recordingAttachmentLinks(value.body).any {it.second==target}}?.let {target ->
   val attachments by model.repository.dao.attachments(id).collectAsState(emptyList())
   val label=recordingAttachmentLinks(value.body).first {it.second==target}.first
   ModalBottomSheet(onDismissRequest={recordingTarget=null}) {Column(Modifier.padding(SpuntoSpacing.s20)) {AttachmentPlayer(model,target.substringAfterLast('/'),label,attachments.firstOrNull {it.kind=="recording" && it.remoteId==target.substringAfterLast('/')});Spacer(Modifier.height(SpuntoSpacing.s32))}}
  }
  commandResult?.takeIf {online && model.container.manifest.enabled(it.string("plugin_id"))}?.let {result ->CommandResultSheet(model,result,onNote,{commandResult=it},{commandResult=null;if(commandSuggestionId(result).isNotBlank()) restoreActionFocus=true})}
+}
+
+/** Where a note came from: selectable, and a web address opens like a link in the note. */
+@Composable private fun NoteSource(source:String) {
+ val link=TextLinkStyles(SpanStyle(color=MaterialTheme.colorScheme.primary,textDecoration=TextDecoration.Underline))
+ SelectionContainer {
+  Text(webLink(source)?.let {url ->buildAnnotatedString {withLink(LinkAnnotation.Url(url,link)) {append(source)}}} ?: AnnotatedString(source))
+ }
 }
 
 /** The complete action label remains accessible when a long saving state needs an ellipsis in a narrow app bar. */
@@ -356,7 +373,7 @@ import kotlinx.serialization.json.*
  }
 }
 
-internal fun noteDay(at:Long,locale:java.util.Locale=java.util.Locale.getDefault())=Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("EEEE d MMMM · HH:mm",locale))
+internal fun noteDay(at:Long,locale:java.util.Locale=java.util.Locale.getDefault(),today:LocalDate=LocalDate.now(),zone:ZoneId=ZoneId.systemDefault())=datedTime(at,"EEEE d MMMM",locale,today,zone)
 /** "just now", "5 min ago", "3 h ago", then the date. */
 internal fun relativeTime(context:Context,at:Long,now:Long=System.currentTimeMillis()):String {
  val minutes=(now-at)/60_000

@@ -16,6 +16,14 @@ internal fun syncSummary(resources:Resources,status:SyncStatus,pending:Int,conne
  status is SyncStatus.Waiting -> resources.getString(R.string.settings_the_last_sync_didn_t_finish_your)
  else -> listOfNotNull(if(pending>0) resources.getQuantityString(R.plurals.settings_changes_waiting,pending,pending) else resources.getString(R.string.settings_up_to_date),lastSynced?.let {resources.getString(R.string.settings_last_synced ,noteTime(it,resources.configuration.locales[0]))}).joinToString(" · ")
 }
+/** One sync attempt in words. The copied diagnostic log keeps the codes. */
+internal fun syncAttempt(resources:Resources,outcome:String,reason:String?):String=resources.getString(when {
+ outcome=="complete" -> R.string.settings_sync_attempt_complete
+ reason=="connection_failed" -> R.string.settings_sync_attempt_unreachable
+ reason=="unauthenticated" -> R.string.settings_sync_attempt_sign_in
+ reason=="resync_required" -> R.string.settings_sync_attempt_changed
+ else -> R.string.settings_sync_attempt_failed
+})
 /** "qwen3.5 · ollama.home.arpa · on your network", plus what to fix when its last check failed. */
 internal fun aiCardSummary(resources:Resources,card:AiCapabilityCard)=listOf(card.model,card.destination).filter {it.isNotBlank()}.joinToString(" · ")+if(card.healthy==false) resources.getString(R.string.settings_needs_attention ,card.detail) else ""
 internal data class AiCapabilityCard(val title:String,val model:String,val destination:String,val state:String,val detail:String,val healthy:Boolean?)

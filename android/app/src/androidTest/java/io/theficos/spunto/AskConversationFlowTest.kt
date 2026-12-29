@@ -62,7 +62,7 @@ class AskConversationFlowTest {
 
     @Test fun stoppingReturnsTheQuestionAndTheConversationContinues() {
         val finish = CountDownLatch(1)
-        FakeReplica(manifest, conversation { if (it == "Slow?") check(finish.await(30, TimeUnit.SECONDS)); "Answer to $it" }).use { replica ->
+        FakeReplica(manifest, answer = conversation { if (it == "Slow?") check(finish.await(30, TimeUnit.SECONDS)); "Answer to $it" }).use { replica ->
             compose.setContent { SpuntoTheme("carta", "light") { AskConversation(replica.model, {}, fullPage = true) } }
             compose.waitUntil(15_000) { replica.model.online.value }
             ask("First?")
@@ -96,7 +96,7 @@ class AskConversationFlowTest {
     @Test fun failureScrollsIntoViewAndAnUnseenSaveStillFinishes() {
         val long = (1..60).joinToString("\n\n") { "Synthetic paragraph $it" }
         val saving = CountDownLatch(1)
-        FakeReplica(manifest, conversation({ check(saving.await(30, TimeUnit.SECONDS)) }) { if (it == "Broken?") null else "$it $long" }).use { replica ->
+        FakeReplica(manifest, answer = conversation({ check(saving.await(30, TimeUnit.SECONDS)) }) { if (it == "Broken?") null else "$it $long" }).use { replica ->
             compose.setContent { SpuntoTheme("carta", "light") { AskConversation(replica.model, {}, fullPage = true) } }
             compose.waitUntil(15_000) { replica.model.online.value }
             val list = compose.onNode(hasScrollToIndexAction())

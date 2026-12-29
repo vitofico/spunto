@@ -22,6 +22,11 @@
     <string name="settings_sync_activity">Attività di sincronizzazione</string>
     <string name="settings_recent_sync_attempts_for_troubleshooting">Tentativi recenti di sincronizzazione, per risolvere problemi</string>
     <string name="settings_no_sync_activity_yet">Nessuna attività di sincronizzazione.</string>
+    <string name="settings_sync_attempt_complete">Completata</string>
+    <string name="settings_sync_attempt_unreachable">Connessione non riuscita</string>
+    <string name="settings_sync_attempt_sign_in">Accesso scaduto</string>
+    <string name="settings_sync_attempt_changed">La libreria sul server è cambiata. Sincronizza di nuovo.</string>
+    <string name="settings_sync_attempt_failed">Non completata</string>
     <string name="settings_spunto_sync_log">Registro di sincronizzazione Spunto</string>
     <string name="settings_copy_diagnostic_log">Copia registro diagnostico</string>
     <string name="settings_privacy">Privacy</string>

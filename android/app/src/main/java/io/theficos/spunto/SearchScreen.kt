@@ -19,8 +19,10 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.theficos.spunto.core.design.*
@@ -47,12 +49,18 @@ import java.time.format.FormatStyle
  var temporary by rememberSaveable { mutableStateOf(false) }
  var query by rememberSaveable(stateSaver=androidx.compose.runtime.saveable.Saver<String,String>(
   save={ if(temporary || !rememberSearches) "" else it },restore={it}
- )) { mutableStateOf("") }; var meaning by remember { mutableStateOf<Set<String>>(emptySet()) }
+ )) { mutableStateOf("") }
+ var field by remember {mutableStateOf(TextFieldValue(query,TextRange(query.length)))}
+ /** Sets the query from outside the keyboard; typing goes on at its end. */
+ fun fill(text:String) {query=text;field=TextFieldValue(text,TextRange(text.length))}
+ var meaning by remember { mutableStateOf<Set<String>>(emptySet()) }
  // The last results come back at once on return from a note, so the list keeps its place (AN-07).
  var shown by rememberSaveable { mutableStateOf(listOf<String>()) }
  var results by remember { mutableStateOf(emptyList<Note>()) }
  val restored by remember(shown) {model.repository.observeAll(shown)}.collectAsState(emptyList())
- var searched by remember {mutableStateOf(false)}
+ // The query the results belong to, so a query just typed is not called empty before it was looked up.
+ var searchedQuery by remember {mutableStateOf<String?>(null)}
+ val searched=searchedQuery!=null
  var includeArchived by rememberSaveable {mutableStateOf(false)}
  var hasMore by remember {mutableStateOf(false)};var loadingPage by remember {mutableStateOf(false)};var moreRequests by remember {mutableIntStateOf(0)}
  // L1: labels used most in the last 30 days first, then by overall use; S2: the last searches on this phone.
@@ -104,14 +112,17 @@ import java.time.format.FormatStyle
  LaunchedEffect(query,from,to,includeArchived,auth,online) {
   model.repository.dao.searchChanges().collectLatest {
    val range=runCatching {CreatedRange.parse(from,to,ZoneOffset.UTC)}.getOrNull()
-   results=if(range==null) emptyList() else model.repository.search(query,range.fromInclusive,range.beforeExclusive)
+   val text=query
+   results=if(range==null) emptyList() else model.repository.search(text,range.fromInclusive,range.beforeExclusive)
     .filter {includeArchived || !it.archived}
-   searched=true
+   searchedQuery=text
    val localMatches=results
    meaning=emptySet();hasMore=false;loadingPage=false
    val config=auth
    if(online && config!=null && range!=null && query.isNotBlank() && queryLength<=500) {
     var requested=moreRequests
+    // The server still has to answer, so an empty list on this phone is not the result yet.
+    loadingPage=true
     kotlinx.coroutines.delay(150)
     searchServerPages(request={cursor ->
      loadingPage=true
@@ -129,8 +140,8 @@ import java.time.format.FormatStyle
  }
  val terms=remember(query) { searchTerms(query) }
  Column(Modifier.fillMaxSize()) {
-  OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=SpuntoSpacing.s20).focusRequester(focus),placeholder={Text(context.getString(R.string.core_search_notes))},singleLine=true,isError=queryLength>500 && auth!=null,
-   trailingIcon={ if(query.isNotEmpty()) IconButton(onClick={query="";focus.requestFocus()},modifier=Modifier.semantics { contentDescription=context.getString(R.string.core_clear_search) }) { Text("×",style=MaterialTheme.typography.titleMedium) } },
+  OutlinedTextField(field,{field=it;query=it.text},Modifier.fillMaxWidth().padding(horizontal=SpuntoSpacing.s20).focusRequester(focus),placeholder={Text(context.getString(R.string.core_search_notes))},singleLine=true,isError=queryLength>500 && auth!=null,
+   trailingIcon={ if(query.isNotEmpty()) IconButton(onClick={fill("");focus.requestFocus()},modifier=Modifier.semantics { contentDescription=context.getString(R.string.core_clear_search) }) { Text("×",style=MaterialTheme.typography.titleMedium) } },
    keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={ saveSearch(query);focusManager.clearFocus() }))
   if(queryLength>=450 && auth!=null) Text(
    if(queryLength>500) context.getString(R.string.library_long) else "$queryLength / 500",
@@ -168,7 +179,7 @@ import java.time.format.FormatStyle
     }
     items(filtered,key={"named:"+it.name}) {entry ->
      Row(verticalAlignment=Alignment.CenterVertically) {
-      Column(Modifier.weight(1f).clickable(role=Role.Button) {applyDates(entry.from,entry.to);includeArchived=entry.includeArchived;query=entry.query}.padding(vertical=SpuntoSpacing.s8)) {
+      Column(Modifier.weight(1f).clickable(role=Role.Button) {applyDates(entry.from,entry.to);includeArchived=entry.includeArchived;fill(entry.query)}.padding(vertical=SpuntoSpacing.s8)) {
        Text(entry.name,maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.titleSmall)
        Text(entry.query,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall)
        val constraints=listOfNotNull(
@@ -194,18 +205,18 @@ import java.time.format.FormatStyle
       TextButton(onClick={ recent=emptyList();preferences.edit().remove("recent-searches").apply() },modifier=Modifier.heightIn(min=48.dp).semantics { contentDescription=context.getString(R.string.core_clear_recent) }) { Text(context.getString(R.string.core_clear)) }
      }
     }
-    items(recent,key={ "recent:$it" }) { text -> Text(text,Modifier.fillMaxWidth().heightIn(min=48.dp).clickable(onClickLabel=context.getString(R.string.core_search_again)) { query=text;saveSearch(text) }.wrapContentHeight(Alignment.CenterVertically),style=MaterialTheme.typography.bodyLarge,maxLines=1,overflow=TextOverflow.Ellipsis) }
+    items(recent,key={ "recent:$it" }) { text -> Text(text,Modifier.fillMaxWidth().heightIn(min=48.dp).clickable(onClickLabel=context.getString(R.string.core_search_again)) { fill(text);saveSearch(text) }.wrapContentHeight(Alignment.CenterVertically),style=MaterialTheme.typography.bodyLarge,maxLines=1,overflow=TextOverflow.Ellipsis) }
    }
    if(query.isEmpty() && labels.isNotEmpty()) item(key="labels") {
     // Before typing: the labels in most use, as shortcuts (L1).
     Column(Modifier.padding(vertical=SpuntoSpacing.s8),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s4)) {
      Text(context.getString(R.string.core_labels).uppercase(),Modifier.semantics { heading();contentDescription=context.getString(R.string.core_labels) },style=SpuntoType.overline,color=SpuntoColors.ink3)
-     FlowRow(horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) { labels.forEach { label -> SuggestionChip(onClick={query="#${label.path} "},label={ Text("#${label.path}") },modifier=Modifier.heightIn(min=48.dp)) } }
+     FlowRow(horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) { labels.forEach { label -> SuggestionChip(onClick={fill("#${label.path} ")},label={ Text("#${label.path}") },modifier=Modifier.heightIn(min=48.dp)) } }
     }
    }
    items(if(searched) results else restored,key={ it.id }) { note -> SearchResult(note,terms,note.id in meaning) { saveSearch(query);onNote(note.id) } }
    if(hasMore || loadingPage) item(key="more") {TextButton(onClick={moreRequests++},enabled=!loadingPage,modifier=Modifier.heightIn(min=48.dp)) {Text(context.getString(if(loadingPage) R.string.core_loading else R.string.core_show_more))}}
-   if(query.isNotBlank() && searched && !loadingPage && results.isEmpty()) item(key="none") {
+   if(query.isNotBlank() && searchedQuery==query && !loadingPage && results.isEmpty()) item(key="none") {
     Column(Modifier.padding(vertical=SpuntoSpacing.s12),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s4)) {
      Text(context.getString(R.string.core_search_empty,query.trim()),Modifier.semantics {liveRegion=LiveRegionMode.Polite},style=MaterialTheme.typography.bodyLarge)
      Text(context.getString(R.string.core_search_hint),style=MaterialTheme.typography.bodySmall,color=SpuntoColors.ink3)
@@ -229,7 +240,7 @@ import java.time.format.FormatStyle
    .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale))
  }
  Column(Modifier.fillMaxWidth().clickable(role=Role.Button,onClickLabel=context.getString(R.string.core_open)) { onOpen() }.padding(vertical=SpuntoSpacing.s12),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s4)) {
-  Text(marked(context.imageLabel(note.title).ifBlank { context.getString(R.string.core_untitled) },terms,mark),style=SpuntoType.reading,maxLines=2,overflow=TextOverflow.Ellipsis)
+  Text(marked(context.displayTitle(note),terms,mark),style=SpuntoType.reading,maxLines=2,overflow=TextOverflow.Ellipsis)
   snippet?.let { Text(marked(context.imageLabel(it),terms,mark),style=SpuntoType.readingSmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=3,overflow=TextOverflow.Ellipsis) }
   Text(listOfNotNull(date,noteLabels.ifEmpty {null},context.getString(R.string.core_archived).takeIf {note.archived},context.getString(R.string.core_similar_meaning).takeIf {similar}).joinToString(" · "),
    style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)

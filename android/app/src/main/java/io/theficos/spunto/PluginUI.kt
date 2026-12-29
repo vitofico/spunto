@@ -455,7 +455,7 @@ private fun proposalKind(resources:Resources,action:String)=when(action) { "add_
  if(!loaded.second) return
  val note=loaded.first?.takeUnless {it.trashed}
  if(note==null) Text(resources.getString(R.string.settings_note_unavailable),style=MaterialTheme.typography.bodySmall)
- else ResultNoteLink(note.title.ifBlank {note.body.lineSequence().firstOrNull().orEmpty().take(100).ifBlank {resources.getString(R.string.settings_open_note)}},reason) {onNote(id)}
+ else ResultNoteLink(LocalContext.current.imageLabel(note.title).ifBlank {note.body.lineSequence().firstOrNull().orEmpty().take(100).ifBlank {resources.getString(R.string.settings_open_note)}},reason) {onNote(id)}
 }
 
 internal fun withoutRepeatedResultHeading(component:JsonObject,header:String):JsonObject {
@@ -841,7 +841,7 @@ internal fun commandReviewMatches(result:JsonObject,proposal:JsonObject?,note:No
   else if(loadingLink) Text(resources.getString(R.string.core_loading),modifier=Modifier.semantics {liveRegion=LiveRegionMode.Polite})
   else linkPreview?.let { target ->
    Text(resources.getString(R.string.settings_destination),style=MaterialTheme.typography.labelLarge)
-   Text(target.title.ifBlank {resources.getString(R.string.core_untitled)},style=MaterialTheme.typography.titleMedium)
+   Text(LocalContext.current.displayTitle(target),style=MaterialTheme.typography.titleMedium)
    searchSnippet(target.body,emptyList())?.let { Text(it,style=MaterialTheme.typography.bodySmall) }
   }
   if(labelRename) when {

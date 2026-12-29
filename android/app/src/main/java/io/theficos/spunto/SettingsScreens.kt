@@ -102,8 +102,11 @@ import kotlinx.serialization.json.*
    SettingsRow(resources.getString(R.string.settings_sync_activity),resources.getString(R.string.settings_recent_sync_attempts_for_troubleshooting),onClick={activity=!activity},expanded=activity)
    if(activity) Column(Modifier.padding(horizontal=SpuntoSpacing.s20),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
     if(logs.isEmpty()) Text(resources.getString(R.string.settings_no_sync_activity_yet),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-    logs.take(20).forEach {log -> Text("${noteTime(log.at,locale)} · ${log.outcome.replace('_',' ')}${log.reason?.takeIf {it.isNotBlank()}?.let {" · ${it.replace('_',' ')}"}.orEmpty()}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
-    if(logs.isNotEmpty()) TextButton(onClick={context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(resources.getString(R.string.settings_spunto_sync_log),logs.joinToString("\n") {"${noteTime(it.at,locale)} ${it.outcome} ${it.reason.orEmpty()}"}))},modifier=Modifier.heightIn(min=48.dp)) {Text(resources.getString(R.string.settings_copy_diagnostic_log))}
+    logs.take(20).forEach {log -> Text("${noteTime(log.at,locale)} · ${syncAttempt(resources,log.outcome,log.reason)}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+    if(logs.isNotEmpty()) TextButton(onClick={
+     context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(resources.getString(R.string.settings_spunto_sync_log),logs.joinToString("\n") {"${noteTime(it.at,locale)} ${it.outcome} ${it.reason.orEmpty()}"}))
+     feedback.show(resources.getString(R.string.uxsettings_copied))
+    },modifier=Modifier.heightIn(min=48.dp)) {Text(resources.getString(R.string.settings_copy_diagnostic_log))}
    }
   }
   if(auth!=null) item {AiSettingsSection(ai,online,model::pluginWeb)}

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +38,9 @@ internal data class ReadingOptions(val mode:Boolean=false,val large:Boolean=fals
    fontSize=base.fontSize*scale,lineHeight=base.lineHeight*scale*line))
  }
 }
+
+internal val ReadingOptionsSaver=listSaver<ReadingOptions,Boolean>(
+ save={listOf(it.mode,it.large,it.space,it.sans)},restore={(mode,large,space,sans) ->ReadingOptions(mode,large,space,sans)})
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun ReadingTools(note:Note,writable:Boolean,options:ReadingOptions,words:Int,onChange:(ReadingOptions)->Unit,onHistory:()->Unit) {

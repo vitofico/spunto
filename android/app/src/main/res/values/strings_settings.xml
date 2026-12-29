@@ -22,6 +22,11 @@
     <string name="settings_sync_activity">Sync activity</string>
     <string name="settings_recent_sync_attempts_for_troubleshooting">Recent sync attempts, for troubleshooting</string>
     <string name="settings_no_sync_activity_yet">No sync activity yet.</string>
+    <string name="settings_sync_attempt_complete">Completed</string>
+    <string name="settings_sync_attempt_unreachable">The connection failed</string>
+    <string name="settings_sync_attempt_sign_in">Sign-in expired</string>
+    <string name="settings_sync_attempt_changed">The library on the server changed. Sync again.</string>
+    <string name="settings_sync_attempt_failed">Didn\'t finish</string>
     <string name="settings_spunto_sync_log">Spunto sync log</string>
     <string name="settings_copy_diagnostic_log">Copy diagnostic log</string>
     <string name="settings_privacy">Privacy</string>

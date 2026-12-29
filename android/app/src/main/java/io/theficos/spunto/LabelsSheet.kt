@@ -89,7 +89,7 @@ internal fun LazyListScope.labelTreeItems(rows:List<LabelTreeRow>,onLabel:(Strin
     SheetRow(context.getString(R.string.settings_bundled_title_23),snapshot.route==DecisionManagerRoute,glyph=R.drawable.ic_checklist,onClick=onDecisions)
    }
    if(onCollections!=null) item(key=CollectionsRoute) {
-    SheetRow(context.getString(R.string.collections_title),false,glyph=R.drawable.ic_archive,onClick=onCollections)
+    SheetRow(context.getString(R.string.collections_title),false,glyph=R.drawable.ic_collections,onClick=onCollections)
    }
    if(onLibraryStats!=null) item(key="library-stats") {
     SheetRow(context.getString(R.string.settings_plugin_library_stats_name),false,glyph=R.drawable.ic_stats,onClick=onLibraryStats)

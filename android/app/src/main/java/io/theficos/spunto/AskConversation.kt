@@ -311,7 +311,7 @@ private fun askPassage(data:JsonObject,id:String):String = outputComponents(data
    val current=note?.takeUnless {it.privateNote || it.archived || it.trashed || it.machine}
    if(current==null) Text(resources.getString(R.string.settings_this_note_is_no_longer_available))
    else {
-    Text(current.title.ifBlank {resources.getString(R.string.core_untitled)},style=MaterialTheme.typography.titleLarge)
+    Text(LocalContext.current.displayTitle(current),style=MaterialTheme.typography.titleLarge)
     if(passage.isNotBlank()) Surface(color=MaterialTheme.colorScheme.surfaceVariant,shape=RoundedCornerShape(8.dp)) {
      Text(passage,Modifier.padding(SpuntoSpacing.s12),style=MaterialTheme.typography.bodyMedium)
     }
@@ -322,9 +322,9 @@ private fun askPassage(data:JsonObject,id:String):String = outputComponents(data
 }
 
 @Composable private fun AskSource(model:SpuntoViewModel,id:String,number:Int?,onNote:(String)->Unit) {
- val resources=LocalContext.current.resources
+ val context=LocalContext.current
  val note by remember(id) {model.repository.observe(id)}.collectAsState(null)
- TextButton(onClick={onNote(id)}) {Text((number?.let {"[$it] "} ?: "")+(note?.title?.takeIf {it.isNotBlank()} ?: resources.getString(R.string.settings_open_note)))}
+ TextButton(onClick={onNote(id)}) {Text((number?.let {"[$it] "} ?: "")+(note?.takeIf {it.title.isNotBlank()}?.let {context.displayTitle(it)} ?: context.getString(R.string.settings_open_note)))}
 }
 
 @Composable private fun AskTurnActions(model:SpuntoViewModel,result:JsonObject,write:AskWriteState?,save:AskSaveState,actionScope:CoroutineScope,onNote:(String)->Unit,current:()->Boolean) {

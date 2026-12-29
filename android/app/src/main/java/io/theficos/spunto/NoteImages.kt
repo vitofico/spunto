@@ -33,3 +33,6 @@ internal fun imageAltAt(body:String,offset:Int):String? {
 
 internal fun android.content.Context.imageLabel(text:String):String =
  io.theficos.spunto.core.design.displayImageMarkers(text,getString(io.theficos.spunto.core.design.R.string.design_image_label))
+/** A note's title as people read it: a queued image by its label, an empty note by its placeholder. */
+internal fun android.content.Context.displayTitle(note:io.theficos.spunto.core.model.Note):String =
+ imageLabel(note.title).ifBlank {getString(R.string.core_untitled)}

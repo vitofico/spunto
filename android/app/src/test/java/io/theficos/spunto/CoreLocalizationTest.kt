@@ -41,6 +41,14 @@ class CoreLocalizationTest {
   assertTrue(entryTime(context,then,context.getString(R.string.core_pinned),today,ZoneOffset.UTC).contains("2025"))
   assertEquals("00:00",entryTime(context,then,"Yesterday",today,ZoneOffset.UTC))
  }
+ @Test fun noteDatesNameTheYearOnlyWhenItIsNotThisOne() {
+  val today=LocalDate.of(2026,3,20)
+  fun at(year:Int)=LocalDate.of(year,3,4).atTime(9,5).toInstant(ZoneOffset.UTC).toEpochMilli()
+  assertEquals("4 Mar · 09:05",noteTime(at(2026),Locale.UK,today,ZoneOffset.UTC))
+  assertEquals("4 Mar 2023 · 09:05",noteTime(at(2023),Locale.UK,today,ZoneOffset.UTC))
+  assertEquals("Wednesday 4 March · 09:05",noteDay(at(2026),Locale.UK,today,ZoneOffset.UTC))
+  assertEquals("Saturday 4 March 2023 · 09:05",noteDay(at(2023),Locale.UK,today,ZoneOffset.UTC))
+ }
  @Test fun quantitiesAndFormattedAccessibilityKeepCountsAndSavedContent() {
   val context=context("es")
   assertEquals("1 imagen para adjuntar",context.resources.getQuantityString(R.plurals.core_images_to_attach,1,1))

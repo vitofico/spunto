@@ -22,6 +22,11 @@
     <string name="settings_sync_activity">Synchronisierungsverlauf</string>
     <string name="settings_recent_sync_attempts_for_troubleshooting">Letzte Synchronisierungsversuche zur Fehlerbehebung</string>
     <string name="settings_no_sync_activity_yet">Noch kein Synchronisierungsverlauf.</string>
+    <string name="settings_sync_attempt_complete">Abgeschlossen</string>
+    <string name="settings_sync_attempt_unreachable">Die Verbindung ist fehlgeschlagen</string>
+    <string name="settings_sync_attempt_sign_in">Anmeldung abgelaufen</string>
+    <string name="settings_sync_attempt_changed">Die Bibliothek auf dem Server hat sich geändert. Bitte erneut synchronisieren.</string>
+    <string name="settings_sync_attempt_failed">Nicht abgeschlossen</string>
     <string name="settings_spunto_sync_log">Spunto-Synchronisierungsprotokoll</string>
     <string name="settings_copy_diagnostic_log">Diagnoseprotokoll kopieren</string>
     <string name="settings_privacy">Datenschutz</string>

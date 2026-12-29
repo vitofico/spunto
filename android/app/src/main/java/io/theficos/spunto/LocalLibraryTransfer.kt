@@ -1,5 +1,8 @@
 package io.theficos.spunto
 
+import android.content.ContentResolver
+import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -8,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -21,6 +25,13 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import java.io.File
 
+private const val PreparedPrefix="spunto-library-"
+
+/** A picked document that never received the whole library must not pass for a backup. One with earlier content stays if nothing was written. */
+private fun discardDocument(resolver:ContentResolver,uri:Uri,started:Boolean) {
+ runCatching {if(started || resolver.openFileDescriptor(uri,"r")?.use {it.statSize}==0L) DocumentsContract.deleteDocument(resolver,uri)}
+}
+
 @Composable internal fun LocalLibraryTransfer(model:SpuntoViewModel) {
  val context=LocalContext.current
  val scope=rememberCoroutineScope()
@@ -30,29 +41,41 @@ import java.io.File
  var consent by remember {mutableStateOf(false)}
  var busy by remember {mutableStateOf(false)}
  var status by remember {mutableStateOf("")}
- var prepared by remember {mutableStateOf<File?>(null)}
+ // Saved, because Android may recreate this screen behind the "Save as" picker.
+ var prepared by rememberSaveable {mutableStateOf<String?>(null)}
  var staged by remember {mutableStateOf<StagedLocalLibrary?>(null)}
  var job by remember {mutableStateOf<Job?>(null)}
  fun allowed()=model.auth.value==null && model.container.appLock.state.value.unlocked
  fun failed() {status=context.getString(R.string.local_library_failed)}
- DisposableEffect(model) {onDispose {prepared?.delete();staged?.close()}}
+ DisposableEffect(model) {onDispose {staged?.close()}}
+ val awaited=remember {prepared}
+ LaunchedEffect(Unit) {withContext(Dispatchers.IO) {
+  context.cacheDir.listFiles {file ->file.name.startsWith(PreparedPrefix) && file.path!=awaited}.orEmpty().forEach(File::delete)
+ }}
  BackHandler(busy) {job?.cancel()}
  val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) {uri ->
-  val file=prepared
-  if(uri==null || file==null || model.auth.value!=null) {file?.delete();prepared=null}
+  val file=prepared?.let(::File)
+  if(uri==null) {file?.delete();prepared=null}
   else job=scope.launch {
    busy=true
+   var started=false;var complete=false
    try {
+    checkNotNull(file)
     model.container.appLock.state.first {it.unlocked}
     check(model.container.auth.config.first()==null)
-    withContext(Dispatchers.IO) {check(allowed());context.contentResolver.openOutputStream(uri,"wt")?.use {output ->file.inputStream().use {input ->
+    withContext(Dispatchers.IO) {check(allowed());file.inputStream().use {input ->context.contentResolver.openOutputStream(uri,"wt")?.use {output ->
+     started=true
      val buffer=ByteArray(32768)
      while(true) {currentCoroutineContext().ensureActive();check(allowed());val count=input.read(buffer);if(count<0) break;output.write(buffer,0,count)}
-    }} ?: error("destination_unavailable")}
+    } ?: error("destination_unavailable")}}
+    complete=true
     status=context.getString(R.string.local_library_done)
    } catch(cancelled:CancellationException) {throw cancelled}
    catch(_:Exception) {failed()}
-   finally {file.delete();prepared=null;busy=false}
+   finally {
+    if(!complete) withContext(NonCancellable+Dispatchers.IO) {discardDocument(context.contentResolver,uri,started)}
+    file?.delete();prepared=null;busy=false
+   }
   }
  }
  val import=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {uri ->
@@ -84,10 +107,10 @@ import java.io.File
   consent=false
   job=scope.launch {
    busy=true;status=""
-   val file=File.createTempFile("spunto-library-",".zip",context.cacheDir)
+   val file=File.createTempFile(PreparedPrefix,".zip",context.cacheDir)
    try {
     withContext(Dispatchers.IO) {check(allowed());check(model.container.auth.config.first()==null);file.outputStream().use {archive.export(it)}}
-    if(allowed()) {prepared=file;export.launch("spunto-phone-library.zip")} else file.delete()
+    if(allowed()) {prepared=file.path;export.launch("spunto-phone-library.zip")} else file.delete()
    } catch(cancelled:CancellationException) {file.delete();throw cancelled}
    catch(_:Exception) {file.delete();failed()}
    finally {busy=false}

@@ -7,6 +7,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -38,24 +39,23 @@ internal fun DecisionManager(model: SpuntoViewModel, noteId: String?, onDetail: 
     val plugin = manifest.objects("plugins").firstOrNull { it.string("id") == DecisionJournalId }
     val upgraded = decisionVersionAtLeast(plugin, 1)
     val route = DecisionViewRoute
-    if (!online && noteId == null) {
+    var result by remember(auth, epoch, noteId) { mutableStateOf<JsonObject?>(null) }
+    // Typed words outlive a dropped connection and a recreated screen.
+    val phrase = rememberSaveable(noteId) { mutableStateOf("") }
+    // Without a connection there is no list to load; one that was loaded stays in place.
+    if (!online && noteId == null && result == null) {
         FilteredTimeline(model, route, onNote = onNote)
         return
     }
     if (!owner || plugin == null) {
-        Text(stringResource(R.string.decision_manager_unavailable))
-        return
-    }
-    if (!online) {
-        Text(stringResource(R.string.settings_changes_need_a_connection))
+        Text(stringResource(R.string.decision_manager_unavailable), Modifier.padding(SpuntoSpacing.s16))
         return
     }
     val scope = rememberCoroutineScope()
-    var result by remember(auth, epoch, noteId) { mutableStateOf<JsonObject?>(null) }
-    var search by remember { mutableStateOf("") }
-    var query by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf("") }
-    var due by remember { mutableStateOf(false) }
+    var search by rememberSaveable { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
+    var status by rememberSaveable { mutableStateOf("") }
+    var due by rememberSaveable { mutableStateOf(false) }
     var pages by remember(auth,epoch,noteId) { mutableStateOf(emptyList<String>()) }
     var outcomePages by remember(auth,epoch,noteId) { mutableStateOf(emptyList<String>()) }
     val cursor = pages.lastOrNull().orEmpty()
@@ -65,7 +65,7 @@ internal fun DecisionManager(model: SpuntoViewModel, noteId: String?, onDetail: 
     var running by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var trash by remember { mutableStateOf(false) }
-    var draft by remember { mutableStateOf(false) }
+    var draft by rememberSaveable { mutableStateOf(false) }
     val args = buildJsonObject {
         noteId?.let { put("note_id", it) }
         if (upgraded) {
@@ -77,8 +77,9 @@ internal fun DecisionManager(model: SpuntoViewModel, noteId: String?, onDetail: 
         if (cursor.isNotEmpty()) put("cursor", cursor)
         if (outcomeCursor.isNotEmpty()) put("outcome_cursor", outcomeCursor)
     }
-    LaunchedEffect(auth, epoch, args, refresh) {
-        result = null
+    LaunchedEffect(auth, epoch, args, refresh) { result = null }
+    LaunchedEffect(auth, epoch, args, refresh, online) {
+        if (!online || result != null) return@LaunchedEffect
         error = ""
         running = true
         val request = runCommand(
@@ -90,13 +91,14 @@ internal fun DecisionManager(model: SpuntoViewModel, noteId: String?, onDetail: 
     val components = result?.let(::decisionOutput).orEmpty()
     val original by remember(noteId) { model.repository.observe(noteId.orEmpty()) }.collectAsState(null)
     val assist = manifest.objects("plugins").any { it.string("id") == "note-assist" && it.bool("enabled", true) }
-    val resources = LocalContext.current.resources
+    val context = LocalContext.current
+    val resources = context.resources
     fun openDetailAction(command: String, args: JsonObject) {
         running = true
         runCommand(model, DecisionJournalId, command, args, { detailDialog = it }, { running = false },
             scope = scope, onError = { error = it }, requireOwner = true)
     }
-    fun runSearch() { query = search.trim(); pages = emptyList() }
+    fun runSearch() { if (!online) return; query = search.trim(); pages = emptyList() }
     val focus = LocalFocusManager.current
     val details = noteId != null && components.any { it.string("type") == "notes" }
     Column(
@@ -104,20 +106,21 @@ internal fun DecisionManager(model: SpuntoViewModel, noteId: String?, onDetail: 
             .verticalScroll(rememberScrollState()).padding(SpuntoSpacing.s16),
         verticalArrangement = Arrangement.spacedBy(SpuntoSpacing.s8),
     ) {
+        if (!online) Text(stringResource(R.string.settings_changes_need_a_connection), style = MaterialTheme.typography.bodyMedium)
         if (noteId == null) {
             if (upgraded) {
                 Text(stringResource(R.string.decision_assisted_draft),Modifier.semantics { heading() },style=MaterialTheme.typography.titleMedium)
-                DecisionDraftFlow(model, null, onNote, onCreated = onDetail) { refresh++ }
+                DecisionDraftFlow(model, null, onNote, onCreated = onDetail, typed = phrase) { phrase.value = ""; refresh++ }
                 HorizontalDivider()
                 Text(stringResource(R.string.thinking_filters),Modifier.semantics { heading() },style=MaterialTheme.typography.titleMedium)
                 OutlinedTextField(search, { search = it.take(200) }, label = { Text(stringResource(R.string.decision_search)) }, singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { runSearch(); focus.clearFocus() }))
-                TextButton(onClick = ::runSearch) { Text(stringResource(R.string.core_search)) }
-                DecisionStatusFilter(status) { status = it; pages = emptyList() }
-                CheckboxRow(R.string.decision_only_due, due) { due = it; pages = emptyList() }
+                TextButton(enabled = online, onClick = ::runSearch) { Text(stringResource(R.string.core_search)) }
+                DecisionStatusFilter(status, online) { status = it; pages = emptyList() }
+                CheckboxRow(R.string.decision_only_due, due, online) { due = it; pages = emptyList() }
                 if (search.isNotEmpty() || query.isNotEmpty() || due || status.isNotEmpty()) {
-                    TextButton(onClick={ search="";query="";due=false;status="";pages=emptyList() }) {
+                    TextButton(enabled=online, onClick={ search="";query="";due=false;status="";pages=emptyList() }) {
                         Text(stringResource(R.string.thinking_reset))
                     }
                 }
@@ -129,15 +132,17 @@ internal fun DecisionManager(model: SpuntoViewModel, noteId: String?, onDetail: 
         if (running) Text(stringResource(R.string.decision_opening))
         if (error.isNotEmpty()) {
             Text(error, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
-            TextButton(onClick = { refresh++ }) { Text(stringResource(R.string.decision_refresh)) }
+            TextButton(enabled = online, onClick = { refresh++ }) { Text(stringResource(R.string.decision_refresh)) }
         }
         val response = result
-        if (noteId != null && response != null) {
+        // The decision note itself is on this phone, so it reads without the server.
+        val offline = !online && response == null
+        if (noteId != null && (response != null || offline)) {
             val current = original
             val statusText = components.firstOrNull { it.string("type") == "text" }?.string("text").orEmpty()
-            if (current != null && !current.trashed && details) {
-                Text(current.title.ifBlank { stringResource(R.string.core_untitled) }, style = MaterialTheme.typography.headlineSmall)
-                Text(localizedJournalLabel(resources, statusText), style = MaterialTheme.typography.bodyMedium)
+            if (current != null && !current.trashed && (details || offline)) {
+                Text(context.displayTitle(current), style = MaterialTheme.typography.headlineSmall)
+                if (statusText.isNotEmpty()) Text(localizedJournalLabel(resources, statusText), style = MaterialTheme.typography.bodyMedium)
                 val body = current.body.takeUnless { it.startsWith("# ") } ?: current.body.substringAfter('\n', "").trimStart()
                 Markdown(body, onLink = { if (it.startsWith("/n/")) onNote(it.removePrefix("/n/")) })
                 val outputs by model.outputs.collectAsState()
@@ -145,42 +150,42 @@ internal fun DecisionManager(model: SpuntoViewModel, noteId: String?, onDetail: 
                 val reviewArgs = buildJsonObject { put("note_id", noteId) }
                 if (upgraded && assist) {
                     Button(onClick = { draft = true }) { Text(stringResource(R.string.decision_what_happened)) }
-                    TextButton(enabled = !running, onClick = { openDetailAction("review-decision", reviewArgs) }) {
+                    TextButton(enabled = !running && online, onClick = { openDetailAction("review-decision", reviewArgs) }) {
                         Text(stringResource(R.string.decision_manual_outcome))
                     }
                 } else {
-                    Button(enabled = !running, onClick = { openDetailAction("review-decision", reviewArgs) }) {
+                    Button(enabled = !running && online, onClick = { openDetailAction("review-decision", reviewArgs) }) {
                         Text(stringResource(R.string.decision_record_outcome))
                     }
                 }
-                Text(stringResource(R.string.decision_outcomes), style = MaterialTheme.typography.titleMedium)
+                if (!offline) Text(stringResource(R.string.decision_outcomes), style = MaterialTheme.typography.titleMedium)
                 val outcomes = components.getOrNull(2)?.objects("items").orEmpty()
-                if (outcomes.isEmpty()) Text(stringResource(R.string.decision_no_outcomes))
+                if (outcomes.isEmpty() && !offline) Text(stringResource(R.string.decision_no_outcomes))
                 outcomes.forEach { outcome ->
                     DecisionManagerReference(model, outcome.string("id"), outcome.string("reason"), onNote)
                 }
                 if (outcomeCursor.isNotEmpty()) {
                     Text(stringResource(R.string.thinking_page,outcomePages.size+1))
-                    TextButton(onClick={outcomePages=emptyList()}) { Text(stringResource(R.string.decision_first_page)) }
-                    if(outcomePages.size>1) TextButton(onClick={outcomePages=outcomePages.dropLast(1)}) { Text(stringResource(R.string.thinking_previous)) }
+                    TextButton(enabled=online,onClick={outcomePages=emptyList()}) { Text(stringResource(R.string.decision_first_page)) }
+                    if(outcomePages.size>1) TextButton(enabled=online,onClick={outcomePages=outcomePages.dropLast(1)}) { Text(stringResource(R.string.thinking_previous)) }
                 }
                 val more = components.firstNotNullOfOrNull {
                     (it["args"] as? JsonObject)?.string("outcome_cursor")?.takeIf(String::isNotBlank)
                 }
-                more?.let { TextButton(onClick = { outcomePages = outcomePages + it }) { Text(stringResource(R.string.decision_more_outcomes)) } }
+                more?.let { TextButton(enabled = online, onClick = { outcomePages = outcomePages + it }) { Text(stringResource(R.string.decision_more_outcomes)) } }
                 TextButton(onClick = { onEdit(noteId) }) { Text(stringResource(R.string.decision_edit_original)) }
                 val watch = components.firstOrNull {
                     (it["args"] as? JsonObject)?.string("operation") == "watch"
                 }
                 watch?.let { action ->
                     val args = action["args"] as? JsonObject ?: return@let
-                    TextButton(enabled = !running, onClick = { openDetailAction("journal", args) }) {
+                    TextButton(enabled = !running && online, onClick = { openDetailAction("journal", args) }) {
                         Text(action.string("title"))
                     }
                 }
                 val schedule = components.mapNotNull { it["args"] as? JsonObject }.firstOrNull { it.string("operation") == "schedule" }
                 schedule?.let {
-                    TextButton(enabled = !running, onClick = { openDetailAction("journal", it) }) {
+                    TextButton(enabled = !running && online, onClick = { openDetailAction("journal", it) }) {
                         Text(stringResource(R.string.decision_review_settings))
                     }
                 }
@@ -206,9 +211,9 @@ internal fun DecisionManager(model: SpuntoViewModel, noteId: String?, onDetail: 
                     DecisionManagerReference(model, id, reference.string("reason"), onDetail)
                 }
             }
-            if (cursor.isNotEmpty()) TextButton(onClick = { pages = emptyList() }) { Text(stringResource(R.string.decision_first_page)) }
-            if (pages.size > 1) TextButton(onClick={pages=pages.dropLast(1)}) {Text(stringResource(R.string.thinking_previous))}
-            next?.let { TextButton(onClick = { pages = pages + it }) { Text(stringResource(R.string.decision_more_decisions)) } }
+            if (cursor.isNotEmpty()) TextButton(enabled = online, onClick = { pages = emptyList() }) { Text(stringResource(R.string.decision_first_page)) }
+            if (pages.size > 1) TextButton(enabled=online,onClick={pages=pages.dropLast(1)}) {Text(stringResource(R.string.thinking_previous))}
+            next?.let { TextButton(enabled = online, onClick = { pages = pages + it }) { Text(stringResource(R.string.decision_more_decisions)) } }
         }
     }
     detailDialog?.let { output ->
@@ -217,7 +222,7 @@ internal fun DecisionManager(model: SpuntoViewModel, noteId: String?, onDetail: 
     if (trash && noteId != null) {
         AlertDialog(onDismissRequest = { trash = false }, title = { Text(stringResource(R.string.decision_trash)) },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(original?.title.orEmpty().ifBlank { stringResource(R.string.core_untitled) }, style=MaterialTheme.typography.titleSmall)
+                Text(original?.let(context::displayTitle).orEmpty(), style=MaterialTheme.typography.titleSmall)
                 Text(stringResource(R.string.decision_trash_explanation))
             } },
             confirmButton = { TextButton(onClick = {
@@ -227,9 +232,8 @@ internal fun DecisionManager(model: SpuntoViewModel, noteId: String?, onDetail: 
             dismissButton = { TextButton(onClick = { trash = false }) { Text(stringResource(R.string.settings_cancel)) } })
     }
     if (draft && noteId != null) {
-        val phrase = remember { mutableStateOf("") }
         var discarding by remember { mutableStateOf(false) }
-        val leave: () -> Unit = { draft = false; refresh++ }
+        val leave: () -> Unit = { draft = false; phrase.value = ""; refresh++ }
         val close: () -> Unit = { if (phrase.value.isBlank()) leave() else discarding = true }
         AlertDialog(
             onDismissRequest = close,
@@ -251,12 +255,12 @@ private fun kotlinx.coroutines.CoroutineScope.launchWhenDecisionTrashed(model: S
     }
 
 @Composable
-private fun DecisionStatusFilter(value: String, onChange: (String) -> Unit) {
+private fun DecisionStatusFilter(value: String, enabled: Boolean, onChange: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val labels = mapOf("" to R.string.decision_all_status, "open" to R.string.decision_open,
         "reviewed" to R.string.decision_reviewed, "closed" to R.string.decision_closed)
     Box {
-        TextButton(onClick = { open = true }) { Text(stringResource(R.string.decision_filter_status, stringResource(labels.getValue(value)))) }
+        TextButton(enabled = enabled, onClick = { open = true }) { Text(stringResource(R.string.decision_filter_status, stringResource(labels.getValue(value)))) }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             labels.forEach { (status, label) ->
                 DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = { onChange(status); open = false })
@@ -270,7 +274,7 @@ private fun DecisionManagerReference(model: SpuntoViewModel, id: String, reason:
     val note by remember(model, id) { model.repository.observe(id) }.collectAsState(null)
     val current = note ?: return
     if (!current.trashed) ResultNoteLink(
-        current.title.ifBlank { stringResource(R.string.core_untitled) },
+        LocalContext.current.displayTitle(current),
         localizedJournalLabel(LocalContext.current.resources, reason),
     ) { onDetail(id) }
 }
@@ -358,6 +362,7 @@ private fun DecisionDraftFlow(model: SpuntoViewModel, noteId: String?, onNote: (
                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
                         throw cancelled
                     } catch (failure: Exception) {
+                        if (current() && failure is io.theficos.spunto.data.sync.ApiException && failure.status == 401) model.reauthenticate.value = true
                         if (current()) error = (failure as? io.theficos.spunto.data.sync.ApiException)
                             ?.let { pluginApiError(resources, it) } ?: resources.getString(R.string.settings_couldn_t_reach_the_server_check_your)
                     } finally { busy = false }

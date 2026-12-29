@@ -219,6 +219,7 @@ internal suspend fun searchPickerNotes(api:ApiClient,query:String,cursor:String?
 ) {
  val resources=LocalContext.current.resources
  val locale=LocalConfiguration.current.locales[0]
+ val context=LocalContext.current
  val dateFormat=remember(locale) {DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM).withLocale(locale)}
  val focus=LocalFocusManager.current
  var query by remember {mutableStateOf("")}
@@ -268,7 +269,7 @@ internal suspend fun searchPickerNotes(api:ApiClient,query:String,cursor:String?
    if(staged.isNotEmpty()) LazyRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
     if(staged.size>1) item {TextButton(enabled=enabled,onClick={staged=emptyList()}) {Text(stringResource(R.string.library_reset))}}
     items(staged,key={it.id}) {item ->
-     val title=item.title.ifBlank {stringResource(R.string.core_untitled)}
+     val title=context.displayTitle(item)
      InputChip(selected=true,enabled=enabled,onClick={staged=staged.filterNot {it.id==item.id}},
       modifier=Modifier.widthIn(max=192.dp).semantics {contentDescription=resources.getString(R.string.core_remove)+" · "+title},
       label={Text(title,maxLines=1,overflow=TextOverflow.Ellipsis)},trailingIcon={Text("×")})
@@ -294,8 +295,8 @@ internal suspend fun searchPickerNotes(api:ApiClient,query:String,cursor:String?
      if(multiActions==null) RadioButton(selected=chosen,onClick=null,enabled=enabled)
      else Checkbox(checked=chosen,onCheckedChange=null,enabled=enabled && (chosen || staged.size<maxSelection))
      Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s2)) {
-      Text(marked(note.title.ifBlank {stringResource(R.string.core_untitled)},terms,mark),style=MaterialTheme.typography.bodyLarge,maxLines=2,overflow=TextOverflow.Ellipsis)
-      searchSnippet(note.body,terms,title=note.title)?.let {Text(marked(it,terms,mark),style=MaterialTheme.typography.bodySmall,
+      Text(marked(context.displayTitle(note),terms,mark),style=MaterialTheme.typography.bodyLarge,maxLines=2,overflow=TextOverflow.Ellipsis)
+      searchSnippet(note.body,terms,title=note.title)?.let {Text(marked(context.imageLabel(it),terms,mark),style=MaterialTheme.typography.bodySmall,
        color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)}
       val tags=remember(note.body) {labels(note.body).map {"#${it.path}"}.distinct().take(3).joinToString(" ")}
       if(tags.isNotEmpty()) Text(tags,style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)

@@ -54,14 +54,14 @@ internal fun noteExcerpt(body:String):String = titleOf(body.lines().dropWhile(St
  (if(all) notes else notes.take(FIRST)).forEachIndexed {index,note ->
   if(index>0) HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
   Column(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable(role=Role.Button) {onNote(note.id)}.padding(vertical=SpuntoSpacing.s8),verticalArrangement=Arrangement.Center) {
-   Text(note.title.ifBlank {context.getString(R.string.core_untitled)},Modifier.fillMaxWidth(),style=MaterialTheme.typography.bodyMedium.copy(fontWeight=FontWeight.Medium),maxLines=2,overflow=TextOverflow.Ellipsis)
+   Text(context.displayTitle(note),Modifier.fillMaxWidth(),style=MaterialTheme.typography.bodyMedium.copy(fontWeight=FontWeight.Medium),maxLines=2,overflow=TextOverflow.Ellipsis)
    val metadata=buildList {
     add(Instant.ofEpochMilli(note.updatedAt).atZone(ZoneId.systemDefault()).format(day))
     if(note.privateNote) add(context.getString(R.string.core_private))
     if(note.archived) add(context.getString(R.string.core_archived))
    }
    Text(metadata.joinToString(" · "),style=MaterialTheme.typography.bodySmall,color=SpuntoColors.ink3)
-   noteExcerpt(note.body).takeIf(String::isNotBlank)?.let {Text(it,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)}
+   noteExcerpt(note.body).takeIf(String::isNotBlank)?.let {Text(context.imageLabel(it),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)}
   }
  }
  if(notes.size>FIRST) TextButton(onClick={all=!all},contentPadding=PaddingValues(0.dp),modifier=Modifier.heightIn(min=48.dp)) {Text(if(all) context.getString(R.string.core_show_less) else context.getString(R.string.core_show_all,notes.size),style=MaterialTheme.typography.bodySmall,color=SpuntoColors.ink3)}

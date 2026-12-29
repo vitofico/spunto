@@ -13,6 +13,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Editor } from "../src/components/core/Editor";
 import { ImageSettings, imageMarkdown } from "../src/features/ImageGeneration";
 import { api } from "../src/lib/api";
+import { ApiError } from "../src/lib/errors";
 import { invalidateRequests } from "../src/lib/identity";
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -515,4 +516,18 @@ it("asks before Escape drops an image that was made or is being made", async () 
   escape();
   await question();
   expect(request.mock.calls.at(-1)?.[1]?.signal?.aborted).toBe(false);
+});
+
+it.each([
+  [
+    new ApiError(413, "quota_exceeded", undefined, "Your storage is full."),
+    "Your storage is full.",
+  ],
+  [new Error("boom"), "Could not attach the image. Try again."],
+])("says why the image could not be attached: %s", async (error, message) => {
+  upload.mockRejectedValueOnce(error);
+  render(wrap(<Composer />));
+  await preview();
+  fireEvent.click(button("Insert image"));
+  expect((await screen.findByRole("alert")).textContent).toBe(message);
 });

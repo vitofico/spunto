@@ -1533,6 +1533,14 @@ it("reviews direct outgoing grants separately from space membership before revoc
         role: "viewer",
         expires_at: "2099-01-02T10:30:00Z",
       },
+      {
+        note_id: note.id,
+        title: "Shared plan",
+        user_id: "zoe",
+        username: "Zoé",
+        role: "viewer",
+        expires_at: null,
+      },
     ],
     next_cursor: null,
   });
@@ -1543,17 +1551,25 @@ it("reviews direct outgoing grants separately from space membership before revoc
     </IdentityHarness>,
     { wrapper: Wrapper },
   );
-  const row = (await screen.findByRole("link", { name: "Shared plan" }))
+  const row = (await screen.findAllByRole("link", { name: "Shared plan" }))[0]!
     .parentElement!;
   expect(row.textContent).toMatch(/ · Expires .*2099/);
   const filter = screen.getByRole("searchbox");
   fireEvent.change(filter, { target: { value: "nobody" } });
   expect(screen.getByText("No loaded grant matches this filter.")).toBeTruthy();
+  fireEvent.change(filter, { target: { value: "zoe" } });
+  expect(
+    screen
+      .getAllByRole("button")
+      .map((button) => button.getAttribute("aria-label")),
+  ).toEqual(["Remove access · Shared plan · Zoé"]);
   fireEvent.change(filter, { target: { value: "" } });
   expect(
     screen.getByText(/does not remove access through space membership/),
   ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Remove access" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Remove access · Shared plan · bob" }),
+  );
   expect(revoke).not.toHaveBeenCalled();
   const dialog = await screen.findByRole("dialog");
   expect(dialog.textContent).toContain(

@@ -771,6 +771,10 @@
     "slots.suggested_by_value1_value2": "Suggéré par {value1}{value2}",
     "slots.new": "nouveau",
     "slots.dismiss_value1": "Ignorer {value1}",
+    "slots.not_updated": {
+      "one": "{count} suggestion n’a pas pu être mise à jour.",
+      "other": "{count} suggestions n’ont pas pu être mises à jour."
+    },
     "slots.about_this_note": "À propos de cette note",
     "slots.archived": "Archivée",
     "slots.from_your_notes": "De vos notes ·",
@@ -1418,6 +1422,7 @@
     "aisettings.health_ok": "OK",
     "aisettings.health_unavailable": "Indisponible",
     "aisettings.check_finished": "Vérification terminée. Réponses : {ok}. Échecs : {failed}.",
+    "aisettings.refresh_failed": "Les extensions et l’index de recherche n’ont pas pu être actualisés. Vérifiez à nouveau les fournisseurs.",
     "aisettings.dimensions": {
       "one": "{count} dimension",
       "other": "{count} dimensions"

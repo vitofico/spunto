@@ -5,9 +5,12 @@ import { t, useLanguage } from "../lib/i18n";
 import { invalidateContentFor } from "../lib/query";
 import type { Component } from "../lib/types";
 import { Dialog } from "./Dialog";
-import { SuggestionPreview, suggestionTitle } from "./SuggestionPreview";
+import {
+  SuggestionPreview,
+  suggestionTitle,
+  type ReviewedSuggestion,
+} from "./SuggestionPreview";
 import { useSuggestionFeedback } from "./suggestionFeedback";
-import type { AcceptedEdit } from "./SelectiveEdits";
 import styles from "./Feature.module.css";
 
 export default function CommandProposal({
@@ -31,7 +34,8 @@ export default function CommandProposal({
   const client = useQueryClient();
   const { acknowledge } = useSuggestionFeedback();
   const [expanded, setExpanded] = useState(false);
-  const [acceptedEdit, setAcceptedEdit] = useState<AcceptedEdit | null>(null);
+  const [reviewed, setReviewed] = useState<ReviewedSuggestion | null>(null);
+  const edit = reviewed?.edit;
   const comparisonRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (expanded) comparisonRef.current?.focus();
@@ -69,15 +73,8 @@ export default function CommandProposal({
     (!diff || diff.base_version === proposal.note_version);
   const accept = useMutation({
     mutationFn: () =>
-      acceptedEdit &&
-      proposal &&
-      acceptedEdit.body !== String(proposal.payload.body ?? "")
-        ? api.decideSuggestion(
-            id,
-            "accept",
-            acceptedEdit.body,
-            acceptedEdit.version,
-          )
+      edit && proposal && edit.body !== String(proposal.payload.body ?? "")
+        ? api.decideSuggestion(id, "accept", edit.body, edit.version)
         : api.decideSuggestion(id, "accept"),
     onSuccess: (result) => {
       if (proposal) acknowledge(result, proposal);
@@ -94,7 +91,7 @@ export default function CommandProposal({
       {reviewing ? (
         <button
           className="primary"
-          disabled={!ready || note.isFetching || accept.isPending}
+          disabled={!ready || !reviewed || note.isFetching || accept.isPending}
           onClick={() => accept.mutate()}
         >
           {t(inline ? "quiet.apply_changes" : "review.apply")}
@@ -125,7 +122,7 @@ export default function CommandProposal({
           key={proposal.id}
           suggestion={proposal}
           baseNote={note.data}
-          onEdit={setAcceptedEdit}
+          onReview={setReviewed}
         />
       ) : (
         <p>{t("quiet.full_comparison")}</p>

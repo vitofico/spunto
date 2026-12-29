@@ -126,7 +126,7 @@ export default function ImageGeneration({
   const [prompt, setPrompt] = useState("");
   const [alt, setAlt] = useState("");
   const [caption, setCaption] = useState("");
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<string | ApiError>();
   const [pending, setPending] = useState<
     "catalog" | "create" | "save" | "upload"
   >();
@@ -337,9 +337,15 @@ export default function ImageGeneration({
         return imageMarkdown(snippet, alt, caption);
       });
       if (!controller.signal.aborted) close();
-    } catch {
+    } catch (error) {
       if (!controller.signal.aborted)
-        setError("editor.could_not_attach_the_image_try_again");
+        setError(
+          !(error instanceof ApiError)
+            ? "editor.could_not_attach_the_image_try_again"
+            : error.status
+              ? error
+              : "images.unreachable",
+        );
     } finally {
       if (active.current === controller) {
         active.current = null;
@@ -535,7 +541,7 @@ export default function ImageGeneration({
         )}
         {problem && (
           <p role="alert" className="error">
-            {t(problem)}
+            {problem instanceof ApiError ? problem.message : t(problem)}
           </p>
         )}
       </div>

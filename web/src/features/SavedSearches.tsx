@@ -5,6 +5,7 @@ import styles from "./Library.module.css";
 import { Link } from "wouter";
 import { useOwner } from "../lib/query";
 import { t } from "../lib/i18n";
+import { fold } from "../lib/text";
 import {
   maxPinnedSearches,
   readSavedSearches,
@@ -74,7 +75,7 @@ export function SavedSearches({
   const filtered = [...items]
     .filter((item) =>
       [item.name, new URLSearchParams(item.query.slice(8)).get("q") || ""].some(
-        (part) => part.toLowerCase().includes(filter.trim().toLowerCase()),
+        (part) => fold(part).includes(fold(filter.trim())),
       ),
     )
     .sort((a, b) => Number(b.pinned) - Number(a.pinned));

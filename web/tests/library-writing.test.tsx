@@ -615,3 +615,26 @@ it("saves only searches with words, and says when the rail is full of pins", () 
   expect(boxes().every((box) => !box.disabled)).toBe(true);
   expect(screen.queryByText(/The rail shows/)).toBeNull();
 });
+
+it("finds a saved search without typing its accents", () => {
+  localStorage.setItem(
+    searchStorageKey(actor.id),
+    JSON.stringify(
+      ["Résumés", "Travel", "Recipes", "Garden", "Books"].map((name) => ({
+        id: name,
+        name,
+        query: "/search?q=" + name.length,
+        pinned: false,
+      })),
+    ),
+  );
+  wrap(<SavedSearches search="" />);
+  fireEvent.change(screen.getByRole("searchbox", { hidden: true }), {
+    target: { value: "resume" },
+  });
+  expect(
+    screen
+      .getAllByRole("link", { hidden: true })
+      .map((link) => link.textContent),
+  ).toEqual(["Résumés"]);
+});

@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import type { AcceptedEdit } from "./SelectiveEdits";
+import type { ReviewedSuggestion } from "./SuggestionPreview";
 import type { Suggestion } from "../lib/types";
 const Preview = lazy(() =>
   import("./SuggestionPreview").then((module) => ({
@@ -8,7 +8,7 @@ const Preview = lazy(() =>
 );
 export function SuggestionPreview(props: {
   suggestion: Suggestion;
-  onEdit?: (edit: AcceptedEdit | null) => void;
+  onReview?: (reviewed: ReviewedSuggestion | null) => void;
 }) {
   return (
     <Suspense fallback={null}>

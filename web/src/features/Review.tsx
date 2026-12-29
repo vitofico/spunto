@@ -3,7 +3,7 @@ import { localPreferenceKey } from "../lib/localShortcuts";
 import { decisionsPath } from "./decisionJournalData";
 import type { AcceptedEdit } from "./SelectiveEdits";
 import { t, useLanguage } from "../lib/i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import { api } from "../lib/api";
@@ -13,10 +13,13 @@ import { Dialog } from "./Dialog";
 import { NoteReference } from "./Vocabulary";
 import { ErrorLine } from "./SettingsParts";
 import styles from "./Feature.module.css";
-import { SuggestionPreview, suggestionTitle } from "./SuggestionPreview";
+import {
+  SuggestionPreview,
+  suggestionTitle,
+  type ReviewedSuggestion,
+} from "./SuggestionPreview";
 import { requiresSuggestionPreview, suggestionReason } from "./suggestionTitle";
 import { useSuggestionFeedback } from "./suggestionFeedback";
-import { useLabelChangeImpact } from "./labelChange";
 import { activePlugins, supportsNotePicker, usePlugins } from "./Slots";
 export function ReviewPage() {
   useLanguage();
@@ -36,12 +39,12 @@ export function ReviewPage() {
   const client = useQueryClient();
   const { acknowledge } = useSuggestionFeedback();
   const [preview, setPreview] = useState<Suggestion | null>(null);
-  const [acceptedEdit, setAcceptedEdit] = useState<AcceptedEdit | null>(null);
+  const [reviewed, setReviewed] = useState<ReviewedSuggestion | null>(null);
+  const names = useId();
   const opener = useRef<HTMLElement>(null);
   const [one, setOne] = useState(false);
   const [skip, setSkip] = useState<string[]>([]);
   const [expanded, setExpanded] = useState<string[]>([]);
-  const impact = useLabelChangeImpact(preview);
   const decide = useMutation({
     mutationFn: ({
       s,
@@ -50,7 +53,7 @@ export function ReviewPage() {
     }: {
       s: Suggestion;
       action: "accept" | "dismiss";
-      edit?: AcceptedEdit | null;
+      edit?: AcceptedEdit;
     }) =>
       edit && action === "accept" && edit.body !== String(s.payload.body ?? "")
         ? api.decideSuggestion(s.id, action, edit.body, edit.version)
@@ -94,8 +97,15 @@ export function ReviewPage() {
     ) ?? [];
   const apply = (s: Suggestion, trigger?: HTMLElement) => {
     opener.current = trigger ?? null;
-    if (requiresSuggestionPreview(s)) setPreview(s);
-    else decide.mutate({ s, action: "accept" });
+    if (requiresSuggestionPreview(s)) {
+      decide.reset();
+      setPreview(s);
+    } else decide.mutate({ s, action: "accept" });
+  };
+  const closePreview = () => {
+    setPreview(null);
+    // A decision still on its way reports its failure on the page instead.
+    if (!decide.isPending) decide.reset();
   };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -191,49 +201,68 @@ export function ReviewPage() {
             return (
               <section key={name} aria-label={name}>
                 <h2 className="overline">{name}</h2>
-                {shown.map((s) => (
-                  <article className={styles.proposal} key={s.id}>
-                    <div className={styles.between}>
-                      <strong>{suggestionTitle(s)}</strong>
-                      <span className={styles.facts}>
-                        {plugins.find((p) => p.id === s.plugin)?.name}
-                      </span>
-                    </div>
-                    {s.note_id && <NoteReference id={s.note_id} />}
-                    <p>
-                      {suggestionReason(
-                        s,
-                        plugins.find((p) => p.id === s.plugin),
+                {shown.map((s) => {
+                  const id = `${names}-${s.id}`;
+                  // Every card has the same buttons: their names add what the card is about.
+                  const named = (button: string) => ({
+                    id: `${id}-${button}`,
+                    "aria-labelledby": `${id}-${button} ${id}-title ${id}-note`,
+                  });
+                  return (
+                    <article className={styles.proposal} key={s.id}>
+                      <div className={styles.between}>
+                        <strong id={`${id}-title`}>{suggestionTitle(s)}</strong>
+                        <span className={styles.facts}>
+                          {plugins.find((p) => p.id === s.plugin)?.name}
+                        </span>
+                      </div>
+                      {s.note_id && (
+                        <div id={`${id}-note`}>
+                          <NoteReference id={s.note_id} />
+                        </div>
                       )}
-                    </p>
-                    <div className={styles.row}>
-                      <button
-                        className="primary"
-                        disabled={decide.isPending || !online}
-                        onClick={(e) => apply(s, e.currentTarget)}
-                      >
-                        {!online
-                          ? t("review.needs_a_connection")
-                          : requiresSuggestionPreview(s)
-                            ? t("review.compare")
-                            : t("review.apply")}
-                      </button>
-                      {one && (
-                        <button onClick={() => setSkip([...skip, s.id])}>
-                          {t("review.skip")}
+                      <p>
+                        {suggestionReason(
+                          s,
+                          plugins.find((p) => p.id === s.plugin),
+                        )}
+                      </p>
+                      <div className={styles.row}>
+                        <button
+                          {...named("apply")}
+                          className="primary"
+                          disabled={decide.isPending || !online}
+                          onClick={(e) => apply(s, e.currentTarget)}
+                        >
+                          {!online
+                            ? t("review.needs_a_connection")
+                            : requiresSuggestionPreview(s)
+                              ? t("review.compare")
+                              : t("review.apply")}
                         </button>
-                      )}
-                      <button
-                        disabled={decide.isPending || !online}
-                        onClick={() => decide.mutate({ s, action: "dismiss" })}
-                      >
-                        {s.action === "merge_notes"
-                          ? t("review.keep_both")
-                          : t("review.dismiss")}
-                      </button>
-                    </div>
-                  </article>
-                ))}
+                        {one && (
+                          <button
+                            {...named("skip")}
+                            onClick={() => setSkip([...skip, s.id])}
+                          >
+                            {t("review.skip")}
+                          </button>
+                        )}
+                        <button
+                          {...named("dismiss")}
+                          disabled={decide.isPending || !online}
+                          onClick={() =>
+                            decide.mutate({ s, action: "dismiss" })
+                          }
+                        >
+                          {s.action === "merge_notes"
+                            ? t("review.keep_both")
+                            : t("review.dismiss")}
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
                 {items.length > 3 && !expanded.includes(name) && (
                   <button onClick={() => setExpanded([...expanded, name])}>
                     {items.length - 3} {t("review.more")}
@@ -244,33 +273,23 @@ export function ReviewPage() {
           })}
         </>
       )}
-      {decide.isError && (
-        <p className="error" role="alert">
-          {decide.error.message}
-        </p>
-      )}
+      {!preview && <ErrorLine error={decide.error} />}
       {preview && (
         <Dialog
           title={suggestionTitle(preview)}
           opener={opener.current}
-          onClose={() => setPreview(null)}
+          onClose={closePreview}
           footer={
             <>
-              <button onClick={() => setPreview(null)}>
-                {t("profilepanel.cancel")}
-              </button>
+              <button onClick={closePreview}>{t("profilepanel.cancel")}</button>
               <button
                 className="primary"
-                disabled={
-                  decide.isPending ||
-                  !online ||
-                  (preview.action === "label_change" && !impact.data)
-                }
+                disabled={decide.isPending || !online || !reviewed}
                 onClick={() =>
                   decide.mutate({
                     s: preview,
                     action: "accept",
-                    edit: acceptedEdit,
+                    edit: reviewed?.edit,
                   })
                 }
               >
@@ -284,8 +303,9 @@ export function ReviewPage() {
           <SuggestionPreview
             key={preview.id}
             suggestion={preview}
-            onEdit={setAcceptedEdit}
+            onReview={setReviewed}
           />
+          <ErrorLine error={decide.error} />
         </Dialog>
       )}
     </div>

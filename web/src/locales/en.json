@@ -771,6 +771,10 @@
     "slots.suggested_by_value1_value2": "Suggested by {value1}{value2}",
     "slots.new": "new",
     "slots.dismiss_value1": "Dismiss {value1}",
+    "slots.not_updated": {
+      "one": "{count} suggestion could not be updated.",
+      "other": "{count} suggestions could not be updated."
+    },
     "slots.about_this_note": "About this note",
     "slots.archived": "Archived",
     "slots.from_your_notes": "From your notes ·",
@@ -1418,6 +1422,7 @@
     "aisettings.health_ok": "OK",
     "aisettings.health_unavailable": "Unavailable",
     "aisettings.check_finished": "Check finished. Responding: {ok}. Failed: {failed}.",
+    "aisettings.refresh_failed": "Plugins and the search index could not be refreshed. Check the providers again.",
     "aisettings.dimensions": {
       "one": "{count} dimension",
       "other": "{count} dimensions"

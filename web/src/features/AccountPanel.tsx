@@ -1,16 +1,21 @@
 import { RecoveryChecklist } from "./RecoveryChecklist";
 import { t, useLanguage } from "../lib/i18n";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { currentOwner, startSSO, useAuth } from "../lib/query";
 import { useSSOProblem } from "../lib/ssoProblem";
+import { useToast } from "../components/core/Toast";
 import { AccountIdentityDetails } from "./AccountIdentity";
 import { ErrorLine } from "./SettingsParts";
 import styles from "./Feature.module.css";
 
+/** Refreshing the sign-in unmounts Settings, so the panel that comes back reads this once. */
+let passwordJustSaved = false;
+
 export function AccountPanel() {
   useLanguage();
+  const toast = useToast();
   const auth = useAuth();
   const ssoProblem = useSSOProblem();
   const client = useQueryClient();
@@ -28,7 +33,10 @@ export function AccountPanel() {
   const [current, setCurrent] = useState("");
   const [linkPassword, setLinkPassword] = useState("");
   const [validation, setValidation] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState(passwordJustSaved);
+  useEffect(() => {
+    if (saved) passwordJustSaved = false;
+  }, [saved]);
   const value = security.data;
   const canSetPassword =
     value && (value.local_password_set || value.reauthenticated);
@@ -44,16 +52,19 @@ export function AccountPanel() {
       setConfirmation("");
       setCurrent("");
       if (!owner || owner !== currentOwner()) return false;
+      passwordJustSaved = true;
       await auth.refresh();
       return true;
     },
     onSuccess: (sameAccount) => {
       if (!sameAccount) return;
       setSaved(true);
+      toast.show({ message: t("accountpanel.sign_in_settings_saved") });
       setUsername(null);
       void client.invalidateQueries({ queryKey: ["account-security"] });
     },
     onError: () => {
+      passwordJustSaved = false;
       void client.invalidateQueries({ queryKey: ["account-security"] });
     },
   });
@@ -290,7 +301,6 @@ export function AccountPanel() {
           <ErrorLine error={link.error} />
         </>
       )}
-      {saved && <p role="status">{t("accountpanel.sign_in_settings_saved")}</p>}
       <ErrorLine error={security.error} onRetry={security.refetch} />
       <ErrorLine error={options.error} onRetry={options.refetch} />
     </>

@@ -6,10 +6,13 @@ import { copyText } from "./copy";
 export function CopyButton({
   text,
   label,
+  about,
   className,
 }: {
   text: string;
   label: string;
+  /** What it copies, for the name of a button that a page repeats. */
+  about?: string;
   className?: string;
 }) {
   useLanguage();
@@ -19,16 +22,18 @@ export function CopyButton({
     const timer = setTimeout(() => setResult(undefined), 2000);
     return () => clearTimeout(timer);
   }, [result]);
+  const caption = result?.copied ? t("settingsaccess.copied") : label;
   return (
     <>
       <button
         type="button"
+        aria-label={about && `${caption} · ${about}`}
         className={className}
         onClick={() =>
           void copyText(text).then((copied) => setResult({ copied }))
         }
       >
-        {result?.copied ? t("settingsaccess.copied") : label}
+        {caption}
       </button>
       <span
         aria-live="polite"

@@ -809,6 +809,11 @@ export function AISettings() {
               })}
           </p>
           <AIHealthResults rows={check.data?.health ?? ai.health ?? []} />
+          {check.data?.refresh_error && (
+            <p role="alert" className="error">
+              {t("aisettings.refresh_failed")}
+            </p>
+          )}
           {ai.indexing && (
             <>
               <h2>{t("aisettings.embedding_index")}</h2>

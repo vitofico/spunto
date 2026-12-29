@@ -558,7 +558,10 @@ export const api = {
   saveAIModels: (body: { revision: string; selections: AIModelSelections }) =>
     request<AIStatus>("/api/v1/ai/models", { method: "PUT", body }),
   checkAI: () =>
-    request<{ health: AIHealth[] }>("/api/v1/ai/check", { method: "POST" }),
+    request<{ health: AIHealth[]; refresh_error?: string }>(
+      "/api/v1/ai/check",
+      { method: "POST" },
+    ),
   reindexAI: () =>
     request<{ indexing: VectorStatus }>("/api/v1/ai/reindex", {
       method: "POST",

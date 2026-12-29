@@ -5,6 +5,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AccountPanel } from "../src/features/AccountPanel";
 import { api } from "../src/lib/api";
 import * as auth from "../src/lib/query";
+import App from "../src/App";
+import { ToastProvider } from "../src/components/core/Toast";
 import type { AccountSecurity } from "../src/lib/types";
 
 const clients: QueryClient[] = [];
@@ -63,7 +65,9 @@ function fixture(
     });
   const view = render(
     <QueryClientProvider client={client}>
-      <AccountPanel />
+      <ToastProvider>
+        <AccountPanel />
+      </ToastProvider>
     </QueryClientProvider>,
   );
   return { client, refresh, register, save, unmount: view.unmount };
@@ -308,4 +312,76 @@ it("explains on the account page why an SSO verification did not count", async (
   expect(
     await screen.findByRole("link", { name: "Verify with SSO" }),
   ).toBeTruthy();
+});
+
+it("confirms a saved password and shows the recovery advice after the app reloads the sign-in", async () => {
+  const session = {
+    owner_id: "account",
+    user_id: "account",
+    workspace_id: "library",
+    workspace_role: "owner",
+    credential_id: "before",
+    auth_method: "password",
+  };
+  let rotated = false;
+  const answers: Record<string, () => unknown> = {
+    "/api/v1/meta": () => ({ setup_pending: false }),
+    "/api/v1/auth/session": () => ({
+      ...session,
+      credential_id: rotated ? "after" : "before",
+    }),
+    "/api/v1/auth/options": () => ({ mode: "hosted", oidc_enabled: false }),
+    "/api/v1/auth/account/security": () => ({
+      ...initial,
+      local_username: "writer",
+      local_password_set: true,
+    }),
+    "/api/v1/auth/account/password": () => {
+      rotated = true;
+      return {};
+    },
+  };
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const url = input instanceof Request ? input.url : String(input);
+    const answer = answers[new URL(url, "http://localhost").pathname];
+    return answer
+      ? Response.json(answer())
+      : Response.json({ code: "not_found" }, { status: 404 });
+  });
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })),
+  );
+  history.replaceState(null, "", "/settings/account");
+  clients.push(auth.queryClient);
+  render(
+    <QueryClientProvider client={auth.queryClient}>
+      <ToastProvider>
+        <App />
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+  const user = userEvent.setup();
+  const field = await screen.findByLabelText("Current password");
+  await user.type(field, "old passphrase");
+  await user.type(screen.getByLabelText("New password"), "new safe passphrase");
+  await user.type(
+    screen.getByLabelText("Confirm new password"),
+    "new safe passphrase",
+  );
+  await user.click(
+    screen.getByRole("button", { name: "Save sign-in settings" }),
+  );
+  expect(await screen.findByText("Sign-in settings saved.")).toBeTruthy();
+  expect(
+    await screen.findByRole("region", { name: "Review remaining access" }),
+  ).toBeTruthy();
+  // The panel really was replaced: this is what lost the confirmation before.
+  expect(field.isConnected).toBe(false);
+  vi.unstubAllGlobals();
+  history.replaceState(null, "", "/");
 });

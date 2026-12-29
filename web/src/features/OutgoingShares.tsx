@@ -9,6 +9,7 @@ import { api } from "../lib/api";
 import { useOwner } from "../lib/query";
 import { outgoingShares, type OutgoingGrant } from "../lib/collaborationApi";
 import { t } from "../lib/i18n";
+import { fold } from "../lib/text";
 import { useConfirm } from "../components/core/ConfirmDialog";
 import { useRemovalFocus } from "./focus";
 import { formatWhen } from "./format";
@@ -35,9 +36,9 @@ export function OutgoingShares() {
   });
   const grants = query.data?.pages.flatMap((page) => page.grants) ?? [];
   const shown = grants.filter((grant) =>
-    `${grant.username ?? ""} ${grant.email ?? ""} ${grant.title}`
-      .toLocaleLowerCase()
-      .includes(filter.toLocaleLowerCase()),
+    fold(
+      `${grant.username ?? ""} ${grant.email ?? ""} ${grant.title}`,
+    ).includes(fold(filter)),
   );
   return (
     <section>
@@ -78,6 +79,7 @@ export function OutgoingShares() {
               <button
                 className="button"
                 data-remove
+                aria-label={`${t("collaboration.remove_access")} · ${title} · ${recipient}`}
                 disabled={revoke.isPending}
                 onClick={async (event) => {
                   const opener = event.currentTarget;

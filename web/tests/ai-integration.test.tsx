@@ -947,3 +947,21 @@ it("shows a stored AI route whose profile is gone and saves only real changes", 
   fireEvent.change(chat, { target: { value: "cloud" } });
   expect(save.disabled).toBe(true);
 });
+
+it("warns when the providers answered but plugins could not be refreshed", async () => {
+  const check = vi.spyOn(api, "checkAI").mockResolvedValue({
+    health: [{ capability: "embed", profile: "local", ok: true }],
+    refresh_error: "ai_unavailable",
+  });
+  wrap(<AISettings />);
+  const button = await screen.findByRole("button", { name: "Check providers" });
+  fireEvent.click(button);
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Plugins and the search index could not be refreshed. Check the providers again.",
+  );
+  check.mockResolvedValue({
+    health: [{ capability: "embed", profile: "local", ok: true }],
+  });
+  fireEvent.click(button);
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+});

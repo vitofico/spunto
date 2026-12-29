@@ -438,7 +438,9 @@ test("Review waits for impact, applies and dismisses, and hides disabled plugin 
   await expect(page.getByText("3 suggestions ·")).toBeVisible();
   await page.getByRole("link", { name: "Review", exact: true }).click();
   await expect(page.getByText("3 waiting")).toBeVisible();
-  await page.getByRole("button", { name: "Compare", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Compare #ideas → #thoughts", exact: true })
+    .click();
   const dialog = page.getByRole("dialog", { name: "#ideas → #thoughts" });
   await expect(dialog).toBeVisible();
   await expect(
@@ -454,7 +456,7 @@ test("Review waits for impact, applies and dismisses, and hides disabled plugin 
   await expect(page.getByText("2 waiting")).toBeVisible();
   expect(state.decisions()).toEqual([{ id: "rename", action: "accept" }]);
   await page
-    .getByRole("button", { name: "Dismiss", exact: true })
+    .getByRole("button", { name: /^Dismiss/ })
     .first()
     .click();
   await expect(page.getByText("1 waiting")).toBeVisible();

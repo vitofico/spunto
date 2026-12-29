@@ -771,6 +771,10 @@
     "slots.suggested_by_value1_value2": "Suggerito da {value1}{value2}",
     "slots.new": "nuova",
     "slots.dismiss_value1": "Ignora {value1}",
+    "slots.not_updated": {
+      "one": "Non è stato possibile aggiornare {count} suggerimento.",
+      "other": "Non è stato possibile aggiornare {count} suggerimenti."
+    },
     "slots.about_this_note": "Informazioni sulla nota",
     "slots.archived": "Archiviata",
     "slots.from_your_notes": "Dalle tue note ·",
@@ -1418,6 +1422,7 @@
     "aisettings.health_ok": "OK",
     "aisettings.health_unavailable": "Non disponibile",
     "aisettings.check_finished": "Verifica terminata. Rispondono: {ok}. Con errore: {failed}.",
+    "aisettings.refresh_failed": "Non è stato possibile aggiornare i plugin e l’indice di ricerca. Controlla di nuovo i fornitori.",
     "aisettings.dimensions": {
       "one": "{count} dimensione",
       "other": "{count} dimensioni"

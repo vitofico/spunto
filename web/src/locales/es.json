@@ -771,6 +771,10 @@
     "slots.suggested_by_value1_value2": "Sugerido por {value1}{value2}",
     "slots.new": "nueva",
     "slots.dismiss_value1": "Descartar {value1}",
+    "slots.not_updated": {
+      "one": "No se pudo actualizar {count} sugerencia.",
+      "other": "No se pudieron actualizar {count} sugerencias."
+    },
     "slots.about_this_note": "Acerca de esta nota",
     "slots.archived": "Archivada",
     "slots.from_your_notes": "De tus notas ·",
@@ -1418,6 +1422,7 @@
     "aisettings.health_ok": "Correcto",
     "aisettings.health_unavailable": "No disponible",
     "aisettings.check_finished": "Comprobación terminada. Responden: {ok}. Con error: {failed}.",
+    "aisettings.refresh_failed": "No se pudieron actualizar los complementos ni el índice de búsqueda. Vuelve a comprobar los proveedores.",
     "aisettings.dimensions": {
       "one": "{count} dimensión",
       "other": "{count} dimensiones"

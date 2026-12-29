@@ -905,8 +905,9 @@ function PluginArrangement() {
   const client = useQueryClient();
   const save = useMutation({
     mutationFn: api.saveSettings,
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ["settings"] });
+    onSuccess: (data) => {
+      // Lists are sent whole: the next change must start from the one just saved.
+      client.setQueryData(["settings"], data);
       void client.invalidateQueries({ queryKey: ["catalog"] });
       void client.invalidateQueries({ queryKey: ["manifest"] });
     },

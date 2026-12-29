@@ -14,6 +14,12 @@ fun formInitialValues(schema:JsonObject,initial:JsonObject,preferDefaults:Boolea
  }
 }
 
+/** Another form can stand in the same place after a restart: another note, or a newer version of it. Its own first values apply then. */
+internal fun restoredFormValues(saved:JsonObject,schema:JsonObject,first:JsonObject,hiddenFields:Set<String>):JsonObject {
+ val same=(schema["properties"] as? JsonObject).orEmpty().keys.containsAll(saved.keys) && (hiddenFields-"request_id").all {saved[it]==first[it]}
+ return if(same) saved else first
+}
+
 /** Stored annotations, live results and bare component lists use one bounded renderer. */
 fun outputComponents(value:JsonElement?,depth:Int=0):List<JsonObject> {
  if(depth>3) return emptyList()

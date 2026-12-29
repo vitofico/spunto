@@ -52,6 +52,18 @@ class ComponentResultTest {
   assertTrue(runCatching { formArguments(schema,buildJsonObject { put("at","24:00") }) }.isFailure)
   assertEquals("😀",formArguments(schema,buildJsonObject { put("name","😀") }).string("name"))
  }
+ @Test fun savedAnswersReturnOnlyToTheSameNoteAndVersion() {
+  fun form(note:String,version:Int,request:String)=json("""{"type":"object","properties":{"note_id":{"type":"string","default":"$note"},"base_version":{"type":"integer","default":$version},
+   "request_id":{"type":"string","default":"$request"},"brief":{"type":"string","default":""}}}""").jsonObject
+  val first=form("a",1,"one")
+  val saved=JsonObject(formInitialValues(first,JsonObject(emptyMap()),true)+("brief" to JsonPrimitive("Half written")))
+  fun brief(schema:JsonObject)=restoredFormValues(saved,schema,formInitialValues(schema,JsonObject(emptyMap()),true),commandFormHiddenFields(schema))
+  assertEquals(saved,brief(first))
+  assertEquals(saved,brief(form("a",1,"two")))
+  assertEquals("",brief(form("b",1,"one")).string("brief"))
+  assertEquals(JsonPrimitive(2),brief(form("a",2,"one"))["base_version"])
+  assertEquals(emptySet<String>(),brief(json("""{"type":"object","properties":{}}""").jsonObject).keys)
+ }
  @Test fun keyboardFollowsTheKindOfAnswer() {
   fun keyboard(field:String,last:Boolean=false)=fieldKeyboard(json(field).jsonObject,last).let {it.keyboardType to it.imeAction}
   assertEquals(KeyboardType.Number to ImeAction.Next,keyboard("""{"type":"integer"}"""))

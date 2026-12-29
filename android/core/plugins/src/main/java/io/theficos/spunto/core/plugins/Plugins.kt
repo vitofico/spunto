@@ -130,8 +130,7 @@ fun validSchema(value:JsonElement?):Boolean {
  var expanded by rememberSaveable(schema,initial) {mutableStateOf(false)}
  var values by rememberSaveable(schema,initial,preferDefaults,stateSaver=Saver<JsonObject,String>(
   save={it.toString()},
-  // A different form can stand here after a restart; its own first values apply then.
-  restore={saved ->Json.parseToJsonElement(saved).jsonObject.takeIf {(schema["properties"] as? JsonObject).orEmpty().keys.containsAll(it.keys)} ?: formInitialValues(schema,initial,preferDefaults)},
+  restore={restoredFormValues(Json.parseToJsonElement(it).jsonObject,schema,formInitialValues(schema,initial,preferDefaults),hiddenFields)},
  )) { mutableStateOf(formInitialValues(schema,initial,preferDefaults)) }
  var failure by remember(schema,initial) { mutableStateOf<FormProblem?>(null) }
  fun update(key:String,value:JsonElement) {values=JsonObject(values+(key to value));if(failure?.field==key) failure=null}

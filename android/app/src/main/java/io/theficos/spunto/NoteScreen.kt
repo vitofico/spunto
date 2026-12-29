@@ -66,7 +66,7 @@ import kotlinx.serialization.json.*
  var actions by remember(id) { mutableStateOf(false) }
  var history by rememberSaveable(id) { mutableStateOf(model.historyFor.value==id) }
  var about by rememberSaveable(id) { mutableStateOf(false) }
- var commandResult by remember(id) { mutableStateOf<JsonObject?>(null) }
+ var commandResult by rememberSaveable(id,stateSaver=CommandResultSaver) { mutableStateOf<JsonObject?>(null) }
  var shortcutLink by remember(id) {mutableStateOf<Pair<NotePickerSession,Int>?>(null)}
  val noteActionsFocus=remember(id) {FocusRequester()}
  val tidyShortcutFocus=remember(id) {FocusRequester()}

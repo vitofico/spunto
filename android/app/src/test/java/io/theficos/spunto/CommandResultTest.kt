@@ -17,6 +17,14 @@ class CommandResultTest {
   assertEquals("A useful title",entryMetaText(outputs.reversed(),"note-a",plugins,settingsTestResources()))
   assertEquals("3 min",entryMetaText(outputs,"note-a",plugins.map { if(it["id"]==JsonPrimitive("title-summary")) JsonObject(it+mapOf("enabled" to JsonPrimitive(false))) else it },settingsTestResources()))
  }
+ @Test fun openResultSurvivesRotationUnlessItIsTooLargeToSave() {
+  val scope=androidx.compose.runtime.saveable.SaverScope {true}
+  fun saved(result:JsonObject?)=with(CommandResultSaver) {scope.save(result)}
+  val form=commandEnvelope("translate","translate",buildJsonObject {put("note_id","note-a")},buildJsonObject {put("type","form")})
+  assertEquals(form,CommandResultSaver.restore(saved(form)!!))
+  assertNull(saved(buildJsonObject {put("text","x".repeat(50_000))}))
+  assertNull(saved(null))
+ }
  @Test fun storedTasksAndPillShellFollowTheAppLocale() {
   val resources=settingsTestResources("it")
   val data="""{"plugin":"tasks","kind":"meta","payload":{"type":"text","text":"2 of 3 done"}}"""

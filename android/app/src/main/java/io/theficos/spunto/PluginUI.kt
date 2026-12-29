@@ -12,6 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -638,6 +639,10 @@ internal fun commandReviewMatches(result:JsonObject,proposal:JsonObject?,note:No
    proposal.string("note_id")==note.id && note.id==args.string("note_id") &&
    note.serverRev.toLong()==version && (diff==null || diff.pluginLong("base_version")==version)
 }
+
+/** Keeps an open result, and the form in it, when the phone turns. Android refuses very large saved state, so a long result closes instead. */
+internal val CommandResultSaver=Saver<JsonObject?,String>(
+ save={result ->result?.toString()?.takeIf {it.length<=50_000}},restore={Json.parseToJsonElement(it).jsonObject})
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable fun CommandResultSheet(model:SpuntoViewModel,result:JsonObject,onNote:(String)->Unit,onResult:(JsonObject)->Unit,onClose:()->Unit,onReview:(()->Unit)?=null) {

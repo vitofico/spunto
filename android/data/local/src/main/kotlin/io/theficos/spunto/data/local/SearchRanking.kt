@@ -1,4 +1,5 @@
 package io.theficos.spunto.data.local
+import io.theficos.spunto.core.model.Note
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.ln
@@ -16,10 +17,10 @@ internal fun bm25(info:ByteArray):Double {
  };return score
 }
 
-private data class ScoredSearchRow(val note:NoteEntity,val score:Double)
+private data class ScoredSearchRow(val note:Note,val score:Double)
 
 /** Retain the existing comparator and stable input ties; each candidate is scored once. */
-internal fun rankSearchRows(rows:List<RankedNote>,checkActive:()->Unit,score:(ByteArray)->Double=::bm25):List<NoteEntity> {
+internal fun rankSearchRows(rows:List<RankedNote>,checkActive:()->Unit,score:(ByteArray)->Double=::bm25):List<Note> {
  checkActive()
  val scored=ArrayList<ScoredSearchRow>(rows.size)
  for(row in rows) {checkActive();scored+=ScoredSearchRow(row.note,score(row.info))}

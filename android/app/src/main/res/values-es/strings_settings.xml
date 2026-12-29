@@ -6,7 +6,6 @@
     <string name="settings_of_on">%1$d de %2$d activados</string>
     <string name="settings_connect_your_server_to_choose_plugins">Conecta tu servidor para elegir complementos</string>
     <string name="settings_sync_to_load_your_plugins">Sincroniza para cargar tus complementos</string>
-    <string name="settings_server">Servidor</string>
     <string name="settings_connect_to_your_server">Conecta tu servidor</string>
     <string name="settings_sign_in_or_scan_a_pairing_code">Inicia sesión o escanea un código de vinculación. Tus notas se quedan en este teléfono.</string>
     <string name="settings_this_phone_is">Este teléfono es «%1$s»</string>
@@ -62,8 +61,6 @@
     <string name="settings_allow_on_this_phone">Permitir en este teléfono</string>
     <string name="settings_audio_stays_on_this_phone_dictation_keeps">El audio se queda en este teléfono. El dictado no guarda grabaciones.</string>
     <string name="settings_language">Idioma</string>
-    <string name="settings_italian">Italiano</string>
-    <string name="settings_english">Inglés</string>
     <string name="settings_is_ready_offline">%1$s está disponible sin conexión.</string>
     <string name="settings_needs_a_one_time_download_to_work">%1$s necesita una descarga inicial para funcionar sin conexión.</string>
     <string name="settings_couldn_t_check_whether_works_offline">No se pudo comprobar si %1$s funciona sin conexión.</string>
@@ -96,8 +93,6 @@
     <string name="settings_text_size_3cc6e">Tamaño del texto</string>
     <string name="settings_a_thought_worth_keeping_in_your_own">Una idea que merece guardarse, con tus propias palabras.</string>
     <string name="settings_a_loose_idea">Una idea suelta</string>
-    <string name="settings_idea">#idea</string>
-    <string name="settings_later">#después</string>
     <string name="settings_colour_pack_is_unavailable">El paquete de colores no está disponible.</string>
     <string name="settings_unavailable">No disponible · %1$s</string>
     <string name="settings_that_pairing_code_isn_t_valid_scan">Ese código de vinculación no es válido. Escanea o pega el código de Ajustes → Dispositivos en la aplicación web.</string>
@@ -248,8 +243,6 @@
     <string name="settings_ai">IA</string>
     <string name="settings_change_route_in_the_web_app_owner">Cambiar ruta en la aplicación web · acceso del propietario</string>
     <string name="settings_run">Ejecutar</string>
-    <string name="settings_no_commands_are_declared">No se han declarado comandos.</string>
-    <string name="settings_command">Comando</string>
     <string name="settings_open_a_note_to_run_this_command">%1$s · Abre una nota para ejecutar este comando</string>
     <string name="settings_activity">Actividad</string>
     <string name="settings_no_runs_yet">Aún no se ha ejecutado</string>
@@ -299,7 +292,6 @@
     <string name="settings_transcription">Transcripción</string>
     <string name="settings_note_text_to_at">%1$s: texto de las notas a %2$s en %3$s, %4$s</string>
     <string name="settings_no_model_is_set_up">%1$s: no hay ningún modelo configurado</string>
-    <string name="settings_fetches_the_linked_page_from_your_server">Obtiene la página enlazada desde tu servidor</string>
     <string name="settings_outbound_network_destinations_are_unavailable">Los destinos de red salientes no están disponibles</string>
     <string name="settings_recognition_uses_this_phone_or_its_speech">El reconocimiento usa este teléfono o su proveedor de voz, según el ajuste del teléfono</string>
     <string name="settings_stays_on_the_phone">Se queda en el teléfono</string>
@@ -359,7 +351,6 @@
     <string name="settings_everything_else_works_to_turn_it_on">Todo lo demás funciona. Para activar la IA, define las variables SPUNTO_AI_* y reinicia el servidor.</string>
     <string name="settings_ai_search">Búsqueda con IA</string>
     <string name="settings_ai_models">Modelos de IA</string>
-    <string name="settings_choose_models_and_run_a_check_in">Elige modelos y ejecuta una comprobación en la aplicación web</string>
     <string name="settings_notes_stay">Tus notas se quedan en este teléfono.</string>
     <string name="settings_sign_out_online">Este teléfono también desaparece de Dispositivos en la aplicación web.</string>
     <string name="settings_sign_out_offline">Este teléfono seguirá en Dispositivos en la aplicación web hasta que lo elimines allí.</string>

@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { api, request } from "../src/lib/api";
+import { invalidateRequests } from "../src/lib/identity";
 import { ApiError } from "../src/lib/errors";
 afterEach(() => vi.restoreAllMocks());
 it("uses generated create contract, same-origin cookies and a stable idempotency header", async () => {
@@ -283,4 +284,29 @@ it("submits a shared edit operation key and keeps explicit filtered exports sepa
   expect(JSON.parse(String(fetcher.mock.calls[3][1]?.body))).toEqual({
     expected_version: 4,
   });
+});
+
+it("drops a superseded search before dispatch but still sends its replacement", async () => {
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response(JSON.stringify({ hits: [] }), {
+      headers: { "Content-Type": "application/json" },
+    }),
+  );
+  const controller = new AbortController();
+  const first = api.search("query", {}, controller.signal);
+  controller.abort();
+  const second = api.search("query");
+  await expect(first).rejects.toThrow();
+  await expect(second).resolves.toEqual({ hits: [] });
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it("never dispatches a queued search under a replacement identity", async () => {
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockRejectedValue(new Error("unexpected request"));
+  const pending = api.search("query", {}, new AbortController().signal);
+  invalidateRequests();
+  await expect(pending).rejects.toMatchObject({ code: "identity_changed" });
+  expect(fetcher).not.toHaveBeenCalled();
 });

@@ -194,7 +194,6 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private v
   } else dao.putRefresh(RefreshNoteEntity(id))
   copy
  }
- fun timeline() = notes
  fun observe(id: String) = dao.observe(id).map { it?.note() }
  fun observeAll(ids: List<String>) = dao.observeAll(ids).map { rows -> rows.map { it.note() } }
  /** Slip previews never copy full bodies or exceed SQLite's variable budget. */
@@ -368,14 +367,13 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", private v
   // Stay below legacy SQLite parameter and expression limits for pasted lists of labels.
   val sql=searchCandidates(parsed.copy(labelKeys=parsed.labelKeys.take(300)),fromInclusive,beforeExclusive)
   val remaining=parsed.labelKeys.drop(300)
-  val rows=if(parsed.expression!=null) rankSearchRows(dao.rankedSearch(sql),checkActive) else dao.filteredNotes(sql)
-  rows.mapNotNull {row ->
+  val rows=if(parsed.expression!=null) rankSearchRows(dao.rankedSearch(sql),checkActive) else dao.labelSearch(sql)
+  checkActive()
+  if(remaining.isEmpty()) return@withContext rows
+  rows.filter {row ->
    checkActive()
-   if(remaining.isNotEmpty()) {
-    val keys=labels(row.body).map {it.key}
-    if(!remaining.all {key -> keys.any {it==key || it.startsWith("$key/")}}) return@mapNotNull null
-   }
-   row.note()
+   val keys=labels(row.body).map {it.key}
+   remaining.all {key -> keys.any {it==key || it.startsWith("$key/")}}
   }
  }
  suspend fun putNote(note:Note,localEdit:Boolean=false,historyKind:String="edit") {

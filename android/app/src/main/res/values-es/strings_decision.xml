@@ -9,7 +9,6 @@
     <string name="decision_no_outcomes">Aún no hay resultados registrados.</string>
     <string name="decision_reason_evidence">Razones y alternativas</string>
     <string name="decision_back_to_wording">Volver a la redacción</string>
-    <string name="decision_all">Todas las decisiones</string>
     <string name="decision_manager_unavailable">Activa el diario de decisiones para gestionar tus decisiones.</string>
     <string name="decision_enable_assist">Configurar la asistencia para recibir sugerencias de tus notas</string>
     <string name="decision_assisted_draft">Borrador de decisión</string>
@@ -25,13 +24,11 @@
     <string name="decision_review_distinct">Revisar como decisión separada</string>
     <string name="decision_resume_manually">Abre la última versión o reanuda primero la revisión pendiente.</string>
     <string name="decision_search">Buscar decisiones</string>
-    <string name="decision_status_filter">Estado</string>
     <string name="decision_only_due">Solo pendientes de revisión</string>
     <string name="decision_first_page">Volver a la primera página</string>
     <string name="decision_edit_original">Editar la nota original</string>
     <string name="decision_trash">Mover la decisión a la papelera</string>
     <string name="decision_trash_explanation">Las notas de resultados permanecen en tu biblioteca. Restaura la decisión desde la papelera para volver a ver su historial aquí.</string>
-    <string name="decision_draft">Crear un borrador desde las notas</string>
     <string name="decision_refresh">Volver a intentar</string>
     <string name="decision_filter_status">Estado: %1$s</string>
     <string name="decision_all_status">Cualquier estado</string>

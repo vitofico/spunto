@@ -32,7 +32,7 @@ if [[ "${1:-}" == "--ci-app-lock" ]]; then
   # Split by measured runtime. The complement includes every future class.
   ui=(PluginCatalogScrollTest NativeNavigationTest AppearanceLiveThemeTest
       BrandThemeTest PluginRenderingTest HistoryAndDateControlsTest
-      TimelineHeaderTest AskEntryTest CaptureImageSaveTest ComposerSaveTest UnlockScreenTest)
+      AskEntryTest CaptureImageSaveTest ComposerSaveTest UnlockScreenTest)
   classes=$(IFS=,; echo "${ui[*]/#/io.theficos.spunto.}")
   case "${SPUNTO_NATIVE_SUITE:-all}" in
     ui) filter=("-Pandroid.testInstrumentationRunnerArguments.class=$classes") ;;

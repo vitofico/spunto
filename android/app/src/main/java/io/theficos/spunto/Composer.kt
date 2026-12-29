@@ -50,7 +50,6 @@ import androidx.lifecycle.*
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.theficos.spunto.core.design.*
 import io.theficos.spunto.core.model.DecisionJournal
-import io.theficos.spunto.core.model.LabelCount
 import io.theficos.spunto.core.plugins.*
 import kotlinx.serialization.json.*
 import io.theficos.spunto.plugins.dictation.*
@@ -187,7 +186,6 @@ import kotlinx.coroutines.flow.flowOf
  var autoAvailable by remember { mutableStateOf(false) }
  var wordsBefore by remember { mutableStateOf(0) }
  var previousPhase by remember { mutableStateOf(DictationPhase.Idle) }
- var permissionAsked by remember { mutableStateOf(preferences.getBoolean("mic-asked",false)) }
  var permanent by remember { mutableStateOf(false) }
  fun start() {
   if(startingVoice || voice.hasSession || pendingRecording!=null) return
@@ -225,7 +223,6 @@ import kotlinx.coroutines.flow.flowOf
   }
  }
  val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-  permissionAsked=true; preferences.edit().putBoolean("mic-asked",true).apply()
   permanent=!granted && !(context as Activity).shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
   if(permissionAction=="recording") {if(granted) startRecording() else recordingNeedsPermission=true}
   else if(granted) start() else session.start(value.text,value.selection.start,value.selection.end,language,false)

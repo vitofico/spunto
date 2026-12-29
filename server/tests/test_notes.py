@@ -1077,3 +1077,17 @@ async def test_label_selection_is_indexed_and_fenced(domain, monkeypatch):
     monkeypatch.setattr(notes, "rewrite_labels", track)
     assert await domain.rewrite_label("CAFÉ_X", "changed", expected_revision=fresh["revision"]) == 1
     assert seen == ["Updated #café_x"]
+
+
+@pytest.mark.parametrize("include_archived", [True, False])
+async def test_recent_search_can_page_without_sorting_the_library(domain, include_archived):
+    async with domain.store.read() as conn:
+        plan = await conn.execute_fetchall(
+            "EXPLAIN QUERY PLAN SELECT n.id,n.created_at FROM note n "  # noqa: S608
+            "WHERE n.private=0 AND n.trashed_at IS NULL "
+            + ("" if include_archived else "AND n.archived_at IS NULL ")
+            + "AND (n.created_at,n.id)<(?,?) ORDER BY n.created_at DESC,n.id DESC LIMIT ?",
+            (now_ms(), str(uuid.uuid7()), 51),
+        )
+    assert any("note_recent" in row[3] for row in plan)
+    assert all("TEMP B-TREE" not in row[3] for row in plan)

@@ -1,6 +1,5 @@
 package io.theficos.spunto
 
-import android.content.res.Resources
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject

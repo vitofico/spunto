@@ -10,7 +10,6 @@
     <string name="collections_draft">Borrador</string>
     <string name="collections_source_count">Fuentes: %1$d</string>
     <string name="collections_more">Más colecciones</string>
-    <string name="collections_details">Detalles de la colección</string>
     <string name="collections_name">Nombre de la colección</string>
     <string name="collections_goal">¿En qué estás trabajando?</string>
     <string name="collections_brief">Introducción (opcional)</string>
@@ -54,12 +53,10 @@
     <string name="collections_delete">Eliminar colección</string>
     <string name="collections_confirm_delete">¿Eliminar esta colección? Sus notas seguirán en tu biblioteca.</string>
     <string name="collections_save_snapshot">Guardar copia privada</string>
-    <string name="collections_manual">Elegir notas manualmente</string>
     <string name="collections_delta">Sugerencias añadidas: %1$d. Eliminadas: %2$d.</string>
     <string name="plugin_note_assist_name">Asistencia para notas</string>
     <string name="plugin_note_assist_description">Encuentra pasajes pertinentes y borradores para Colecciones y Decisiones cuando se lo pidas.</string>
     <string name="collections_assist_goal">¿Qué debe buscar el modelo?</string>
-    <string name="collections_intro_source">Esta nota fundamenta la introducción. Borra la introducción para quitarla.</string>
     <string name="collections_edit">Editar colección</string>
     <string name="collections_discussion">Conversar</string>
     <string name="collections_recent_search">Buscar actualizaciones</string>

@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="core_ask_conversation">Conversazione</string>
     <string name="core_ask_temporary">Conversazione temporanea. I messaggi scompaiono quando esci o ricominci. Le risposte salvate e le modifiche che confermi esplicitamente vengono conservate.</string>
     <string name="core_new_conversation">Nuova conversazione</string>
     <string name="core_ask_sources">Fonti</string>
@@ -8,9 +7,7 @@
     <string name="core_ask_send">Invia domanda</string>
     <string name="core_ask_retry">Riprova</string>
     <string name="core_ask_retry_hint">Riprova oppure avvia una nuova conversazione se questa è scaduta.</string>
-    <string name="core_ask_question_limit">Usa al massimo 500 caratteri.</string>
     <string name="core_ask_failure">Impossibile rispondere a questa domanda.</string>
-    <string name="core_ask_copy">Copia</string>
     <string name="core_ask_copied">Copiato</string>
     <string name="core_ask_save">Salva come nota</string>
     <string name="core_ask_saved">Salvata come nota</string>
@@ -20,7 +17,6 @@
     <string name="core_ask_action_pending">Operazione in corso…</string>
     <string name="core_ask_action_cancelled">Proposta annullata.</string>
     <string name="core_ask_action_failed">Impossibile completare la modifica. Riprova o chiedi una nuova anteprima.</string>
-    <string name="core_ask_undo_complete">Annullamento completato</string>
     <string name="core_ask_undo">Annulla modifica</string>
     <string name="settings_reviews_note_changes">Crea, modifica e annulla modifiche alle note solo dopo una tua conferma esplicita</string>
     <string name="core_ask_message">Il tuo messaggio</string>
@@ -47,7 +43,6 @@
     <string name="core_ask_view_preview">Mostra anteprima originale</string>
     <string name="core_ask_hide_preview">Nascondi anteprima originale</string>
     <string name="core_ask_continue">Continua la conversazione</string>
-    <string name="core_ask_latest_reply">Vedi ultima risposta</string>
     <string name="core_ask_message_notes">Messaggio per le tue note</string>
     <string name="core_ask_only_notes">Solo dalle note</string>
     <string name="core_ask_discussion_intro">Fai una domanda sulle tue note o ragiona insieme su un’idea.</string>

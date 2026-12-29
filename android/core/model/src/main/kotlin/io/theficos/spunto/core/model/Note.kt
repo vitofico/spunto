@@ -7,7 +7,8 @@ import java.util.UUID
 
 @Serializable
 data class Note(val id: String, val body: String, val title: String = titleOf(body), val createdAt: Long = System.currentTimeMillis(), val updatedAt: Long = createdAt, val serverRev: Int = 0, val pinned: Boolean = false, val archived: Boolean = false, val trashed: Boolean = false, val privateNote: Boolean = false, val machine: Boolean = false, val conflictOf: String? = null, val sourceUrl: String? = null, val sourceKind: String = "android", val sourceRef: String? = null, val pending: Boolean = false, val syncError: String? = null, val pinnedAt: Long = 0, val archivedAt: Long = 0, val trashedAt: Long = 0, val privateAt: Long = 0, val origin: String = "owner", val updatedViaAgent: Boolean = false) {
- val bodyHash: String get() = MessageDigest.getInstance("SHA-256").digest(body.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+ @OptIn(ExperimentalStdlibApi::class)
+ val bodyHash: String get() = MessageDigest.getInstance("SHA-256").digest(body.toByteArray(Charsets.UTF_8)).toHexString()
 }
 data class Label(val key: String, val path: String, val start: Int, val end: Int)
 data class LabelCount(val key: String, val path: String, val count: Int)

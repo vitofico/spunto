@@ -24,7 +24,7 @@ export default defineConfig({
           groups: [
             {
               name: "core",
-              test: /[\\/]src[\\/](?:lib[\\/](?:api|drafts|editor|query|i18n|identity|platform|text)\.ts$|App\.tsx$|main\.tsx$|locales[\\/]en\.json$|pages[\\/]Timeline\.tsx$|components[\\/]core[\\/](?:NoteCard|Editor|Icon|Menu|Toast|ConfirmDialog)\.tsx$|features[\\/]Slots\.tsx$)/,
+              test: /[\\/]src[\\/](?:lib[\\/](?:api|drafts|editor|query|i18n|identity|platform|text)\.ts$|App\.tsx$|main\.tsx$|locales[\\/]en\.json$|pages[\\/]Timeline\.tsx$|components[\\/]core[\\/](?:NoteCard|Editor|Icon|Menu|Toast|ConfirmDialog)\.tsx$|features[\\/]TimelineSlots\.tsx$)/,
             },
           ],
         },

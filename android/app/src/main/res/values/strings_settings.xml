@@ -6,7 +6,6 @@
     <string name="settings_of_on">%1$d of %2$d on</string>
     <string name="settings_connect_your_server_to_choose_plugins">Connect your server to choose plugins</string>
     <string name="settings_sync_to_load_your_plugins">Sync to load your plugins</string>
-    <string name="settings_server">Server</string>
     <string name="settings_connect_to_your_server">Connect to your server</string>
     <string name="settings_sign_in_or_scan_a_pairing_code">Sign in or scan a pairing code. Your notes stay on this phone.</string>
     <string name="settings_this_phone_is">This phone is “%1$s”</string>
@@ -62,8 +61,6 @@
     <string name="settings_allow_on_this_phone">Allow on this phone</string>
     <string name="settings_audio_stays_on_this_phone_dictation_keeps">Audio stays on this phone. Dictation keeps no recordings.</string>
     <string name="settings_language">Language</string>
-    <string name="settings_italian">Italian</string>
-    <string name="settings_english">English</string>
     <string name="settings_is_ready_offline">%1$s is ready offline.</string>
     <string name="settings_needs_a_one_time_download_to_work">%1$s needs a one-time download to work offline.</string>
     <string name="settings_couldn_t_check_whether_works_offline">Couldn\'t check whether %1$s works offline.</string>
@@ -96,8 +93,6 @@
     <string name="settings_text_size_3cc6e">Text size</string>
     <string name="settings_a_thought_worth_keeping_in_your_own">A thought worth keeping, in your own words.</string>
     <string name="settings_a_loose_idea">A loose idea</string>
-    <string name="settings_idea">#idea</string>
-    <string name="settings_later">#later</string>
     <string name="settings_colour_pack_is_unavailable">Colour pack is unavailable.</string>
     <string name="settings_unavailable">Unavailable · %1$s</string>
     <string name="settings_that_pairing_code_isn_t_valid_scan">That pairing code isn\'t valid. Scan or paste the code from the web app\'s Settings → Devices.</string>
@@ -248,8 +243,6 @@
     <string name="settings_ai">AI</string>
     <string name="settings_change_route_in_the_web_app_owner">Change route in the web app · owner sign-in</string>
     <string name="settings_run">Run</string>
-    <string name="settings_no_commands_are_declared">No commands are declared.</string>
-    <string name="settings_command">Command</string>
     <string name="settings_open_a_note_to_run_this_command">%1$s · Open a note to run this command</string>
     <string name="settings_activity">Activity</string>
     <string name="settings_no_runs_yet">No runs yet</string>
@@ -299,7 +292,6 @@
     <string name="settings_transcription">Transcription</string>
     <string name="settings_note_text_to_at">%1$s: note text to %2$s at %3$s, %4$s</string>
     <string name="settings_no_model_is_set_up">%1$s: no model is set up</string>
-    <string name="settings_fetches_the_linked_page_from_your_server">Fetches the linked page from your server</string>
     <string name="settings_outbound_network_destinations_are_unavailable">Outbound network destinations are unavailable</string>
     <string name="settings_recognition_uses_this_phone_or_its_speech">Recognition uses this phone or its speech provider, according to this phone’s setting</string>
     <string name="settings_stays_on_the_phone">Stays on the phone</string>
@@ -359,7 +351,6 @@
     <string name="settings_everything_else_works_to_turn_it_on">Everything else works. To turn it on, set the SPUNTO_AI_* variables and restart the server.</string>
     <string name="settings_ai_search">AI search</string>
     <string name="settings_ai_models">AI models</string>
-    <string name="settings_choose_models_and_run_a_check_in">Choose models and run a check in the web app</string>
     <string name="settings_notes_stay">Your notes stay on this phone.</string>
     <string name="settings_sign_out_online">This phone also leaves Devices in the web app.</string>
     <string name="settings_sign_out_offline">This phone stays listed under Devices in the web app until you remove it there.</string>

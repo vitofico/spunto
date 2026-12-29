@@ -6,7 +6,6 @@
     <string name="settings_of_on">%1$d von %2$d aktiviert</string>
     <string name="settings_connect_your_server_to_choose_plugins">Verbinde deinen Server, um Erweiterungen auszuwählen</string>
     <string name="settings_sync_to_load_your_plugins">Synchronisiere, um deine Erweiterungen zu laden</string>
-    <string name="settings_server">Server</string>
     <string name="settings_connect_to_your_server">Server verbinden</string>
     <string name="settings_sign_in_or_scan_a_pairing_code">Melde dich an oder scanne einen Kopplungscode. Deine Notizen bleiben auf diesem Telefon.</string>
     <string name="settings_this_phone_is">Dieses Telefon heißt „%1$s“</string>
@@ -62,8 +61,6 @@
     <string name="settings_allow_on_this_phone">Auf diesem Telefon erlauben</string>
     <string name="settings_audio_stays_on_this_phone_dictation_keeps">Audio bleibt auf diesem Telefon. Das Diktieren speichert keine Aufnahmen.</string>
     <string name="settings_language">Sprache</string>
-    <string name="settings_italian">Italienisch</string>
-    <string name="settings_english">Englisch</string>
     <string name="settings_is_ready_offline">%1$s ist offline verfügbar.</string>
     <string name="settings_needs_a_one_time_download_to_work">%1$s benötigt einen einmaligen Download für die Offline-Nutzung.</string>
     <string name="settings_couldn_t_check_whether_works_offline">Es konnte nicht geprüft werden, ob %1$s offline funktioniert.</string>
@@ -96,8 +93,6 @@
     <string name="settings_text_size_3cc6e">Textgröße</string>
     <string name="settings_a_thought_worth_keeping_in_your_own">Ein Gedanke, den du in deinen eigenen Worten festhalten möchtest.</string>
     <string name="settings_a_loose_idea">Eine lose Idee</string>
-    <string name="settings_idea">#idee</string>
-    <string name="settings_later">#später</string>
     <string name="settings_colour_pack_is_unavailable">Farbpaket nicht verfügbar.</string>
     <string name="settings_unavailable">Nicht verfügbar · %1$s</string>
     <string name="settings_that_pairing_code_isn_t_valid_scan">Dieser Kopplungscode ist ungültig. Scanne oder füge den Code aus Einstellungen → Geräte in der Web-App ein.</string>
@@ -248,8 +243,6 @@
     <string name="settings_ai">KI</string>
     <string name="settings_change_route_in_the_web_app_owner">Route in der Web-App ändern · Anmeldung als Eigentümer</string>
     <string name="settings_run">Ausführen</string>
-    <string name="settings_no_commands_are_declared">Keine Befehle angegeben.</string>
-    <string name="settings_command">Befehl</string>
     <string name="settings_open_a_note_to_run_this_command">%1$s · Öffne eine Notiz, um diesen Befehl auszuführen</string>
     <string name="settings_activity">Aktivität</string>
     <string name="settings_no_runs_yet">Noch keine Ausführungen</string>
@@ -299,7 +292,6 @@
     <string name="settings_transcription">Transkription</string>
     <string name="settings_note_text_to_at">%1$s: Notiztext an %2$s auf %3$s, %4$s</string>
     <string name="settings_no_model_is_set_up">%1$s: kein Modell eingerichtet</string>
-    <string name="settings_fetches_the_linked_page_from_your_server">Ruft die verlinkte Seite von deinem Server ab</string>
     <string name="settings_outbound_network_destinations_are_unavailable">Ausgehende Netzwerkziele nicht verfügbar</string>
     <string name="settings_recognition_uses_this_phone_or_its_speech">Die Erkennung verwendet dieses Telefon oder seinen Sprachanbieter, je nach Telefoneinstellung</string>
     <string name="settings_stays_on_the_phone">Bleibt auf dem Telefon</string>
@@ -359,7 +351,6 @@
     <string name="settings_everything_else_works_to_turn_it_on">Alles andere funktioniert. Lege zum Aktivieren die Variablen SPUNTO_AI_* fest und starte den Server neu.</string>
     <string name="settings_ai_search">KI-Suche</string>
     <string name="settings_ai_models">KI-Modelle</string>
-    <string name="settings_choose_models_and_run_a_check_in">Modelle auswählen und eine Prüfung in der Web-App starten</string>
     <string name="settings_notes_stay">Deine Notizen bleiben auf diesem Telefon.</string>
     <string name="settings_sign_out_online">Dieses Telefon wird auch unter Geräte in der Web-App entfernt.</string>
     <string name="settings_sign_out_offline">Dieses Telefon bleibt unter Geräte in der Web-App aufgeführt, bis du es dort entfernst.</string>

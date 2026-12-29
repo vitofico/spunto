@@ -83,16 +83,14 @@ def _code_mask(body: str) -> bytearray:
 
 def labels(body: str) -> list[Label]:
     """Return every label occurrence, including duplicates, with exact token spans."""
+    at = body.find("#")
+    if at < 0:
+        return []
     protected = _code_mask(body)
     result = []
-    at = 0
-    while at < len(body):
-        if (
-            body[at] != "#"
-            or protected[at]
-            or (at and not (body[at - 1].isspace() or body[at - 1] in "(["))
-        ):
-            at += 1
+    while at >= 0:
+        if protected[at] or (at and not (body[at - 1].isspace() or body[at - 1] in "([")):
+            at = body.find("#", at + 1)
             continue
         end = at + 1
         while end < len(body) and not protected[end]:
@@ -107,7 +105,7 @@ def labels(body: str) -> list[Label]:
             pass
         else:
             result.append(Label(key, unicodedata.normalize("NFC", path), at, end))
-        at = end
+        at = body.find("#", end)
     return result
 
 
@@ -313,8 +311,14 @@ def search_query(q: str, *, match_any: bool = False) -> tuple[str, list[str]]:
     return query, list(dict.fromkeys(token.path for token in filters))
 
 
+def has_task_marker(body: str) -> bool:
+    return "[ ]" in body or "[x]" in body or "[X]" in body
+
+
 def task_counts(body: str) -> tuple[int, int]:
     """Count checkbox lines consistently, excluding block and inline code."""
+    if not has_task_marker(body):
+        return 0, 0
     opened, total = 0, 0
     for token in MarkdownIt().parse(body):
         if token.type != "inline":

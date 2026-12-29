@@ -273,9 +273,3 @@ def build_zip(
         raise
     finally:
         conn.close()
-
-
-def export_is_partial(path: Path) -> bool:
-    """An inexpensive completion signal for the download response header."""
-    with zipfile.ZipFile(path) as archive:
-        return "export-manifest.json" in archive.namelist()

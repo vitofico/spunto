@@ -10,7 +10,6 @@
     <string name="collections_draft">Brouillon</string>
     <string name="collections_source_count">Sources : %1$d</string>
     <string name="collections_more">Plus de collections</string>
-    <string name="collections_details">Détails de la collection</string>
     <string name="collections_name">Nom de la collection</string>
     <string name="collections_goal">Sur quoi travaillez-vous ?</string>
     <string name="collections_brief">Introduction (facultative)</string>
@@ -54,12 +53,10 @@
     <string name="collections_delete">Supprimer la collection</string>
     <string name="collections_confirm_delete">Supprimer cette collection ? Ses notes restent dans votre bibliothèque.</string>
     <string name="collections_save_snapshot">Conserver une copie privée</string>
-    <string name="collections_manual">Choisir les notes manuellement</string>
     <string name="collections_delta">Suggestions ajoutées : %1$d. Supprimées : %2$d.</string>
     <string name="plugin_note_assist_name">Assistance aux notes</string>
     <string name="plugin_note_assist_description">Trouvez des passages pertinents et des suggestions pour Collections et Décisions à la demande.</string>
     <string name="collections_assist_goal">Que doit chercher le modèle ?</string>
-    <string name="collections_intro_source">Cette note est une source de l’introduction. Videz l’introduction pour la retirer.</string>
     <string name="collections_edit">Modifier la collection</string>
     <string name="collections_discussion">Discuter</string>
     <string name="collections_recent_search">Rechercher des nouveautés</string>

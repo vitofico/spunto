@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
-import io.theficos.spunto.core.model.processPluginPublications
 import io.theficos.spunto.core.model.PluginPublicationFence
 import android.net.ConnectivityManager
 import android.net.Network

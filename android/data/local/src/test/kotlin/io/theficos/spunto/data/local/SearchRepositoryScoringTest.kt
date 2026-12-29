@@ -74,7 +74,7 @@ class SearchRepositoryScoringTest {
         // on explicit helper input permutations in SearchRankingTest.
         val legacy = candidates.sortedWith(
             compareByDescending<RankedNote> { bm25(it.info) }.thenByDescending { it.note.updatedAt },
-        ).map { it.note.note() }
+        ).map { it.note }
         val actual = repository.search("rankprobe")
         assertEquals(legacy.map { it.id }, actual.map { it.id })
         assertEquals(legacy, actual)
@@ -102,6 +102,21 @@ class SearchRepositoryScoringTest {
         assertTrue(plan.toString(), fts >= 0 && lookup > fts)
         assertEquals(listOf(first, outside, second), repository.search("cafe"))
         assertEquals(listOf(first, second), repository.search("café #work", 10L, 12L))
+    }
+
+    @Test fun commonSearchPathsSkipStoredIndexTextAndKeepPendingState(): Unit = runBlocking {
+        val note = Note(uuidV7(), "Probe #work\n" + "more ".repeat(2000),
+            pending = true, syncError = "synthetic", trashedAt = 123)
+        db.withTransaction { repository.putNote(note) }
+        for (query in listOf("probe", "#work")) {
+            val sql = searchCandidates(searchQuery(query), null, null)
+            db.openHelper.readableDatabase.query(sql).use { cursor ->
+                for (unused in listOf("foldedBody", "foldedTitle", "bodyHash", "pendingBaseHash")) {
+                    assertEquals(unused, -1, cursor.getColumnIndex(unused))
+                }
+            }
+            assertEquals(listOf(note), repository.search(query))
+        }
     }
 
     @Test fun labelOnlyAndCombinedKeepBodySemanticsAndVisibility(): Unit = runBlocking {

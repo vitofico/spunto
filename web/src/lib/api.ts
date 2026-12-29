@@ -106,9 +106,8 @@ export const generatedClient = createClient<paths>({
   credentials: "same-origin",
   fetch: async (input) => {
     const generation = requestGeneration();
-    const request = new Request(input);
     const response = await globalThis.fetch(
-      new Request(request, { headers: workspaceHeaders(request.headers) }),
+      new Request(input, { headers: workspaceHeaders(input.headers) }),
     );
     assertCurrentRequest(generation);
     responseGenerations.set(response, generation);
@@ -510,13 +509,26 @@ export const api = {
         params: { path: { id } },
       }),
     ),
-  search: (q: string, filters: SearchFilters = {}, signal?: AbortSignal) =>
-    result<SearchPage>(
+  search: async (
+    q: string,
+    filters: SearchFilters = {},
+    signal?: AbortSignal,
+  ) => {
+    if (signal) {
+      // A render can drop and reattach a search observer in the same turn.
+      // Avoid dispatching the discarded keyword and hybrid searches.
+      const generation = requestGeneration();
+      await Promise.resolve();
+      signal.throwIfAborted();
+      assertCurrentRequest(generation);
+    }
+    return result<SearchPage>(
       generatedClient.GET("/api/v1/search", {
         params: { query: { q, ...filters, render: "html" } },
         signal,
       }),
-    ),
+    );
+  },
   labels: () => request<{ labels: Label[]; total: number }>("/api/v1/labels"),
   history: (id: string) =>
     request<Revision[]>(`/api/v1/notes/${segment(id)}/revisions`),

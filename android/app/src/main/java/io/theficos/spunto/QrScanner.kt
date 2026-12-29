@@ -2,7 +2,6 @@
 @file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package io.theficos.spunto
 
-import android.content.res.Resources
 
 import android.content.Context
 import android.Manifest

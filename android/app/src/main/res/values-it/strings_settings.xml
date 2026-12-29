@@ -6,7 +6,6 @@
     <string name="settings_of_on">%1$d di %2$d attivi</string>
     <string name="settings_connect_your_server_to_choose_plugins">Collega il server per scegliere i plugin</string>
     <string name="settings_sync_to_load_your_plugins">Sincronizza per caricare i plugin</string>
-    <string name="settings_server">Server</string>
     <string name="settings_connect_to_your_server">Collega il tuo server</string>
     <string name="settings_sign_in_or_scan_a_pairing_code">Accedi o scansiona un codice di abbinamento. Le note restano su questo telefono.</string>
     <string name="settings_this_phone_is">Questo telefono è «%1$s»</string>
@@ -62,8 +61,6 @@
     <string name="settings_allow_on_this_phone">Consenti su questo telefono</string>
     <string name="settings_audio_stays_on_this_phone_dictation_keeps">L’audio resta su questo telefono. La dettatura non conserva registrazioni.</string>
     <string name="settings_language">Lingua</string>
-    <string name="settings_italian">Italiano</string>
-    <string name="settings_english">Inglese</string>
     <string name="settings_is_ready_offline">%1$s è pronto offline.</string>
     <string name="settings_needs_a_one_time_download_to_work">%1$s richiede un download iniziale per funzionare offline.</string>
     <string name="settings_couldn_t_check_whether_works_offline">Impossibile verificare se %1$s funziona offline.</string>
@@ -96,8 +93,6 @@
     <string name="settings_text_size_3cc6e">Dimensione del testo</string>
     <string name="settings_a_thought_worth_keeping_in_your_own">Un pensiero da conservare, con parole tue.</string>
     <string name="settings_a_loose_idea">Un’idea libera</string>
-    <string name="settings_idea">#idea</string>
-    <string name="settings_later">#dopo</string>
     <string name="settings_colour_pack_is_unavailable">Il pacchetto colori non è disponibile.</string>
     <string name="settings_unavailable">Non disponibile · %1$s</string>
     <string name="settings_that_pairing_code_isn_t_valid_scan">Il codice di abbinamento non è valido. Scansiona o incolla il codice da Impostazioni → Dispositivi nell’app web.</string>
@@ -248,8 +243,6 @@
     <string name="settings_ai">IA</string>
     <string name="settings_change_route_in_the_web_app_owner">Cambia percorso nell’app web · accesso del proprietario</string>
     <string name="settings_run">Esegui</string>
-    <string name="settings_no_commands_are_declared">Nessun comando dichiarato.</string>
-    <string name="settings_command">Comando</string>
     <string name="settings_open_a_note_to_run_this_command">%1$s · Apri una nota per eseguire questo comando</string>
     <string name="settings_activity">Attività</string>
     <string name="settings_no_runs_yet">Nessuna esecuzione</string>
@@ -299,7 +292,6 @@
     <string name="settings_transcription">Trascrizione</string>
     <string name="settings_note_text_to_at">%1$s: testo delle note a %2$s su %3$s, %4$s</string>
     <string name="settings_no_model_is_set_up">%1$s: nessun modello configurato</string>
-    <string name="settings_fetches_the_linked_page_from_your_server">Recupera la pagina collegata dal tuo server</string>
     <string name="settings_outbound_network_destinations_are_unavailable">Destinazioni di rete in uscita non disponibili</string>
     <string name="settings_recognition_uses_this_phone_or_its_speech">Il riconoscimento usa questo telefono o il suo fornitore vocale, secondo l’impostazione del telefono</string>
     <string name="settings_stays_on_the_phone">Resta sul telefono</string>
@@ -359,7 +351,6 @@
     <string name="settings_everything_else_works_to_turn_it_on">Tutto il resto funziona. Per attivare l’IA, imposta le variabili SPUNTO_AI_* e riavvia il server.</string>
     <string name="settings_ai_search">Ricerca IA</string>
     <string name="settings_ai_models">Modelli IA</string>
-    <string name="settings_choose_models_and_run_a_check_in">Scegli i modelli ed esegui una verifica nell’app web</string>
     <string name="settings_notes_stay">Le note restano su questo telefono.</string>
     <string name="settings_sign_out_online">Questo telefono viene rimosso anche da Dispositivi nell’app web.</string>
     <string name="settings_sign_out_offline">Questo telefono resta in Dispositivi nell’app web finché non lo rimuovi da lì.</string>

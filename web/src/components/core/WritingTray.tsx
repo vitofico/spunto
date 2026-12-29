@@ -10,7 +10,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import { libraryCommandAvailable } from "../../features/Slots";
+import { libraryCommandAvailable } from "../../features/TimelineSlots";
 import { supportsConversationalAsk } from "../../features/askConversationData";
 import { api } from "../../lib/api";
 import {

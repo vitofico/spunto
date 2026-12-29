@@ -28,11 +28,8 @@ import {
   useWorkspaceRole,
 } from "./lib";
 import { useInstanceAppearance } from "./features/Appearance";
-import {
-  libraryCommandAvailable,
-  usePlugins,
-  type CommandOrigin,
-} from "./features/Slots";
+import { libraryCommandAvailable, usePlugins } from "./features/TimelineSlots";
+import type { CommandOrigin } from "./features/Slots";
 import Timeline from "./pages/Timeline";
 import { Icon } from "./components/core/Icon";
 import { useToast } from "./components/core/Toast";

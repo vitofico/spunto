@@ -10,7 +10,6 @@
     <string name="collections_draft">Bozza</string>
     <string name="collections_source_count">Fonti: %1$d</string>
     <string name="collections_more">Altre raccolte</string>
-    <string name="collections_details">Dettagli della raccolta</string>
     <string name="collections_name">Nome della raccolta</string>
     <string name="collections_goal">A cosa stai lavorando?</string>
     <string name="collections_brief">Introduzione (facoltativa)</string>
@@ -54,12 +53,10 @@
     <string name="collections_delete">Elimina raccolta</string>
     <string name="collections_confirm_delete">Eliminare questa raccolta? Le note resteranno nella tua raccolta di note.</string>
     <string name="collections_save_snapshot">Salva come nota privata</string>
-    <string name="collections_manual">Scegli le note manualmente</string>
     <string name="collections_delta">Suggerimenti aggiunti: %1$d. Rimossi: %2$d.</string>
     <string name="plugin_note_assist_name">Assistenza per le note</string>
     <string name="plugin_note_assist_description">Trova passaggi pertinenti e suggerimenti per Raccolte e Decisioni, su richiesta.</string>
     <string name="collections_assist_goal">Cosa deve cercare il modello?</string>
-    <string name="collections_intro_source">Questa nota è una fonte dell’introduzione. Svuota l’introduzione per rimuoverla.</string>
     <string name="collections_edit">Modifica raccolta</string>
     <string name="collections_discussion">Discuti</string>
     <string name="collections_recent_search">Cerca aggiornamenti</string>

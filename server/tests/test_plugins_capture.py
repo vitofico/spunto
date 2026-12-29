@@ -613,6 +613,8 @@ def test_page_title_ignores_later_titles_and_icon_names():
     [
         ("iso-8859-1", 'text/html; charset="ISO-8859-1"', ""),
         ("cp1252", "text/html", '<meta charset="windows-1252">'),
+        ("iso-8859-9", "text/html; charset=ISO-8859-9", ""),
+        ("tis-620", "text/html", '<meta charset="TIS-620">'),
         (
             "shift_jis",
             "text/html",
@@ -626,7 +628,11 @@ def test_page_title_ignores_later_titles_and_icon_names():
     ],
 )
 def test_page_is_read_in_its_declared_character_set(encoding, content_type, head):
-    words = "日本語 テキスト" if encoding == "shift_jis" else "Perché no caffè"
+    words = {
+        "shift_jis": "日本語 テキスト",
+        "iso-8859-9": "Işık ve çiğdem",
+        "tis-620": "สวัสดี",
+    }.get(encoding, "Perché no caffè")
     page = f"{head}<title>{words}</title><p>{words}</p>".encode(encoding)
     assert page_details(page, content_type)[:2] == (words, words)
 

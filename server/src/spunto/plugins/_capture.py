@@ -265,6 +265,14 @@ PAGE_CODECS = frozenset(
     "iso8859-8 iso8859-10 iso8859-13 iso8859-14 iso8859-15 iso8859-16 koi8-r koi8-u mac-roman "
     "mac-cyrillic gb2312 gbk gb18030 big5 big5hkscs euc_jp iso2022_jp shift_jis euc_kr".split()
 )
+# Browsers read these as their Windows superset.
+WINDOWS_SUPERSETS = {
+    "ascii": "cp1252",
+    "iso8859-1": "cp1252",
+    "iso8859-9": "cp1254",
+    "iso8859-11": "cp874",
+    "tis-620": "cp874",
+}
 
 
 def _page_codec(declaration):
@@ -273,8 +281,7 @@ def _page_codec(declaration):
         name = codecs.lookup(match[1]).name if match else ""
     except LookupError, ValueError:
         return None
-    # Browsers read both of these as their Windows superset.
-    name = "cp1252" if name in {"iso8859-1", "ascii"} else name
+    name = WINDOWS_SUPERSETS.get(name, name)
     return name if name in PAGE_CODECS else None
 
 

@@ -1031,6 +1031,37 @@ async def test_job_whose_outcome_was_not_recorded_runs_again(tmp_path, monkeypat
 
 
 @pytest.mark.anyio
+async def test_interrupted_twins_become_one_queued_job(tmp_path, monkeypatch):
+    # A job can queue its own next run, which starts before the first one is recorded as done.
+    plugin = Plugin("example")
+    settings = SimpleNamespace(data_dir=tmp_path, plugins="", tz="UTC")
+    async with harness(tmp_path, settings, catalog=[bind(monkeypatch, plugin)]) as host:
+        async with host.store.write() as conn:
+            for name, note, updated in (
+                ("older", None, 1),
+                ("newer", None, 2),
+                ("other", "note", 1),
+                ("live", None, 3),
+            ):
+                await conn.execute(
+                    "INSERT INTO job(plugin_id,kind,note_id,args,priority,status,run_after,"
+                    "created_at,updated_at) VALUES('example','job:work',?,?,0,'running',0,0,?)",
+                    (note, json.dumps({"name": name}), updated),
+                )
+            rows = await conn.execute_fetchall("SELECT id,args FROM job")
+            live = next(row["id"] for row in rows if json.loads(row["args"])["name"] == "live")
+            host.claim_receipts[live] = "receipt"
+            await host._requeue_orphans(conn)
+            jobs = await conn.execute_fetchall("SELECT args,status FROM job")
+        host.claim_receipts.clear()
+        assert {json.loads(row["args"])["name"]: row["status"] for row in jobs} == {
+            "newer": "queued",
+            "other": "queued",
+            "live": "running",
+        }
+
+
+@pytest.mark.anyio
 async def test_failed_job_keeps_its_stable_code(tmp_path, monkeypatch):
     from spunto.ai.errors import AIError
     from spunto.api.access import _job_progress

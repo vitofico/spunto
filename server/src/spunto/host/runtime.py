@@ -1600,12 +1600,16 @@ class Host:
         # The SQLite data lock proves that a running row without a local receipt has no owner:
         # its process stopped, or a database error interrupted its bookkeeping.
         owned = list(self.claim_receipts)
-        orphan = "status='running' AND id NOT IN (" + ",".join("?" for _ in owned) + ")"
+        marks = ",".join("?" for _ in owned)
+        orphan = f"job.status='running' AND job.id NOT IN ({marks})"
+        # Only one queued row may stand for the same work: a queued one, or else the newest orphan.
         await conn.execute(
             f"DELETE FROM job WHERE {orphan} AND EXISTS "  # noqa: S608
             "(SELECT 1 FROM job q WHERE q.plugin_id=job.plugin_id AND q.kind=job.kind "
-            "AND ifnull(q.note_id,'')=ifnull(job.note_id,'') AND q.status='queued')",
-            owned,
+            "AND ifnull(q.note_id,'')=ifnull(job.note_id,'') AND (q.status='queued' "
+            f"OR (q.status='running' AND q.id NOT IN ({marks}) "
+            "AND (q.updated_at,q.id)>(job.updated_at,job.id))))",
+            [*owned, *owned],
         )
         await conn.execute(
             "UPDATE job SET status='queued',lease_until=NULL,run_receipt=NULL,"  # noqa: S608

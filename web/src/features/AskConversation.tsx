@@ -223,7 +223,6 @@ export default function AskConversation({
       setTurns((prior) =>
         [...prior, { id: attempt, question, value: result }].slice(-20),
       );
-      void client.invalidateQueries({ queryKey: ["notes"] });
     } catch (error) {
       if (
         alive.current &&
@@ -244,6 +243,7 @@ export default function AskConversation({
         });
       }
     } finally {
+      void client.invalidateQueries({ queryKey: ["ai-estimate"] });
       if (alive.current && attempt === revision.current) setPending(null);
     }
   }

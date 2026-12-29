@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -262,4 +262,34 @@ it("keeps accent/device choices independent and shows failed packs as disabled",
   expect(readDeviceAppearance()).toEqual({ mode: "dark" });
   expect(save).toHaveBeenCalledTimes(1);
   client.clear();
+});
+
+it("says when an installed pack could not be loaded and asks for it again", async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  client.setQueryData(["settings"], {
+    theme: "river-ink",
+    theme_accent: null,
+    plugin_order: [],
+    hidden_views: [],
+    hidden_mcp_tools: [],
+  });
+  client.setQueryData(["manifest"], manifest([installed]));
+  render(
+    <QueryClientProvider client={client}>
+      <AppearancePanel />
+    </QueryClientProvider>,
+  );
+  const first = packLink();
+  act(() => void first.dispatchEvent(new Event("error")));
+  expect(screen.getByRole("alert").textContent).toMatch(
+    /^River Ink could not be loaded/,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(packLink()).not.toBe(first);
+  expect(packLink().getAttribute("href")).toBe(first.getAttribute("href"));
+  act(() => void packLink().dispatchEvent(new Event("load")));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(document.documentElement.dataset.theme).toBe("river-ink");
 });

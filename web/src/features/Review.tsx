@@ -11,6 +11,7 @@ import { useDocumentTitle } from "../lib/useDocumentTitle";
 import type { Suggestion } from "../lib/types";
 import { Dialog } from "./Dialog";
 import { NoteReference } from "./Vocabulary";
+import { ErrorLine } from "./SettingsParts";
 import styles from "./Feature.module.css";
 import { SuggestionPreview, suggestionTitle } from "./SuggestionPreview";
 import { requiresSuggestionPreview, suggestionReason } from "./suggestionTitle";
@@ -138,9 +139,7 @@ export function ReviewPage() {
       {query.isPending ? (
         <p>{t("review.loading_suggestions")}</p>
       ) : query.isError ? (
-        <p className="error" role="alert">
-          {query.error.message}
-        </p>
+        <ErrorLine error={query.error} onRetry={query.refetch} />
       ) : !suggestions.length ? (
         <div className="empty">
           <h2>{t("review.all_caught_up")}</h2>

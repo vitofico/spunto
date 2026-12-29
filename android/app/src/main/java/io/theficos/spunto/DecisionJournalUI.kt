@@ -1,7 +1,7 @@
 @file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package io.theficos.spunto
 
-import android.content.res.Resources
+import android.content.Context
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
@@ -216,7 +216,8 @@ private val serverHistoryDate = DateTimeFormatter.ofPattern("d MMMM uuuu, HH:mm 
     .withResolverStyle(ResolverStyle.STRICT)
 
 /** This recognizes the journal command's summary and outcome labels. Note content is rendered separately. */
-internal fun localizedJournalLabel(resources: Resources, value: String): String {
+internal fun localizedJournalLabel(context: Context, value: String): String {
+    val resources = context.resources
     journalStatuses[value]?.let { return resources.getString(it) }
     val locale = resources.configuration.locales[0]
     scheduledReview.matchEntire(value)?.destructured?.let { (status, timing, date) ->
@@ -227,7 +228,7 @@ internal fun localizedJournalLabel(resources: Resources, value: String): String 
     }
     outcomeHistory.matchEntire(value)?.destructured?.let { (status, stamp) ->
         val date = try { LocalDateTime.parse(stamp, serverHistoryDate) } catch (_: DateTimeParseException) { return value }
-        val displayed = date.format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale))
+        val displayed = date.format(momentFormat(context))
         return "${resources.getString(journalStatuses.getValue(status))} · $displayed UTC"
     }
     return value

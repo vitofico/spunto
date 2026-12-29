@@ -42,3 +42,13 @@ internal fun localOperationMessage(resources:Resources,error:LocalOperationExcep
  LocalOperationProblem.ReplacementSuperseded -> R.string.local_problem_replacement_superseded
  LocalOperationProblem.MergeSuperseded -> R.string.local_problem_merge_superseded
 })
+
+/** The phone itself could not finish: storage, database or permission. A plain I/O error stays a connection problem unless the storage is full. */
+internal fun isLocalFailure(error:Exception)=error is android.database.sqlite.SQLiteException || error is IllegalStateException || error is SecurityException ||
+ error is java.io.FileNotFoundException || error is java.io.IOException && (error.cause as? android.system.ErrnoException)?.errno==android.system.OsConstants.ENOSPC
+/** What to say about a failure without its own guidance. Only the exception's class is logged. */
+internal fun unexpectedFailureMessage(resources:Resources,error:Exception):String {
+ if(!isLocalFailure(error)) return resources.getString(R.string.sys_server_unreachable)
+ android.util.Log.w("Spunto","Local operation failed: ${error.javaClass.name}")
+ return resources.getString(R.string.sys_phone_failure)
+}

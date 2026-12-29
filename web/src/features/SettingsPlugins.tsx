@@ -821,7 +821,7 @@ export function PluginManager() {
           </section>
         );
       })}
-      <ErrorLine error={query.error} />
+      <ErrorLine error={query.error} onRetry={query.refetch} />
       {canConfirmEnable && pendingEnable && (
         <PermissionDialog
           plugin={pendingEnable}

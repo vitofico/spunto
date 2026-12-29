@@ -11,6 +11,7 @@ import { outgoingShares, type OutgoingGrant } from "../lib/collaborationApi";
 import { t } from "../lib/i18n";
 import { useConfirm } from "../components/core/ConfirmDialog";
 import { formatWhen } from "./format";
+import { ErrorLine } from "./SettingsParts";
 export function OutgoingShares() {
   const owner = useOwner(),
     client = useQueryClient();
@@ -82,11 +83,13 @@ export function OutgoingShares() {
           ))}
       </ul>
       {query.isPending && <p role="status">{t("app.opening")}</p>}
-      {(query.error || revoke.error) && (
-        <p className="error" role="alert">
-          {(query.error || revoke.error)?.message}
-        </p>
-      )}
+      <ErrorLine
+        error={query.error}
+        onRetry={
+          query.isFetchNextPageError ? query.fetchNextPage : query.refetch
+        }
+      />
+      <ErrorLine error={revoke.error} />
       {query.hasNextPage && (
         <button
           className="button"

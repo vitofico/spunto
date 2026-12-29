@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
@@ -93,7 +95,7 @@ fun webLink(target:String):String? = target.takeIf {it.startsWith("https://",ign
 internal fun internalMarkdownTarget(target:String):Boolean = target.startsWith("/n/") || attachmentTarget.matches(target)
 internal fun checklistLines(body:String)=taskMarkers(body).map {it.line}
 fun hasOpenTasks(body:String)=taskMarkers(body).any {!it.checked}
-/** Native text renderer; raw HTML is never executed. Taps outside links and labels fall through to the caller (open or edit the note); [onText] hears where in the source a finger lands on the text first (null when unmapped). */
+/** Native text renderer; raw HTML is shown as the text it is, never interpreted. Taps outside links and labels fall through to the caller (open or edit the note); [onText] hears where in the source a finger lands on the text first (null when unmapped). */
 @Composable fun Markdown(body:String, machine:Boolean=false, onLink:((String)->Unit)?=null, onLabel:((String)->Unit)?=null, onText:((Int?)->Unit)?=null, maxLines:Int?=null, hideLabels:Boolean=false, onToggle: ((Int)->Unit)? = null, noteNames:Map<String,String> = emptyMap()) {
  val document=remember(body,hideLabels) { parser.parse(body).let {if(hideLabels) hidePreviewLabels(it,body) else it} }
  val tasks=remember(body) { taskMarkers(body).associateBy {it.line} }
@@ -163,11 +165,11 @@ internal fun sourceOffset(body:String,start:Int,end:Int,rendered:CharSequence,of
   return
  }
  when(current) {
-  is Heading -> TappableText(renderInline(current),if(LocalCompactMarkdown.current) markdownBodyStyle(machine,SpuntoType.reading) else if(current.level<=2) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,links.tap(current))
+  is Heading -> TappableText(renderInline(current),if(LocalCompactMarkdown.current) markdownBodyStyle(machine,SpuntoType.reading) else if(current.level<=2) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,links.tap(current),if(LocalCompactMarkdown.current) Modifier else Modifier.semantics {heading()})
   is FencedCodeBlock -> Surface(color=MaterialTheme.colorScheme.surfaceVariant,contentColor=MaterialTheme.colorScheme.onSurface,shape=MaterialTheme.shapes.small) { TappableText(AnnotatedString(current.literal.trimEnd()),SpuntoType.mono,links.tap(current,line=1),Modifier.padding(SpuntoSpacing.s12)) }
   is IndentedCodeBlock -> TappableText(AnnotatedString(current.literal.trimEnd()),SpuntoType.mono,links.tap(current))
   is ThematicBreak -> HorizontalDivider()
-  is HtmlBlock -> Unit
+  is HtmlBlock -> MarkdownText(AnnotatedString(current.literal.trimEnd()),machine,tap=links.tap(current))
   is BulletList,is OrderedList -> Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
    var item=current.firstChild;var number=if(current is OrderedList) (current.markerStartNumber ?: 1) else 1
    while(item!=null) {
@@ -218,7 +220,7 @@ internal fun sourceOffset(body:String,start:Int,end:Int,rendered:CharSequence,of
   }
  }
 }
-private fun plain(node: Node):String = when(node) { is org.commonmark.node.Text -> node.literal; is Code -> node.literal; is SoftLineBreak,is HardLineBreak -> "\n"; else -> buildString { var child=node.firstChild; while(child!=null) { append(plain(child)); child=child.next } } }
+private fun plain(node: Node):String = when(node) { is org.commonmark.node.Text -> node.literal; is Code -> node.literal; is HtmlInline -> node.literal; is SoftLineBreak,is HardLineBreak -> "\n"; else -> buildString { var child=node.firstChild; while(child!=null) { append(plain(child)); child=child.next } } }
 /** Inline #labels, as the core tokenizer reads them outside code: a letter- or digit-led path of up to five segments after a space or bracket. */
 private val inlineLabel=Regex("(?<=^|[\\s(\\[])#([\\p{L}\\p{N}\\p{M}_-]+(?:/[\\p{L}\\p{N}\\p{M}_-]+){0,4})(?![\\p{L}\\p{N}\\p{M}_/-])")
 internal fun inlineLabels(text:String):List<IntRange> = inlineLabel.findAll(text).filterNot { match -> match.groupValues[1].substringBefore('/').all(Char::isDigit) }.map { it.range }.toList()
@@ -275,7 +277,8 @@ internal fun inline(node:Node,links:MarkdownLinks?,imageDescription:(String)->St
      if(builder.length>linkStart) builder.addStringAnnotation(sourceLinkEnd,(span.inputIndex+span.length).toString(),linkStart,builder.length)
     }
    }
-   is HtmlBlock,is HtmlInline -> Unit
+   is HtmlInline -> builder.append(n.literal)
+   is HtmlBlock -> {if(builder.length>0) builder.append("\n");builder.append(n.literal.trimEnd())}
    is org.commonmark.node.Paragraph,is Heading -> {if(builder.length>0) builder.append("\n");children()}
    is FencedCodeBlock -> {if(builder.length>0) builder.append("\n");val start=builder.length;builder.append(n.literal.trimEnd());code+=start until builder.length}
    is IndentedCodeBlock -> {if(builder.length>0) builder.append("\n");val start=builder.length;builder.append(n.literal.trimEnd());code+=start until builder.length}

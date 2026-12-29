@@ -44,8 +44,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 
 internal fun supportsNotePicker(manifest:JsonObject,pluginId:String):Boolean {
  val version=manifest.objects("plugins").firstOrNull {it.string("id")==pluginId}?.string("version")?.split('.') ?: return false
@@ -220,7 +218,7 @@ internal suspend fun searchPickerNotes(api:ApiClient,query:String,cursor:String?
  val resources=LocalContext.current.resources
  val locale=LocalConfiguration.current.locales[0]
  val context=LocalContext.current
- val dateFormat=remember(locale) {DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM).withLocale(locale)}
+ val dateFormat=remember(context,locale) {momentFormat(context)}
  val focus=LocalFocusManager.current
  var query by remember {mutableStateOf("")}
  var retry by remember {mutableIntStateOf(0)}

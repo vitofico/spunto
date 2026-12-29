@@ -469,7 +469,8 @@ internal fun withoutRepeatedResultHeading(component:JsonObject,header:String):Js
 /** One renderer for bare arrays, stored payloads and live command envelopes. */
 @Composable fun RenderOutput(model:SpuntoViewModel,data:JsonElement,onNote:(String)->Unit,onResult:((JsonObject)->Unit)?=null,commandScope:CoroutineScope?=null,onProposalOpen:()->Unit={},hideSuggestion:String="",onRunning:(Boolean)->Unit={},headingShown:String="") {
  val catalog by model.catalog.collectAsState()
- val resources=LocalContext.current.resources
+ val context=LocalContext.current
+ val resources=context.resources
  val online by model.online.collectAsState()
  val outputs by model.outputs.collectAsState()
  val canWrite by model.workspaceCanWrite.collectAsState()
@@ -543,7 +544,7 @@ internal fun withoutRepeatedResultHeading(component:JsonObject,header:String):Js
    }
    if(journal) when(component.string("type")) {
     "text" -> if(command=="journal") {
-     Text(localizedJournalLabel(resources,component.string("text")))
+     Text(localizedJournalLabel(context,component.string("text")))
      return@forEachIndexed
     }
     "form" -> {
@@ -584,7 +585,7 @@ internal fun withoutRepeatedResultHeading(component:JsonObject,header:String):Js
     onForm=if(canWrite && command.isNotBlank()) { args -> run(command,sourcePicker?.update(args) ?: JsonObject(initial+args)) } else null,
     formInitial=if(sourcePicker!=null) sourcePicker.args else initial,
     formHidden=if(sourcePicker!=null) setOf("selected_ids","max_sources") else initial.keys.filter { it=="note_id" }.toSet(),
-    noteReference={id,reason -> RoomReference(model,id,if(journal && command=="journal") localizedJournalLabel(resources,reason) else reason,onNote)},proposalPill=if(!canWrite) null else { pill ->
+    noteReference={id,reason -> RoomReference(model,id,if(journal && command=="journal") localizedJournalLabel(context,reason) else reason,onNote)},proposalPill=if(!canWrite) null else { pill ->
      val id=pill.string("suggestion_id")
      val proposal=outputs.firstOrNull {it.id==id && it.kind=="suggestion"}?.let(::proposalData)
      val pending=proposal?.takeIf {it.string("status")=="pending" && it.string("plugin")==plugin}

@@ -17,7 +17,7 @@ import { OutgoingShares } from "./OutgoingShares";
 import { NoteAudience } from "./NoteAudience";
 import { FollowSpace } from "./Notifications";
 import { Dialog } from "./Dialog";
-import { ErrorLine } from "./SettingsParts";
+import { ErrorLine, lastError } from "./SettingsParts";
 import styles from "./Feature.module.css";
 
 type GrantRole = Exclude<AccessGrant["role"], "owner">;
@@ -423,17 +423,9 @@ function HostedSpaces() {
         </button>
       </form>
       {role === "owner" && <OutgoingShares />}
-      <ErrorLine
-        error={
-          spaces.error ??
-          members.error ??
-          create.error ??
-          change.error ??
-          add.error ??
-          edit.error ??
-          remove.error
-        }
-      />
+      <ErrorLine error={spaces.error} onRetry={spaces.refetch} />
+      <ErrorLine error={members.error} onRetry={members.refetch} />
+      <ErrorLine error={lastError(create, change, add, edit, remove)} />
     </>
   );
 }
@@ -525,9 +517,8 @@ function NoteShareDialog({
         }
         pending={add.isPending}
       />
-      <ErrorLine
-        error={query.error ?? add.error ?? edit.error ?? remove.error}
-      />
+      <ErrorLine error={query.error} onRetry={query.refetch} />
+      <ErrorLine error={lastError(add, edit, remove)} />
     </Dialog>
   );
 }

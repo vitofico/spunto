@@ -37,6 +37,15 @@ class MarkdownLocalizationTest {
   compose.onNodeWithText("Verify [ ]").assertIsOff().performClick()
   compose.runOnIdle {org.junit.Assert.assertEquals(original,body.value)}
  }
+ @Test fun headingsAreHeadingsOnAPageAndPlainTextInAPreview() {
+  val compact=mutableStateOf(false)
+  compose.setContent {SpuntoTheme {CompositionLocalProvider(io.theficos.spunto.core.design.LocalCompactMarkdown provides compact.value) {Markdown("# Title\n\nBody\n\n<div>raw</div>")}}}
+  compose.onNodeWithText("Title").assert(isHeading())
+  compose.onNodeWithText("Body").assert(isHeading().not())
+  compose.onNodeWithText("<div>raw</div>").assertExists()
+  compose.runOnIdle {compact.value=true}
+  compose.onNodeWithText("Title").assert(isHeading().not())
+ }
  @Test fun imagePlaceholderUsesEveryResourceLocaleAndKeepsAltText() {
   val language=mutableStateOf("en")
   val base=InstrumentationRegistry.getInstrumentation().targetContext

@@ -142,7 +142,7 @@ internal fun DecisionManager(model: SpuntoViewModel, noteId: String?, onDetail: 
             val statusText = components.firstOrNull { it.string("type") == "text" }?.string("text").orEmpty()
             if (current != null && !current.trashed && (details || offline)) {
                 Text(context.displayTitle(current), style = MaterialTheme.typography.headlineSmall)
-                if (statusText.isNotEmpty()) Text(localizedJournalLabel(resources, statusText), style = MaterialTheme.typography.bodyMedium)
+                if (statusText.isNotEmpty()) Text(localizedJournalLabel(context, statusText), style = MaterialTheme.typography.bodyMedium)
                 val body = current.body.takeUnless { it.startsWith("# ") } ?: current.body.substringAfter('\n', "").trimStart()
                 Markdown(body, onLink = { if (it.startsWith("/n/")) onNote(it.removePrefix("/n/")) })
                 val outputs by model.outputs.collectAsState()
@@ -275,7 +275,7 @@ private fun DecisionManagerReference(model: SpuntoViewModel, id: String, reason:
     val current = note ?: return
     if (!current.trashed) ResultNoteLink(
         LocalContext.current.displayTitle(current),
-        localizedJournalLabel(LocalContext.current.resources, reason),
+        localizedJournalLabel(LocalContext.current, reason),
     ) { onDetail(id) }
 }
 

@@ -39,6 +39,7 @@
  <string name="sys_recording_stopped_text_kept">Aufnahme beendet. Dein Text bleibt erhalten.</string>
  <string name="sys_previous_recording">Die bereits zu diesem Entwurf gespeicherte Aufnahme wiederherstellen, speichern oder verwerfen.</string>
  <string name="sys_server_unreachable">Server nicht erreichbar. Deine Notizen bleiben auf diesem Telefon.</string>
+ <string name="sys_phone_failure">Das konnte auf dem Telefon nicht abgeschlossen werden. Prüfe den freien Speicherplatz und versuche es erneut.</string>
  <string name="sys_account_changed">Das Konto hat sich geändert. Mit dem aktuellen Konto fortfahren.</string>
  <string name="sys_same_server">Erneut am selben Server anmelden. Vor der Verbindung mit einer anderen Instanz abmelden.</string>
  <string name="sys_account_changed_pairing">Das Konto hat sich während der Kopplung geändert. Mit dem aktuellen Konto erneut versuchen.</string>

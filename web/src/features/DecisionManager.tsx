@@ -24,6 +24,7 @@ import { decisionsPath, decisionStatus } from "./decisionJournalData";
 import { Dialog } from "./Dialog";
 import { activePlugins, usePlugins } from "./Slots";
 import { record } from "./vocabularyData";
+import { ErrorLine } from "./SettingsParts";
 import styles from "./Feature.module.css";
 import journalStyles from "./DecisionManager.module.css";
 
@@ -548,7 +549,7 @@ export default function DecisionManager({ noteId }: { noteId?: string }) {
             </>
           )}
           {result.isPending && <p role="status">{t("plugins.running")}</p>}
-          {result.isError && <p role="alert">{result.error.message}</p>}
+          <ErrorLine error={result.error} onRetry={result.refetch} />
           {noteId ? (
             reviewable && original.data ? (
               <article>

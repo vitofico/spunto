@@ -5,7 +5,7 @@
     <string name="attachment_retry_upload">Reintentar subida</string>
     <string name="daily_append_today">Añadir hoy</string>
     <string name="daily_append_explain">Añade un acceso directo a la nota diaria de este espacio. Las entradas se sincronizan al conectarte.</string>
-    <string name="daily_boundary">El día empieza a las %1$02d:%2$02d</string>
+    <string name="daily_boundary">Inicio del día: %1$s</string>
     <string name="daily_entry_hint">Añadir una idea a la nota de hoy</string>
     <string name="daily_not_synced">Aún en el teléfono</string>
     <string name="daily_retry">Reintentar</string>

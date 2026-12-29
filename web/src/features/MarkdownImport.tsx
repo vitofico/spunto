@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, request } from "../lib/api";
 import { VocabularyOutput } from "./Vocabulary";
 import { formatBytes, plural } from "./format";
+import { lastError } from "./SettingsParts";
 import styles from "./Feature.module.css";
 
 const namedSources = {
@@ -93,7 +94,7 @@ export function MarkdownImport() {
     },
   });
   const busy = upload.isPending || importing.isPending || refresh.isPending;
-  const error = upload.error ?? importing.error ?? refresh.error;
+  const error = lastError(upload, importing, refresh);
   return (
     <section aria-label={t("markdownimport.import_markdown")}>
       <div className={styles.formField}>

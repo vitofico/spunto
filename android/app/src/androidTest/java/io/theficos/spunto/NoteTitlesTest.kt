@@ -41,4 +41,15 @@ class NoteTitlesTest {
         compose.onNodeWithText("No sync repairs needed.").assertDoesNotExist()
         compose.onNodeWithText(marker, substring = true).assertDoesNotExist()
     }
+
+    @Test fun repairsExplainAFileThatWillNotUpload(): Unit = FakeReplica("""{"plugins":[]}""") { _, _ -> null }.use { replica ->
+        runBlocking {
+            replica.model.repository.putNote(Note("picture", "Trip"))
+            replica.model.repository.dao.putAttachment(AttachmentEntity(noteId = "picture", localPath = "/synthetic.png", mime = "image/png", marker = marker, status = "blocked", error = "marker_removed"))
+        }
+        compose.setContent { SpuntoTheme { ShellLocals { SyncRepairsScreen(replica.model) } } }
+        exists("Not uploaded: the file was removed from the note text. You can ignore this.")
+        compose.onNodeWithText("Image · 0 B").assertExists()
+        compose.onNodeWithText("_", substring = true).assertDoesNotExist()
+    }
 }

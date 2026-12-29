@@ -481,3 +481,14 @@ it("removes stale retry when a failed question is edited", async () => {
   });
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 });
+
+it("refreshes the allowance after an answer and leaves note lists alone", async () => {
+  vi.spyOn(api, "request").mockResolvedValue(answer(2, "Second answer"));
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  open();
+  send();
+  await screen.findByText("Second answer");
+  expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
+    ["ai-estimate"],
+  ]);
+});

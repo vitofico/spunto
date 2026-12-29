@@ -20,7 +20,11 @@ afterEach(() => {
   clients.splice(0).forEach((client) => client.clear());
   vi.restoreAllMocks();
 });
-function fixture(security = initial, oidc = true) {
+function fixture(
+  security = initial,
+  oidc = true,
+  firstOptions?: Promise<never>,
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -33,13 +37,14 @@ function fixture(security = initial, oidc = true) {
   });
   let stored = security;
   vi.spyOn(api, "accountSecurity").mockImplementation(async () => stored);
-  vi.spyOn(api, "authOptions").mockResolvedValue({
+  const options = vi.spyOn(api, "authOptions").mockResolvedValue({
     mode: "hosted",
     password_enabled: true,
     oidc_enabled: oidc,
     label: "Authentik",
     registration_enabled: false,
   });
+  if (firstOptions) options.mockReturnValueOnce(firstOptions);
   vi.spyOn(auth, "currentOwner").mockReturnValue("existing-account-scope");
   const refresh = vi.fn().mockResolvedValue(undefined);
   vi.spyOn(auth, "useAuth").mockReturnValue({
@@ -225,4 +230,66 @@ it("requires password verification before explicitly linking optional SSO", asyn
   expect((await screen.findByRole("alert")).textContent).toBe(
     "The current password is incorrect.",
   );
+});
+
+const linkable = {
+  ...initial,
+  local_username: "person",
+  local_password_set: true,
+  oidc_linked: false,
+};
+
+it("shows the reason of the last attempt, not an older one", async () => {
+  fixture(linkable);
+  vi.spyOn(api, "linkAccountSSO").mockRejectedValue(
+    new Error("The current password is incorrect."),
+  );
+  const user = userEvent.setup();
+  await user.type(await screen.findByLabelText("Current password"), "current");
+  await user.type(screen.getByLabelText("New password"), "one password");
+  await user.type(screen.getByLabelText("Confirm new password"), "another one");
+  await user.click(
+    screen.getByRole("button", { name: "Save sign-in settings" }),
+  );
+  expect(screen.getByRole("alert").textContent).toBe(
+    "The passwords do not match.",
+  );
+  await user.type(screen.getByLabelText("Password to connect SSO"), "typed");
+  await user.click(screen.getByRole("button", { name: "Connect SSO" }));
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toBe(
+      "The current password is incorrect.",
+    ),
+  );
+});
+
+it("says single sign-on is not configured only once the server has said so", async () => {
+  const absent = /SSO is optional and is not configured/;
+  let fail!: (error: Error) => void;
+  fixture(
+    linkable,
+    false,
+    new Promise((_, reject) => {
+      fail = reject;
+    }),
+  );
+  await screen.findByRole("heading", { name: "Single sign-on" });
+  expect(screen.queryByText(absent)).toBeNull();
+  await act(async () => fail(new Error("Connection lost")));
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Connection lost",
+  );
+  expect(screen.queryByText(absent)).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText(absent)).toBeTruthy();
+});
+
+it("asks for a password first when single sign-on exists but nothing can be connected yet", async () => {
+  fixture({ ...initial, oidc_linked: false });
+  expect(
+    await screen.findByText(/Add a username and password first/),
+  ).toBeTruthy();
+  expect(
+    screen.queryByText(/SSO is optional and is not configured/),
+  ).toBeNull();
 });

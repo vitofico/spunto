@@ -3,6 +3,7 @@ package io.theficos.spunto
 import android.app.Application
 import android.content.Context
 import android.content.res.Configuration
+import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import io.theficos.spunto.core.model.LocalOperationException
 import io.theficos.spunto.core.model.LocalOperationProblem
@@ -34,20 +35,43 @@ class CoreLocalizationTest {
   }
   assertEquals("All notes",navigationTitle(context("pt"),"timeline",emptyList(),JsonObject(emptyMap())))
  }
+ private fun clock(hours:String)=Settings.System.putString(ApplicationProvider.getApplicationContext<Context>().contentResolver,Settings.System.TIME_12_24,hours)
  @Test fun oldPinnedDatesRetainTheirYearWhileDailyNotesStayCompact() {
   val context=context("en")
+  clock("24")
   val today=LocalDate.of(2026,1,1)
   val then=today.minusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
   assertTrue(entryTime(context,then,context.getString(R.string.core_pinned),today,ZoneOffset.UTC).contains("2025"))
   assertEquals("00:00",entryTime(context,then,"Yesterday",today,ZoneOffset.UTC))
  }
  @Test fun noteDatesNameTheYearOnlyWhenItIsNotThisOne() {
+  clock("24")
+  val context=context("en-GB")
   val today=LocalDate.of(2026,3,20)
   fun at(year:Int)=LocalDate.of(year,3,4).atTime(9,5).toInstant(ZoneOffset.UTC).toEpochMilli()
-  assertEquals("4 Mar · 09:05",noteTime(at(2026),Locale.UK,today,ZoneOffset.UTC))
-  assertEquals("4 Mar 2023 · 09:05",noteTime(at(2023),Locale.UK,today,ZoneOffset.UTC))
-  assertEquals("Wednesday 4 March · 09:05",noteDay(at(2026),Locale.UK,today,ZoneOffset.UTC))
-  assertEquals("Saturday 4 March 2023 · 09:05",noteDay(at(2023),Locale.UK,today,ZoneOffset.UTC))
+  assertEquals("4 Mar · 09:05",noteTime(context,at(2026),today,ZoneOffset.UTC))
+  assertEquals("4 Mar 2023 · 09:05",noteTime(context,at(2023),today,ZoneOffset.UTC))
+  assertEquals("Wednesday 4 March · 09:05",noteDay(context,at(2026),today,ZoneOffset.UTC))
+  assertEquals("Saturday 4 March 2023 · 09:05",noteDay(context,at(2023),today,ZoneOffset.UTC))
+ }
+ @Test fun timesFollowTheTwelveHourClock() {
+  clock("12")
+  val context=context("en-US")
+  val today=LocalDate.of(2026,3,4)
+  val at=today.atTime(15,5).toInstant(ZoneOffset.UTC).toEpochMilli()
+  assertEquals("3:05 PM",entryTime(context,at,context.getString(R.string.core_today),today,ZoneOffset.UTC))
+  assertEquals("4 Mar · 3:05 PM",noteTime(context,at,today,ZoneOffset.UTC))
+  assertEquals("Mar 4, 2026 · 3:05 PM",java.time.Instant.ofEpochMilli(at).atZone(ZoneOffset.UTC).format(momentFormat(context)))
+  clock("24")
+  assertEquals("15:05",entryTime(context,at,context.getString(R.string.core_today),today,ZoneOffset.UTC))
+ }
+ @Test fun onlyFailuresOfThePhoneItselfAreNamedAsSuch() {
+  val resources=context("en").resources
+  val full=java.io.IOException("write",android.system.ErrnoException("write",android.system.OsConstants.ENOSPC))
+  for(error in listOf(android.database.sqlite.SQLiteFullException(),IllegalStateException(),SecurityException(),java.io.FileNotFoundException(),full))
+   assertEquals(error.toString(),resources.getString(R.string.sys_phone_failure),unexpectedFailureMessage(resources,error))
+  for(error in listOf(java.net.ConnectException(),java.net.UnknownHostException(),java.io.IOException("unexpected end of stream")))
+   assertEquals(error.toString(),resources.getString(R.string.sys_server_unreachable),unexpectedFailureMessage(resources,error))
  }
  @Test fun quantitiesAndFormattedAccessibilityKeepCountsAndSavedContent() {
   val context=context("es")

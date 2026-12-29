@@ -1487,3 +1487,36 @@ it("filters loaded activity and marks a note read without navigating", async () 
   fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
   expect(screen.getAllByRole("listitem")).toHaveLength(2);
 });
+
+it("retries a failed page of outgoing shares without losing the first", async () => {
+  seed();
+  const { OutgoingShares } = await import("../src/features/OutgoingShares");
+  const page = (title: string, next_cursor: string | null) => ({
+    grants: [
+      {
+        note_id: title,
+        title,
+        user_id: "bob",
+        username: "bob",
+        role: "viewer",
+      },
+    ],
+    next_cursor,
+  });
+  vi.spyOn(api, "request")
+    .mockResolvedValueOnce(page("First plan", "more"))
+    .mockRejectedValueOnce(new Error("Connection lost"))
+    .mockResolvedValueOnce(page("Second plan", null));
+  render(
+    <IdentityHarness>
+      <OutgoingShares />
+    </IdentityHarness>,
+    { wrapper: Wrapper },
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Load more results" }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("link", { name: "Second plan" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "First plan" })).toBeTruthy();
+});

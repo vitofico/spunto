@@ -1,7 +1,9 @@
 package io.theficos.spunto
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.platform.app.InstrumentationRegistry
@@ -52,6 +54,8 @@ internal class FakeReplica(manifest: String, hosted: Boolean = false, private va
                 app.openOrCreateDatabase(databaseName(name), mode, factory)
             override fun openOrCreateDatabase(name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?, errorHandler: DatabaseErrorHandler?): SQLiteDatabase =
                 app.openOrCreateDatabase(databaseName(name), mode, factory, errorHandler)
+            /** A phone without a browser: nothing opens a web link. */
+            override fun startActivity(intent: Intent): Unit = throw ActivityNotFoundException()
             override fun getSharedPreferences(name: String, mode: Int) = app.getSharedPreferences(prefix + name, mode)
         }
         val config = AuthConfig("http://127.0.0.1:${server.localPort}", "synthetic", "test", "Phone", true,

@@ -1,6 +1,7 @@
 import { fixtureStatus } from "./fixtures/status";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -754,4 +755,91 @@ it("offers the image model chooser only with an eligible provider", async () => 
   await screen.findByRole("button", { name: "Choose image model" });
   update(ai.profiles.filter((profile) => profile.provider !== "openai"));
   await waitFor(() => expect(chooser()).toBeNull());
+});
+
+it("says how a provider check ended and announces an index only when it finishes", async () => {
+  vi.spyOn(api, "checkAI").mockResolvedValue({
+    health: [
+      { capability: "embed", profile: "local", ok: true },
+      { capability: "chat", profile: "cloud", ok: false },
+    ],
+  });
+  const spoken = () =>
+    screen.getAllByRole("status").map((region) => region.textContent);
+  const indexed = (count: number) =>
+    act(() => {
+      client.setQueryData<AIStatus>(["ai"], {
+        ...ai,
+        indexing: {
+          ...ai.indexing!,
+          routes: [{ ...ai.indexing!.routes[0]!, indexed: count }],
+        },
+      });
+    });
+  wrap(<AISettings />);
+  await screen.findByRole("progressbar");
+  const before = spoken();
+  for (const count of [3, 4]) {
+    indexed(count);
+    expect(
+      await screen.findByText(`local: ${count} of 5 notes indexed.`, {
+        exact: false,
+      }),
+    ).toBeTruthy();
+    expect(spoken()).toEqual(before);
+  }
+  indexed(5);
+  expect(await screen.findByText("Indexing finished.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Check providers" }));
+  const outcome = await screen.findByText(
+    "Check finished. Responding: 1. Failed: 1.",
+  );
+  expect(outcome.getAttribute("role")).toBe("status");
+});
+
+it("loads AI settings again in place after a failure", async () => {
+  vi.mocked(api.ai).mockRejectedValueOnce(new Error("Connection lost"));
+  wrap(<AISettings />);
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Connection lost",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(
+    await screen.findByRole("button", { name: "Check providers" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("shows a stored AI route whose profile is gone and saves only real changes", async () => {
+  vi.spyOn(api, "saveAIRoute").mockResolvedValue({});
+  wrap(
+    <AIRouting
+      plugin={{ ...ask, ai_route: { chat: "gone", embed: "cloud" } }}
+    />,
+  );
+  const chat = await screen.findByRole<HTMLSelectElement>("combobox", {
+    name: "Chat profile",
+  });
+  const save = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Save AI routes",
+  });
+  expect(chat.selectedOptions[0]!.textContent).toBe("gone (not available)");
+  // A profile without a model for the capability is as unusable as a missing one.
+  expect(
+    screen.getByRole<HTMLSelectElement>("combobox", {
+      name: "Embeddings profile",
+    }).selectedOptions[0]!.textContent,
+  ).toBe("cloud (not available)");
+  expect(save.disabled).toBe(true);
+  fireEvent.change(chat, { target: { value: "cloud" } });
+  fireEvent.click(save);
+  expect(await screen.findByText("AI routes saved.")).toBeTruthy();
+  expect(save.disabled).toBe(true);
+  fireEvent.change(chat, { target: { value: "" } });
+  expect(save.disabled).toBe(false);
+  await waitFor(() =>
+    expect(screen.queryByText("AI routes saved.")).toBeNull(),
+  );
+  fireEvent.change(chat, { target: { value: "cloud" } });
+  expect(save.disabled).toBe(true);
 });

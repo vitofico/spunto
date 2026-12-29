@@ -66,7 +66,7 @@ export function StatusPage() {
       {query.isPending ? (
         <p>{t("settingsstatus.loading_status")}</p>
       ) : query.isError ? (
-        <ErrorLine error={query.error} />
+        <ErrorLine error={query.error} onRetry={query.refetch} />
       ) : (
         <>
           <p className="muted">

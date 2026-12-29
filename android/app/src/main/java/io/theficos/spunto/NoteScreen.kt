@@ -23,7 +23,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import java.time.*
-import java.time.format.DateTimeFormatter
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material3.*
@@ -151,7 +150,7 @@ import kotlinx.serialization.json.*
     else -> null
    }
    val agentEdit=context.getString(R.string.core_edited_agent).takeIf {value.updatedViaAgent && value.origin!="agent"}
-   val meta=listOfNotNull(noteDay(value.createdAt,locale),provenance,agentEdit,if(value.privateNote) context.getString(R.string.core_private) else null,if(value.archived) context.getString(R.string.core_archived) else null,if(value.trashed) context.getString(R.string.core_in_trash) else null).joinToString(" · ")
+   val meta=listOfNotNull(noteDay(context,value.createdAt),provenance,agentEdit,if(value.privateNote) context.getString(R.string.core_private) else null,if(value.archived) context.getString(R.string.core_archived) else null,if(value.trashed) context.getString(R.string.core_in_trash) else null).joinToString(" · ")
    Text(meta.uppercase(),style=SpuntoType.overline,color=SpuntoColors.ink3,modifier=Modifier.semantics {contentDescription=meta})
    if(!editing && isJournalNote(value,outputs) && model.container.manifest.enabled(DecisionJournalId)) {
     DecisionRationale(value.id,outputs)
@@ -211,7 +210,7 @@ import kotlinx.serialization.json.*
    }
   }
  }
- if(about) ModalBottomSheet(onDismissRequest={about=false},scrimColor=MaterialTheme.colorScheme.scrim) {Column(Modifier.padding(SpuntoSpacing.s20).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s12)) {Text(context.getString(R.string.core_about_note),style=MaterialTheme.typography.titleLarge);Text(context.getString(R.string.core_created_updated,noteTime(value.createdAt,locale),noteTime(value.updatedAt,locale)));value.sourceUrl?.let {NoteSource(it)};PluginPanels(model,value,onNote);Spacer(Modifier.height(SpuntoSpacing.s32))}}
+ if(about) ModalBottomSheet(onDismissRequest={about=false},scrimColor=MaterialTheme.colorScheme.scrim) {Column(Modifier.padding(SpuntoSpacing.s20).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s12)) {Text(context.getString(R.string.core_about_note),style=MaterialTheme.typography.titleLarge);Text(context.getString(R.string.core_created_updated,noteTime(context,value.createdAt),noteTime(context,value.updatedAt)));value.sourceUrl?.let {NoteSource(it)};PluginPanels(model,value,onNote);Spacer(Modifier.height(SpuntoSpacing.s32))}}
  recordingTarget?.takeIf {target ->recordingAttachmentLinks(value.body).any {it.second==target}}?.let {target ->
   val attachments by model.repository.dao.attachments(id).collectAsState(emptyList())
   val label=recordingAttachmentLinks(value.body).first {it.second==target}.first
@@ -373,11 +372,11 @@ import kotlinx.serialization.json.*
  }
 }
 
-internal fun noteDay(at:Long,locale:java.util.Locale=java.util.Locale.getDefault(),today:LocalDate=LocalDate.now(),zone:ZoneId=ZoneId.systemDefault())=datedTime(at,"EEEE d MMMM",locale,today,zone)
+internal fun noteDay(context:Context,at:Long,today:LocalDate=LocalDate.now(),zone:ZoneId=ZoneId.systemDefault())=datedTime(context,at,"EEEE d MMMM",today,zone)
 /** "just now", "5 min ago", "3 h ago", then the date. */
 internal fun relativeTime(context:Context,at:Long,now:Long=System.currentTimeMillis()):String {
  val minutes=(now-at)/60_000
- return when {minutes<1 -> context.getString(R.string.core_just_now);minutes<60 -> context.resources.getQuantityString(R.plurals.core_minutes_ago,minutes.toInt(),minutes);minutes<24*60 -> context.resources.getQuantityString(R.plurals.core_hours_ago,(minutes/60).toInt(),minutes/60);else -> noteTime(at,context.resources.configuration.locales[0])}
+ return when {minutes<1 -> context.getString(R.string.core_just_now);minutes<60 -> context.resources.getQuantityString(R.plurals.core_minutes_ago,minutes.toInt(),minutes);minutes<24*60 -> context.resources.getQuantityString(R.plurals.core_hours_ago,(minutes/60).toInt(),minutes/60);else -> noteTime(context,at)}
 }
 internal fun changeKindName(context:Context,kind:String)=when(kind) {"create" -> context.getString(R.string.core_created);"edit" -> context.getString(R.string.core_edited);"append" -> context.getString(R.string.core_added_to);"merge" -> context.getString(R.string.core_merged);"restore" -> context.getString(R.string.core_restored);"accept" -> context.getString(R.string.core_suggestion_accepted);"adopt" -> context.getString(R.string.accept_note_done);else -> kind.replace('_',' ').replaceFirstChar(Char::uppercase)}
 /** One line per revision; tap to read it. Server versions keep their number; versions only on this phone have none yet, so numbers never shift after a sync. */
@@ -408,7 +407,7 @@ internal fun LazyListScope.revisionHistoryItems(context:Context,revisions:List<R
    }
    if(open) {
     val date=remember(rev.at,context) {
-     Instant.ofEpochMilli(rev.at).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedDateTime(java.time.format.FormatStyle.MEDIUM).withLocale(context.resources.configuration.locales[0]))
+     Instant.ofEpochMilli(rev.at).atZone(ZoneId.systemDefault()).format(momentFormat(context))
     }
     Text("$date · "+context.getString(R.string.reading_words)+" "+words,style=MaterialTheme.typography.bodySmall,color=SpuntoColors.ink3)
     Markdown(rev.body)

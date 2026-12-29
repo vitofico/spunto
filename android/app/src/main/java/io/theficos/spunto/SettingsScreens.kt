@@ -81,9 +81,7 @@ import kotlinx.serialization.json.*
      resources.getString(R.string.local_shared),
      resources.getString(R.string.local_shared_hint),
      enabled=online && !needsSignIn,
-     onClick={try {model.pluginWeb("/shared")} catch(_:ActivityNotFoundException) {
-      feedback.show(resources.getString(R.string.settings_no_browser_is_available_to_open_the))
-     }}
+     onClick={model.pluginWeb("/shared")}
     )
     AccountIdentityRow(config,accountIdentity) {accountDetails=true}
     SettingsRow(config.serverUrl.removePrefix("https://"),resources.getString(R.string.settings_this_phone_is ,config.name))
@@ -96,15 +94,15 @@ import kotlinx.serialization.json.*
   item {
    SettingsSection(resources.getString(R.string.settings_sync))
    val running=status==SyncStatus.Running
-   val summary=if(auth?.hosted==true && !writable && pending>0 && status is SyncStatus.Complete) resources.getString(R.string.workspace_queued_edits) else syncSummary(resources,if(auth==null) SyncStatus.SignedOut else status,pending,connected,logs.firstOrNull {it.outcome=="complete"}?.at)
+   val summary=if(auth?.hosted==true && !writable && pending>0 && status is SyncStatus.Complete) resources.getString(R.string.workspace_queued_edits) else syncSummary(context,if(auth==null) SyncStatus.SignedOut else status,pending,connected,logs.firstOrNull {it.outcome=="complete"}?.at)
    SettingsRow(resources.getString(R.string.settings_sync_now),summary,enabled=auth!=null && connected && !needsSignIn && !running,onClick={model.synchronize()}) {if(running) CircularProgressIndicator(Modifier.size(20.dp),strokeWidth=2.dp)}
    SettingsRow(resources.getString(R.string.repairs_title),resources.getString(R.string.repairs_scope),opensPage=true,onClick={onRoute("repairs")})
    SettingsRow(resources.getString(R.string.settings_sync_activity),resources.getString(R.string.settings_recent_sync_attempts_for_troubleshooting),onClick={activity=!activity},expanded=activity)
    if(activity) Column(Modifier.padding(horizontal=SpuntoSpacing.s20),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
     if(logs.isEmpty()) Text(resources.getString(R.string.settings_no_sync_activity_yet),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-    logs.take(20).forEach {log -> Text("${noteTime(log.at,locale)} · ${syncAttempt(resources,log.outcome,log.reason)}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+    logs.take(20).forEach {log -> Text("${noteTime(context,log.at)} · ${syncAttempt(resources,log.outcome,log.reason)}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
     if(logs.isNotEmpty()) TextButton(onClick={
-     context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(resources.getString(R.string.settings_spunto_sync_log),logs.joinToString("\n") {"${noteTime(it.at,locale)} ${it.outcome} ${it.reason.orEmpty()}"}))
+     context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(resources.getString(R.string.settings_spunto_sync_log),logs.joinToString("\n") {"${noteTime(context,it.at)} ${it.outcome} ${it.reason.orEmpty()}"}))
      feedback.show(resources.getString(R.string.uxsettings_copied))
     },modifier=Modifier.heightIn(min=48.dp)) {Text(resources.getString(R.string.settings_copy_diagnostic_log))}
    }

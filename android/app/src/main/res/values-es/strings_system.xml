@@ -39,6 +39,7 @@
  <string name="sys_recording_stopped_text_kept">Grabación detenida. Tu texto se conserva.</string>
  <string name="sys_previous_recording">Recupera, guarda o descarta la grabación ya conservada con este borrador.</string>
  <string name="sys_server_unreachable">No se puede contactar con el servidor. Tus notas permanecen en este teléfono.</string>
+ <string name="sys_phone_failure">No se pudo completar en el teléfono. Comprueba el espacio libre e inténtalo de nuevo.</string>
  <string name="sys_account_changed">La cuenta ha cambiado. Continúa desde la cuenta actual.</string>
  <string name="sys_same_server">Vuelve a iniciar sesión en el mismo servidor. Cierra la sesión antes de conectar otra instancia.</string>
  <string name="sys_account_changed_pairing">La cuenta ha cambiado durante la vinculación. Inténtalo de nuevo desde la cuenta actual.</string>

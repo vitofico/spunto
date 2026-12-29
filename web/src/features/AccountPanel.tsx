@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { currentOwner, startSSO, useAuth } from "../lib/query";
 import { AccountIdentityDetails } from "./AccountIdentity";
+import { ErrorLine } from "./SettingsParts";
 import styles from "./Feature.module.css";
 
 export function AccountPanel() {
@@ -68,12 +69,6 @@ export function AccountPanel() {
       window.location.assign(result.login_url);
     },
   });
-  const error =
-    validation ??
-    change.error?.message ??
-    link.error?.message ??
-    security.error?.message ??
-    options.error?.message;
   return (
     <>
       {saved && <RecoveryChecklist />}
@@ -114,6 +109,8 @@ export function AccountPanel() {
                 event.preventDefault();
                 setSaved(false);
                 setValidation(null);
+                change.reset();
+                link.reset();
                 if (password !== confirmation) {
                   setValidation(t("accountpanel.the_passwords_do_not_match"));
                   return;
@@ -225,15 +222,28 @@ export function AccountPanel() {
               )}
             </p>
           )}
+          {validation ? (
+            <p className="error" role="alert">
+              {validation}
+            </p>
+          ) : (
+            <ErrorLine error={change.error} />
+          )}
           <h2>{t("accountpanel.single_sign_on")}</h2>
           {value.oidc_linked ? (
             <p className="muted">
               {t("accountpanel.sso_is_connected_to_this_account")}
             </p>
-          ) : options.data?.oidc_enabled && value.local_password_set ? (
+          ) : !options.data ? (
+            options.isPending && (
+              <p role="status">{t("accountpanel.loading_sign_in_settings")}</p>
+            )
+          ) : options.data.oidc_enabled && value.local_password_set ? (
             <form
               onSubmit={(event) => {
                 event.preventDefault();
+                setValidation(null);
+                change.reset();
                 link.mutate();
               }}
             >
@@ -263,17 +273,19 @@ export function AccountPanel() {
             </form>
           ) : (
             <p className="muted">
-              {t("accountpanel.sso_is_optional_and_is_not_configured_for")}
+              {options.data.oidc_enabled
+                ? t("accountpanel.add_a_password_before_sso", {
+                    provider: options.data.label ?? "SSO",
+                  })
+                : t("accountpanel.sso_is_optional_and_is_not_configured_for")}
             </p>
           )}
+          <ErrorLine error={link.error} />
         </>
       )}
       {saved && <p role="status">{t("accountpanel.sign_in_settings_saved")}</p>}
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
+      <ErrorLine error={security.error} onRetry={security.refetch} />
+      <ErrorLine error={options.error} onRetry={options.refetch} />
     </>
   );
 }

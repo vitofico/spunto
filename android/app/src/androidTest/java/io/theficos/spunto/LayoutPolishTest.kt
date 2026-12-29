@@ -1,9 +1,12 @@
 package io.theficos.spunto
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
@@ -59,11 +62,26 @@ class LayoutPolishTest {
  }
  @Test fun longNotesFoldAfterEightLinesAndShowMoreUnfoldsInPlace() {
   val long=(1..40).joinToString("\n\n") { "Synthetic paragraph $it" }+"\n\nSynthetic tail line"
-  compose.setContent {SpuntoTheme("carta","light") {Column {FoldedBody(long) {io.theficos.spunto.core.design.Markdown(it)};FoldedBody("Synthetic short note") {io.theficos.spunto.core.design.Markdown(it)}}}}
+  compose.setContent {SpuntoTheme("carta","light") {Column {FoldedBody(long,MaterialTheme.colorScheme.background) {io.theficos.spunto.core.design.Markdown(it)};FoldedBody("Synthetic short note",MaterialTheme.colorScheme.background) {io.theficos.spunto.core.design.Markdown(it)}}}}
   compose.onAllNodesWithText("Show more").assertCountEquals(1)
   compose.onNodeWithText("Synthetic paragraph 1").assertIsDisplayed();compose.onNodeWithText("Synthetic paragraph 12").assertIsNotDisplayed()
   compose.onNodeWithText("Show more").assertHasClickAction().performClick()
   compose.onNodeWithText("Synthetic tail line").assertExists();compose.onNodeWithText("Show less").assertExists()
+ }
+ @Test fun foldedEntryFadesIntoTheCardItSitsOn() {
+  val long=(1..40).joinToString("\n\n") {"Synthetic paragraph $it"}
+  val mode=mutableStateOf("light")
+  var card=Color.Unspecified
+  compose.setContent {SpuntoTheme("carta",mode.value) {
+   card=MaterialTheme.colorScheme.surfaceContainerLow
+   Column(Modifier.background(card)) {Box(Modifier.testTag("folded")) {FoldedBody(long,card,showToggle=false) {io.theficos.spunto.core.design.Markdown(it)}}}
+  }}
+  for(next in listOf("light","dark")) {
+   compose.runOnIdle {mode.value=next}
+   val image=compose.onNodeWithTag("folded").captureToImage().toPixelMap()
+   val end=image[image.width/2,image.height-1]
+   for((seen,wanted) in listOf(end.red to card.red,end.green to card.green,end.blue to card.blue)) assertEquals(next,wanted,seen,.012f)
+  }
  }
  @Test fun compactProseUsesTwoLinesWithAnEllipsis() {
   val text=(1..20).joinToString(" ") {"A readable synthetic paragraph"}

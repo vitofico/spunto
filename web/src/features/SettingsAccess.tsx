@@ -159,7 +159,8 @@ function CredentialRows({ kind }: { kind: "tokens" | "devices" }) {
             : t("settingsaccess.no_other_devices")}
         </p>
       )}
-      <ErrorLine error={query.error ?? mutation.error} />
+      <ErrorLine error={query.error} onRetry={query.refetch} />
+      <ErrorLine error={mutation.error} />
       {dialog}
     </>
   );
@@ -602,7 +603,7 @@ export function Agents() {
       ) : query.isPending ? (
         <p>{t("settingsaccess.loading_connection_details")}</p>
       ) : null}
-      <ErrorLine error={query.error} />
+      <ErrorLine error={query.error} onRetry={query.refetch} />
     </>
   );
 }

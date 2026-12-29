@@ -79,26 +79,7 @@ class SpuntoViewModel internal constructor(application:Application,val container
  private var pluginConfig:AuthConfig?=null
  val reauthenticate=MutableStateFlow(false)
  val remote=MutableStateFlow(JsonObject(emptyMap()))
- init {
-  task {expireTrash()}
-  viewModelScope.launch {status.collect {if(it==SyncStatus.NeedsSignIn) reauthenticate.value=true}}
-  viewModelScope.launch {auth.collect {config ->
-   if(config!=pluginConfig) {
-    accountIdentitySigningOut=false
-    accountIdentity.value=accountIdentityCache.read(config)
-    if(config!=null) refreshAccountIdentity()
-    pluginManager.invalidate();pluginConfig=config;catalog.value=JsonObject(emptyMap());pluginAi.value=JsonObject(emptyMap());pluginEpoch.value=""
-    if(config!=null) {
-     if(container.preferences.getString("native-plugin-server",null)==config.serverUrl.trimEnd('/')) {
-      catalog.value=payload(container.preferences.getString("plugin-catalog","{}")!!)
-      pluginAi.value=payload(container.preferences.getString("native-plugin-ai","{}")!!)
-     }
-    }
-    publishPluginReplica(container.database.dao().state());if(config!=null) synchronize()
-   }
-  }}
-  if(container.publishesPlugins) viewModelScope.launch {container.database.dao().observeState().collect(::publishPluginReplica)}
- }
+ // Declared before the init block, whose collectors can already receive the account while the model is being built.
  internal val pluginManager:NativePluginManagerActions by lazy {NativePluginManagerActions(
   container.context.resources,viewModelScope,{auth.value},{online.value},{pluginEpoch.value},
   {config -> object:NativePluginBackend {
@@ -129,6 +110,26 @@ class SpuntoViewModel internal constructor(application:Application,val container
   }},
   {error -> message.value=error;if(error.contains("401")) reauthenticate.value=true}
  )}
+ init {
+  task {expireTrash()}
+  viewModelScope.launch {status.collect {if(it==SyncStatus.NeedsSignIn) reauthenticate.value=true}}
+  viewModelScope.launch {auth.collect {config ->
+   if(config!=pluginConfig) {
+    accountIdentitySigningOut=false
+    accountIdentity.value=accountIdentityCache.read(config)
+    if(config!=null) refreshAccountIdentity()
+    pluginManager.invalidate();pluginConfig=config;catalog.value=JsonObject(emptyMap());pluginAi.value=JsonObject(emptyMap());pluginEpoch.value=""
+    if(config!=null) {
+     if(container.preferences.getString("native-plugin-server",null)==config.serverUrl.trimEnd('/')) {
+      catalog.value=payload(container.preferences.getString("plugin-catalog","{}")!!)
+      pluginAi.value=payload(container.preferences.getString("native-plugin-ai","{}")!!)
+     }
+    }
+    publishPluginReplica(container.database.dao().state());if(config!=null) synchronize()
+   }
+  }}
+  if(container.publishesPlugins) viewModelScope.launch {container.database.dao().observeState().collect(::publishPluginReplica)}
+ }
  private suspend fun publishPluginReplica(emitted:io.theficos.spunto.data.local.SyncStateEntity?) {
   if(!container.publishesPlugins) return
   // Read the authority again; emitted rows may have waited behind a restore or credential change.
@@ -169,9 +170,12 @@ class SpuntoViewModel internal constructor(application:Application,val container
  internal fun pluginWeb(path:String) {
   val config=auth.value ?: return
   val url=pluginWebUrl(config.serverUrl,config.httpConsent,path) ?: return
-  container.context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+  val problem=try {
+   container.context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));null
+  } catch(error:android.content.ActivityNotFoundException) {error} catch(error:SecurityException) {error}
+  if(problem!=null) message.value=container.context.getString(R.string.settings_no_browser_is_available_to_open_the)
  }
- fun task(scope:CoroutineScope=viewModelScope,block:suspend ()->Unit):Job = scope.launch { try { block() } catch(e:CancellationException) { throw e } catch(e:Exception) { if(e is ApiException && e.status==401) reauthenticate.value=true; message.value=when { e is ApiException -> apiErrorMessage(container.context.resources,e); e is LocalOperationException -> localOperationMessage(container.context.resources,e); e is IllegalArgumentException -> e.message.orEmpty(); else -> container.context.getString(R.string.sys_server_unreachable) } } }
+ fun task(scope:CoroutineScope=viewModelScope,block:suspend ()->Unit):Job = scope.launch { try { block() } catch(e:CancellationException) { throw e } catch(e:Exception) { if(e is ApiException && e.status==401) reauthenticate.value=true; message.value=when { e is ApiException -> apiErrorMessage(container.context.resources,e); e is LocalOperationException -> localOperationMessage(container.context.resources,e); e is IllegalArgumentException -> e.message.orEmpty(); else -> unexpectedFailureMessage(container.context.resources,e) } } }
  internal fun refreshAccountIdentity():Job? {
   if(accountIdentitySigningOut) return null
   val config=auth.value?.takeIf {it.hosted} ?: return null

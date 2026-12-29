@@ -140,7 +140,7 @@ class PluginPresentationTest {
   assertNull(pluginFormChoice(italian,"thinking-desk","from_note",JsonPrimitive("builds-on")))
  }
  @Test fun journalStatusAndOutcomeDatesUseTheAppLocaleWithoutRewritingOtherText() {
-  val de=settingsTestResources("de")
+  val de=settingsTestContext("de")
   val due=localizedJournalLabel(de,"Reviewed · Review due 2030-02-01")
   assertTrue(due.startsWith("Geprüft · Prüfung fällig am "))
   assertTrue(due.contains("2030"))

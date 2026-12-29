@@ -9,13 +9,13 @@ import org.junit.Test
 @org.robolectric.annotation.Config(application=android.app.Application::class,sdk=[28])
 class StatusPresentationTest {
  @Test fun syncSummariesExplainRecoveryAndPreserveOfflineWork() {
-  assertTrue(syncSummary(settingsTestResources(),SyncStatus.SignedOut,3,false,null).contains("keep writing offline"))
-  assertEquals("Up to date",syncSummary(settingsTestResources(),SyncStatus.Complete(0),0,true,null))
-  assertEquals("1 change waiting",syncSummary(settingsTestResources(),SyncStatus.Idle,1,true,null))
-  assertTrue(syncSummary(settingsTestResources(),SyncStatus.Complete(2),2,true,0L).startsWith("2 changes waiting · last synced "))
-  assertTrue(syncSummary(settingsTestResources(),SyncStatus.Waiting("different_identity"),2,true,null).contains("original account"))
-  assertTrue(syncSummary(settingsTestResources(),SyncStatus.Waiting("connection_failed"),2,false,null).contains("saved here"))
-  assertFalse(syncSummary(settingsTestResources(),SyncStatus.Waiting("sensitive_unknown_code"),2,true,null).contains("sensitive_unknown_code"))
+  assertTrue(syncSummary(settingsTestContext(),SyncStatus.SignedOut,3,false,null).contains("keep writing offline"))
+  assertEquals("Up to date",syncSummary(settingsTestContext(),SyncStatus.Complete(0),0,true,null))
+  assertEquals("1 change waiting",syncSummary(settingsTestContext(),SyncStatus.Idle,1,true,null))
+  assertTrue(syncSummary(settingsTestContext(),SyncStatus.Complete(2),2,true,0L).startsWith("2 changes waiting · last synced "))
+  assertTrue(syncSummary(settingsTestContext(),SyncStatus.Waiting("different_identity"),2,true,null).contains("original account"))
+  assertTrue(syncSummary(settingsTestContext(),SyncStatus.Waiting("connection_failed"),2,false,null).contains("saved here"))
+  assertFalse(syncSummary(settingsTestContext(),SyncStatus.Waiting("sensitive_unknown_code"),2,true,null).contains("sensitive_unknown_code"))
  }
  @Test fun signingOutSaysWhereThePhoneStaysListed() {
   assertTrue(signOutText(settingsTestResources(),0,online=false).endsWith("This phone stays listed under Devices in the web app until you remove it there."))
@@ -54,5 +54,14 @@ class StatusPresentationTest {
    assertEquals(words.size,words.toSet().size)
    assertTrue(words.none {'_' in it || it.isBlank()})
   }
+ }
+ @Test fun everyAttachmentStateIsExplainedInWordsInEveryLanguage() {
+  val states=listOf("queued","uploading","failed").map {it to null}+listOf("marker_removed","target_changed","note_unavailable","attachment_invalid").map {"blocked" to it}+
+   listOf("voice_memos_disabled","read_only_space","credentials_changed","interrupted").map {"paused" to it}+listOf("refused" to "attachment_too_large","refused" to "some_server_code","failed" to "upload_failed")
+  for(language in listOf("en","it","fr","es","de")) for((status,error) in states) {
+   val words=settingsTestResources(language).getString(attachmentReason(status,error))
+   assertTrue("$language $status $error: $words",words.contains(' ') && '_' !in words || status=="uploading")
+  }
+  assertTrue(settingsTestResources().getString(attachmentReason("blocked","marker_removed")).contains("removed from the note text"))
  }
 }

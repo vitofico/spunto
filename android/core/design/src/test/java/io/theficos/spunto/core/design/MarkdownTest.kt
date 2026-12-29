@@ -15,6 +15,10 @@ class MarkdownTest {
   assertEquals("#work #work web $title",text.text)
   assertEquals(listOf(6,12,16),text.getLinkAnnotations(0,text.length).map {it.start}.sorted())
  }
+ @Test fun angleBracketTextKeepsEveryCharacter() {
+  val parser=org.commonmark.parser.Parser.builder().includeSourceSpans(org.commonmark.parser.IncludeSourceSpans.BLOCKS_AND_INLINES).build()
+  for(body in listOf("A List<String> of names","<div>x</div>","Before\n<div class=\"a\">#x</div>\nafter")) assertEquals(body,inline(parser.parse(body),null) {it}.text)
+ }
  @Test fun hiddenUrlsCannotCaptureAProseTap() {
   val parser=org.commonmark.parser.Parser.builder().includeSourceSpans(org.commonmark.parser.IncludeSourceSpans.BLOCKS_AND_INLINES).build()
   val body="🌱 [go](https://example.org)[go](https://example.org)example"

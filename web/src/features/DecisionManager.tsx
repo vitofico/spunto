@@ -3,6 +3,7 @@ import { useMemo, useRef, useState } from "react";
 import { useEffect } from "react";
 import { Link, useLocation, useSearch } from "wouter";
 import { api } from "../lib/api";
+import { useConfirm } from "../components/core/ConfirmDialog";
 import { NoteBody } from "../components/core/NoteCard";
 import { requestGeneration } from "../lib/identity";
 import { t, useLanguage } from "../lib/i18n";
@@ -86,6 +87,10 @@ function DraftDecision({ noteId }: { noteId?: string }) {
     command: string;
     targetTitle?: string;
   }>();
+  const [saved, setSaved] = useState(false);
+  const edited = useRef(false);
+  const wording = useRef<HTMLInputElement>(null);
+  const [confirm, dialog] = useConfirm();
   const online = useBrowserOnline();
   const assist = useDecisionAssist();
   const draft = useMutation({
@@ -160,8 +165,28 @@ function DraftDecision({ noteId }: { noteId?: string }) {
         evidence,
       };
     },
-    onSuccess: setPreview,
+    onSuccess: (next) => {
+      edited.current = false;
+      setSaved(false);
+      setPreview(next);
+    },
   });
+  const back = async (opener: HTMLElement) => {
+    if (
+      !saved &&
+      edited.current &&
+      !(await confirm({
+        opener,
+        title: t("decisions.discard_edits"),
+        body: t("decisions.discard_edits_body"),
+        confirmLabel: t("writing.discard"),
+        danger: true,
+      }))
+    )
+      return;
+    setPreview(undefined);
+    requestAnimationFrame(() => wording.current?.focus());
+  };
   const prepared = useMemo(
     () =>
       preview
@@ -211,6 +236,7 @@ function DraftDecision({ noteId }: { noteId?: string }) {
           <label>
             {t(noteId ? "decisions.since_focus" : "decisions.phrase")}
             <input
+              ref={wording}
               className="field"
               value={phrase}
               onChange={(event) => {
@@ -322,10 +348,29 @@ function DraftDecision({ noteId }: { noteId?: string }) {
               {t("decisions.update_match", { title: preview.targetTitle })}
             </h3>
           )}
-          {prepared && <CommandResult {...prepared} />}
-          <button onClick={() => setPreview(undefined)}>
-            {t("decisions.back_to_wording")}
-          </button>
+          {prepared && (
+            <CommandResult
+              {...prepared}
+              onFormEdit={() => {
+                edited.current = true;
+              }}
+              onDecisionSaved={() => {
+                setSaved(true);
+                setPhrase("");
+                draft.reset();
+              }}
+            />
+          )}
+          {!(saved && noteId) && (
+            <button onClick={(event) => void back(event.currentTarget)}>
+              {t(
+                saved
+                  ? "decisions.record_another"
+                  : "decisions.back_to_wording",
+              )}
+            </button>
+          )}
+          {dialog}
         </>
       )}
     </section>

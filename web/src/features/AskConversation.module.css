@@ -234,6 +234,8 @@
 }
 
 .transcript {
+  /* Holds the hidden status text of the copy buttons, which would lengthen the page. */
+  position: relative;
   overflow: auto;
   overscroll-behavior: contain;
   padding: var(--s-16) var(--s-4);

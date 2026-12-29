@@ -10,6 +10,7 @@ import { useOwner } from "../lib/query";
 import { outgoingShares, type OutgoingGrant } from "../lib/collaborationApi";
 import { t } from "../lib/i18n";
 import { useConfirm } from "../components/core/ConfirmDialog";
+import { useRemovalFocus } from "./focus";
 import { formatWhen } from "./format";
 import { ErrorLine } from "./SettingsParts";
 export function OutgoingShares() {
@@ -17,6 +18,7 @@ export function OutgoingShares() {
     client = useQueryClient();
   const [filter, setFilter] = useState("");
   const [confirm, dialog] = useConfirm();
+  const { removing, fallback } = useRemovalFocus();
   const query = useInfiniteQuery({
     queryKey: ["outgoing-shares", owner],
     initialPageParam: undefined as string | undefined,
@@ -34,7 +36,9 @@ export function OutgoingShares() {
   const grants = query.data?.pages.flatMap((page) => page.grants) ?? [];
   return (
     <section>
-      <h2>{t("sharing.outgoing")}</h2>
+      <h2 ref={fallback} tabIndex={-1}>
+        {t("sharing.outgoing")}
+      </h2>
       <p>{t("sharing.membership_remains")}</p>
       <input
         className="field"
@@ -43,7 +47,7 @@ export function OutgoingShares() {
         value={filter}
         onChange={(event) => setFilter(event.target.value)}
       />
-      <ul>
+      <ul data-rows>
         {grants
           .filter((grant) =>
             `${grant.username ?? ""} ${grant.email ?? ""} ${grant.title}`
@@ -64,17 +68,22 @@ export function OutgoingShares() {
               {grant.expires_at && <> · {formatWhen(grant.expires_at)}</>}{" "}
               <button
                 className="button"
+                data-remove
                 disabled={revoke.isPending}
-                onClick={async () => {
+                onClick={async (event) => {
+                  const opener = event.currentTarget;
                   if (
                     await confirm({
+                      opener,
                       title: t("collaboration.remove_access"),
                       body: t("sharing.membership_remains"),
                       confirmLabel: t("collaboration.remove_access"),
                       danger: true,
                     })
-                  )
+                  ) {
+                    removing(opener);
                     revoke.mutate(grant);
+                  }
                 }}
               >
                 {t("collaboration.remove_access")}

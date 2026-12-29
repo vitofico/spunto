@@ -8,6 +8,7 @@ import type { Note, Suggestion } from "../lib/types";
 import { useToast } from "../components/core/Toast";
 import { Dialog } from "./Dialog";
 import { SuggestionPreview } from "./LazyPluginViews";
+import { useRemovalFocus } from "./focus";
 import { usePlugins, visibleSuggestions } from "./TimelineSlots";
 import { useSuggestionFeedback } from "./suggestionFeedback";
 import {
@@ -40,6 +41,7 @@ export default function SuggestionLine({
     enabled: false,
   });
   const { acknowledge, undo } = useSuggestionFeedback();
+  const { removing, fallback } = useRemovalFocus();
   const [preview, setPreview] = useState<Suggestion | null>(null);
   const [acceptedEdit, setAcceptedEdit] = useState<AcceptedEdit | null>(null);
   const opener = useRef<HTMLElement>(null);
@@ -103,6 +105,14 @@ export default function SuggestionLine({
     );
   }
   if (editing || !items.length) return null;
+  const dismiss = (trigger: HTMLElement, dismissed: Suggestion[]) => {
+    // After the last suggestion this line is gone too, so the note itself takes the focus.
+    const place = trigger.closest<HTMLElement>("article, main");
+    if (place && !place.hasAttribute("tabindex")) place.tabIndex = -1;
+    fallback(place);
+    removing(trigger);
+    for (const s of dismissed) decision.mutate({ s, action: "dismiss" });
+  };
   const apply = (s: Suggestion, trigger: HTMLElement) => {
     opener.current = trigger;
     if (requiresSuggestionPreview(s)) setPreview(s);
@@ -124,8 +134,7 @@ export default function SuggestionLine({
           !e.target.closest("dialog")
         ) {
           e.preventDefault();
-          for (const s of suggestions)
-            decision.mutate({ s, action: "dismiss" });
+          dismiss(e.target, suggestions);
         }
         if (
           e.key === "a" &&
@@ -144,6 +153,7 @@ export default function SuggestionLine({
       }}
     >
       <div
+        data-rows
         className={
           expanded ? styles.expandedSuggestions : styles.suggestionItems
         }
@@ -167,11 +177,12 @@ export default function SuggestionLine({
                 </button>
                 <button
                   className={styles.dismiss}
+                  data-remove
                   disabled={decision.isPending}
                   aria-label={t("slots.dismiss_value1", {
                     value1: appliedSuggestionTitle(s),
                   })}
-                  onClick={() => decision.mutate({ s, action: "dismiss" })}
+                  onClick={(e) => dismiss(e.currentTarget, [s])}
                 >
                   ×
                 </button>
@@ -223,6 +234,7 @@ export default function SuggestionLine({
               </span>
               <button
                 className={styles.dismiss}
+                data-remove
                 aria-label={t("slots.dismiss_value1", {
                   value1:
                     s.action === "add_label"
@@ -230,7 +242,7 @@ export default function SuggestionLine({
                       : suggestionTitle(s),
                 })}
                 disabled={decision.isPending}
-                onClick={() => decision.mutate({ s, action: "dismiss" })}
+                onClick={(e) => dismiss(e.currentTarget, [s])}
               >
                 ×
               </button>
@@ -250,10 +262,7 @@ export default function SuggestionLine({
             value1: plural(suggestions.length, "suggestion"),
           })}
           disabled={decision.isPending}
-          onClick={() => {
-            for (const s of suggestions)
-              decision.mutate({ s, action: "dismiss" });
-          }}
+          onClick={(e) => dismiss(e.currentTarget, suggestions)}
         >
           {t("review.dismiss")}
         </button>

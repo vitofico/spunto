@@ -1145,3 +1145,82 @@ it("walks decision pages one at a time and clears the cursor with all active fil
   expect(search.value).toBe("");
   expect(command.mock.calls.at(-1)?.[2]).toEqual({ manager: true });
 });
+
+it("says when decision actions could not load and brings them back on retry", async () => {
+  manifest({ id: "decision-journal" });
+  client.setQueryDefaults(["manifest"], { refetchOnMount: false });
+  const { key, note } = decisionFixture("decision-a");
+  client.removeQueries({ queryKey: key });
+  vi.spyOn(api, "command")
+    .mockRejectedValueOnce(new Error("Unavailable"))
+    .mockResolvedValueOnce(decisionPanel(note.id, "Reviewed"));
+  render(wrap(<DecisionNoteActions note={note} editing={false} />));
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Could not load decision actions.",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(
+    await screen.findByRole("button", { name: "Review history" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("confirms before dropping an edited decision and starts clean after saving one", async () => {
+  client.setQueryDefaults(["manifest"], { refetchOnMount: false });
+  manifest({
+    id: "decision-journal",
+    version: "1.1.0",
+    origin: "bundled",
+    creates: "owner",
+  });
+  decisionFixture("saved");
+  vi.spyOn(api, "note").mockResolvedValue({ id: "saved" } as never);
+  const command = vi
+    .spyOn(api, "command")
+    .mockImplementation(async (_plugin, action, args) =>
+      action === "journal"
+        ? { type: "text", text: "No decisions yet." }
+        : args?.decision
+          ? { type: "notes", ids: ["saved"] }
+          : {
+              type: "form",
+              schema: {
+                type: "object",
+                required: ["decision"],
+                properties: { decision: { type: "string", maxLength: 1600 } },
+              },
+            },
+    );
+  render(wrap(<DecisionManager />));
+  const wording = () => screen.getByLabelText("What did you decide?");
+  fireEvent.change(wording(), { target: { value: "Keep one backup" } });
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await screen.findByRole("button", { name: "Back to wording" });
+  await waitFor(() => expect(wording().tagName).toBe("TEXTAREA"));
+  // Nothing was edited yet, so going back needs no question.
+  fireEvent.click(screen.getByRole("button", { name: "Back to wording" }));
+  await waitFor(() => {
+    expect(wording().tagName).toBe("INPUT");
+    expect(document.activeElement).toBe(wording());
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await waitFor(() => expect(wording().tagName).toBe("TEXTAREA"));
+  fireEvent.change(wording(), { target: { value: "Keep two backups" } });
+  fireEvent.click(screen.getByRole("button", { name: "Back to wording" }));
+  fireEvent.click(
+    within(
+      await screen.findByRole("dialog", { name: "Discard your edits?" }),
+    ).getByRole("button", { name: "Cancel" }),
+  );
+  expect((wording() as HTMLTextAreaElement).value).toBe("Keep two backups");
+  fireEvent.click(screen.getByRole("button", { name: "Save decision" }));
+  const another = await screen.findByRole("button", {
+    name: "Record another decision",
+  });
+  expect(screen.queryByRole("button", { name: "Back to wording" })).toBeNull();
+  fireEvent.click(another);
+  await waitFor(() => expect((wording() as HTMLInputElement).value).toBe(""));
+  expect(
+    command.mock.calls.filter(([, , args]) => args?.decision),
+  ).toHaveLength(1);
+});

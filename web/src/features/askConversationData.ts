@@ -105,6 +105,26 @@ export function askAnswerSave(value: unknown): Args | undefined {
     ? args
     : undefined;
 }
+export function askSaveExpiry(value: unknown) {
+  return record(value) && typeof value.answer_save_expires_at === "string"
+    ? Date.parse(value.answer_save_expires_at)
+    : NaN;
+}
+/**
+ * The answer on its own. The server puts its notice about saving right before the Save
+ * command; the page shows that deadline itself, and it doesn't belong in a copied answer.
+ */
+export function askAnswer(value: unknown): Vocabulary[] {
+  const items = askItems(value);
+  const notice =
+    askAnswerSave(value) && Number.isFinite(askSaveExpiry(value))
+      ? items.findIndex((item) => item.id === "save-answer") - 1
+      : -1;
+  return items.filter(
+    (item, index) =>
+      item.type === "markdown" || (item.type === "text" && index !== notice),
+  );
+}
 export function askNoteActionOptions(
   plugins: { id: string; version?: string; state?: string }[] | undefined,
   workspaceRole?: string | null,

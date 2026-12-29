@@ -4,6 +4,7 @@ import {
   fireEvent,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { useState, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -18,6 +19,7 @@ import { CompareSource } from "../src/pages/Collections";
 import { credentialFacts } from "../src/features/SettingsAccess";
 import { ReviewPage } from "../src/features/Review";
 import Search from "../src/pages/Search";
+import { SavedSearches } from "../src/features/SavedSearches";
 import { relatedBlock } from "../src/pages/Note";
 import {
   readSavedSearches,
@@ -498,4 +500,39 @@ it("counts supplementary characters once for search and saved search validation"
   }));
   localStorage.setItem(searchStorageKey("owner"), JSON.stringify(entries));
   expect(readSavedSearches(localStorage, "owner")).toEqual([entries[0]]);
+});
+it("moves focus to the next saved search after a removal, then to the disclosure", async () => {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  localStorage.setItem(
+    searchStorageKey("owner"),
+    JSON.stringify(
+      ["One", "Two"].map((name) => ({
+        id: name,
+        name,
+        query: "/search?q=" + name,
+        pinned: false,
+      })),
+    ),
+  );
+  wrap(<SavedSearches search="q=idea" />);
+  document.querySelector("details")!.open = true;
+  const remove = (name: string) => {
+    const opener = button(`Delete saved search ${name}`);
+    opener.focus();
+    fireEvent.click(opener);
+    const confirm = within(screen.getByRole("dialog"))
+      .getAllByRole("button")
+      .at(-1)!;
+    confirm.focus();
+    fireEvent.click(confirm);
+  };
+  remove("One");
+  expect(document.activeElement).toBe(button("Delete saved search Two"));
+  remove("Two");
+  expect(document.activeElement?.tagName).toBe("SUMMARY");
 });

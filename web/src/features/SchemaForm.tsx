@@ -148,6 +148,7 @@ export function SchemaForm({
   pluginId = "",
   secrets = {},
   onSave,
+  onEdit,
   disabled = false,
   busy = false,
   submitLabel = t("schemaform.save_settings"),
@@ -163,6 +164,7 @@ export function SchemaForm({
   pluginId?: string;
   secrets?: Record<string, { set: boolean; source: string }>;
   onSave: (values: Args) => void;
+  onEdit?: () => void;
   disabled?: boolean;
   busy?: boolean;
   submitLabel?: string;
@@ -230,8 +232,10 @@ export function SchemaForm({
         const fieldId = `${id}-${key}`;
         const value = values[key];
         const extra = prop as Record<string, unknown>;
-        const update = (next: Json) =>
+        const update = (next: Json) => {
+          onEdit?.();
           setValues((prior) => ({ ...prior, [key]: next }));
+        };
         if (prop["x-secret"])
           return (
             <div className={styles.formField} key={key}>

@@ -1104,7 +1104,14 @@ export function PluginPage({ id }: { id: string }) {
         device[key] = value;
       else server[key] = value;
     }
-    localStorage.setItem(`spunto-plugin-device-${id}`, JSON.stringify(device));
+    const key = `spunto-plugin-device-${id}`;
+    try {
+      if (Object.keys(device).length)
+        localStorage.setItem(key, JSON.stringify(device));
+      else localStorage.removeItem(key);
+    } catch {
+      // The other settings are still saved when browser storage is unavailable.
+    }
     setDeviceValues(device);
     save.mutate(server);
   };

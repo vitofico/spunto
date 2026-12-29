@@ -14,22 +14,31 @@ import {
 } from "../lib/query";
 import { getLanguage, t, useLanguage } from "../lib/i18n";
 import type { Args } from "../lib/types";
-import { VocabularyOutput, NoteReference } from "./Vocabulary";
+import { VocabularyOutput, NoteReference, NoteTab } from "./Vocabulary";
 import { outputText } from "./vocabularyData";
 import {
+  askAnswer,
   askAnswerSave,
   askContinuation,
+  askSaveExpiry,
   askSources,
   askWriteAction,
   askNoteActionOptions,
   supportsConversationalAsk,
 } from "./askConversationData";
 import { AskWriteActions } from "./AskWriteActions";
-import { copyText } from "./copy";
+import { CopyButton } from "./CopyButton";
+import { recoverFocus } from "./focus";
 import styles from "./Feature.module.css";
 import chatStyles from "./AskConversation.module.css";
 
 type Turn = { id: number; question: string; value: unknown };
+/** Asking again with the same handle can't succeed after these. */
+const staleCodes = [
+  "ask_collection_changed",
+  "ask_conversation_expired",
+  "ask_conversation_changed",
+];
 export default function AskConversation({
   value,
   question = "",
@@ -61,6 +70,7 @@ export default function AskConversation({
   const contextLimited = turns.length > 8;
   const input = useRef<HTMLTextAreaElement>(null);
   const latest = useRef<HTMLElement>(null);
+  const alert = useRef<HTMLDivElement>(null);
   const online = useBrowserOnline();
   const plugin = manifest.data?.plugins.find((p) => p.id === "ask");
   const canContinue = !!plugin?.contributes?.commands?.some(
@@ -68,6 +78,8 @@ export default function AskConversation({
   );
   const modern =
     page && canContinue && !!supportsConversationalAsk(plugin?.version);
+  const canStop =
+    canContinue && !!supportsConversationalAsk(plugin?.version, 4);
   const canWrite =
     canContinue &&
     !collectionId &&
@@ -150,8 +162,20 @@ export default function AskConversation({
   useEffect(() => {
     if (!page || !scroll.current) return;
     if (pending) scroll.current.scrollTop = scroll.current.scrollHeight;
+    else if (failure) alert.current?.scrollIntoView({ block: "nearest" });
     else latest.current?.scrollIntoView({ block: "start" });
-  }, [page, pending, turns]);
+  }, [page, pending, turns, failure]);
+  const answering = useRef(false);
+  useEffect(() => {
+    // On a touch screen, focus would cover the new answer with the keyboard.
+    if (
+      answering.current &&
+      !pending &&
+      window.matchMedia?.("(pointer: fine)").matches
+    )
+      recoverFocus(input.current);
+    answering.current = !!pending;
+  }, [pending]);
   if (collectionId && !modern)
     return (
       <div>
@@ -216,7 +240,10 @@ export default function AskConversation({
         attempt !== revision.current ||
         generation.current !== requestGeneration()
       ) {
-        clearHandle(askContinuation(result));
+        // A stopped question leaves its conversation open; a discarded one doesn't.
+        const late = askContinuation(result);
+        if (late?.conversation_id !== continuation.current?.conversation_id)
+          clearHandle(late);
         return;
       }
       continuation.current = askContinuation(result);
@@ -229,17 +256,17 @@ export default function AskConversation({
         attempt === revision.current &&
         !abort.signal.aborted
       ) {
-        const stale =
-          error instanceof ApiError && error.code === "ask_collection_changed";
+        const code = error instanceof ApiError ? error.code : "";
         setDraft(question);
         setFailure({
           question,
-          error: stale
-            ? t("ask.collection_changed")
-            : error instanceof Error
-              ? error.message
-              : t("ask.failed"),
-          stale,
+          error:
+            code === "ask_collection_changed"
+              ? t("ask.collection_changed")
+              : error instanceof Error
+                ? error.message
+                : t("ask.failed"),
+          stale: staleCodes.includes(code),
         });
       }
     } finally {
@@ -247,6 +274,33 @@ export default function AskConversation({
       if (alive.current && attempt === revision.current) setPending(null);
     }
   }
+  /** Drop only the pending question: earlier turns and the conversation stay. */
+  async function stop() {
+    if (!pending) return;
+    const question = pending;
+    const attempt = ++revision.current;
+    controller.current?.abort();
+    input.current?.focus();
+    const handle = continuation.current;
+    if (handle)
+      try {
+        const freed = await api.command("ask", "clear-conversation", {
+          conversation_id: handle.conversation_id,
+          stop: true,
+        });
+        if (attempt === revision.current)
+          continuation.current = askContinuation(freed) ?? handle;
+      } catch {
+        // The next question reports what is wrong with the conversation.
+      }
+    if (!alive.current || attempt !== revision.current) return;
+    setPending(null);
+    setDraft(question);
+  }
+  const startOver = () => {
+    discard(true);
+    requestAnimationFrame(() => input.current?.focus());
+  };
   const defaultOption = models.data && (
     <option value="">
       {t("ask.default_model", { model: models.data.default_model })}
@@ -316,12 +370,7 @@ export default function AskConversation({
     >
       <header className={chatStyles.header}>
         {page ? backLink : <div>{introduction}</div>}
-        <button
-          onClick={() => {
-            discard(true);
-            requestAnimationFrame(() => input.current?.focus());
-          }}
-        >
+        <button onClick={startOver}>
           <Icon name="add" /> {t("ask.new_conversation")}
         </button>
       </header>
@@ -386,7 +435,7 @@ export default function AskConversation({
               )}
               {!askWriteAction(turn.value) && (
                 <VocabularyOutput
-                  value={turn.value}
+                  value={askAnswer(turn.value)}
                   allow={["text", "markdown"]}
                 />
               )}
@@ -412,7 +461,7 @@ export default function AskConversation({
                     <ol>
                       {askSources(turn.value).map((source, i) => (
                         <li key={source.id}>
-                          <NoteReference {...source} keepConversation={true} />
+                          <NoteReference {...source} keepConversation />
                         </li>
                       ))}
                     </ol>
@@ -435,7 +484,7 @@ export default function AskConversation({
                     <ol>
                       {askSources(turn.value).map((source, i) => (
                         <li key={`${source.id}-${i}`}>
-                          <NoteReference {...source} />
+                          <NoteReference {...source} keepConversation />
                         </li>
                       ))}
                     </ol>
@@ -458,17 +507,15 @@ export default function AskConversation({
           {pending && (
             <>
               <h3 className={chatStyles.question}>{pending}</h3>
-              <p role="status">{t("timeline.loading_notes")}</p>
+              <p role="status">{t("ask.writing")}</p>
             </>
           )}
         </div>
         {failure && (
-          <div role="alert">
+          <div role="alert" ref={alert}>
             <p className="error">{failure.error}</p>
             {failure.stale ? (
-              <button onClick={() => discard(true)}>
-                {t("ask.new_conversation")}
-              </button>
+              <button onClick={startOver}>{t("ask.new_conversation")}</button>
             ) : (
               draft === failure.question && (
                 <>
@@ -540,7 +587,9 @@ export default function AskConversation({
             autoFocus
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
-            disabled={!enabled || !!pending}
+            disabled={!enabled}
+            readOnly={!!pending}
+            aria-busy={!!pending}
             aria-describedby={contextLimited ? limitId : undefined}
             aria-invalid={draftLength > limit}
             aria-keyshortcuts="Control+Enter Meta+Enter"
@@ -639,20 +688,32 @@ export default function AskConversation({
             </label>
           )}
           {!online && <p role="status">{t("ask.offline")}</p>}
-          <button
-            className="primary"
-            disabled={
-              !enabled ||
-              models.isLoading ||
-              !!pending ||
-              !!failure?.stale ||
-              !draft.trim() ||
-              draftLength > limit ||
-              !online
-            }
-          >
-            <Icon name="send" /> <span>{t("ask.send")}</span>
-          </button>
+          {pending && canStop ? (
+            <button
+              key="stop"
+              type="button"
+              className="primary"
+              onClick={() => void stop()}
+            >
+              {t("ask.stop")}
+            </button>
+          ) : (
+            <button
+              key="send"
+              className="primary"
+              disabled={
+                !enabled ||
+                models.isLoading ||
+                !!pending ||
+                !!failure?.stale ||
+                !draft.trim() ||
+                draftLength > limit ||
+                !online
+              }
+            >
+              <Icon name="send" /> <span>{t("ask.send")}</span>
+            </button>
+          )}
         </div>
       </form>
       {onDismiss && (
@@ -677,18 +738,10 @@ function MessageActions({
   message: string;
   reuse?: () => void;
 }) {
-  const [copied, setCopied] = useState<boolean>();
-  useEffect(() => {
-    if (copied === undefined) return;
-    const timer = setTimeout(() => setCopied(undefined), 2000);
-    return () => clearTimeout(timer);
-  }, [copied]);
   return (
     <details className={chatStyles.messageActions}>
       <summary>{t("thinking.turn", { n: number })}</summary>
-      <button onClick={() => void copyText(message).then(setCopied)}>
-        {t("thinking.copy")}
-      </button>
+      <CopyButton text={message} label={t("thinking.copy")} />
       <button
         disabled={!reuse}
         onClick={(event) => {
@@ -698,11 +751,6 @@ function MessageActions({
       >
         {t("thinking.reuse")}
       </button>
-      <span aria-live="polite">
-        {copied === undefined
-          ? ""
-          : t(copied ? "settingsaccess.copied" : "thinking.failed")}
-      </span>
     </details>
   );
 }
@@ -716,18 +764,13 @@ function TurnActions({
   current: () => boolean;
 }) {
   const client = useQueryClient();
-  const [copied, setCopied] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<unknown>();
   const [error, setError] = useState("");
   const save = askAnswerSave(value);
-  const expiry =
-    value &&
-    typeof value === "object" &&
-    "answer_save_expires_at" in value &&
-    typeof value.answer_save_expires_at === "string"
-      ? Date.parse(value.answer_save_expires_at)
-      : NaN;
+  const expiry = askSaveExpiry(value);
+  const answer = askAnswer(value);
+  const prose = answer.filter((item) => item.type === "markdown");
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!Number.isFinite(expiry)) return;
@@ -747,15 +790,10 @@ function TurnActions({
     <>
       {!action && (
         <footer>
-          <button
-            onClick={() =>
-              void copyText(outputText(value)).then((ok) => {
-                if (alive.current && current()) setCopied(ok);
-              })
-            }
-          >
-            {copied ? t("settingsaccess.copied") : t("slots.copy_text")}
-          </button>
+          <CopyButton
+            text={outputText(prose.length ? prose : answer)}
+            label={t("slots.copy_text")}
+          />
           {save && (
             <button
               disabled={saving || !!saved || expired}
@@ -798,9 +836,9 @@ function TurnActions({
             </p>
           )}
           {askSources(saved).map((source) => (
-            <Link key={source.id} href={`/n/${encodeURIComponent(source.id)}`}>
+            <NoteTab key={source.id} id={source.id}>
               {t("slots.open_note")}
-            </Link>
+            </NoteTab>
           ))}
           {error && (
             <p role="alert" className="error">

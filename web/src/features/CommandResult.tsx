@@ -26,7 +26,7 @@ import {
   askItems,
   askNoteActionOptions,
 } from "./askConversationData";
-import { copyText } from "./copy";
+import { CopyButton } from "./CopyButton";
 import {
   decisionForm,
   decisionStatus,
@@ -159,6 +159,8 @@ export default function CommandResult(props: {
   origin?: CommandOrigin;
   deskPage?: DeskPageActions;
   renderText?: (item: unknown) => React.ReactNode;
+  onFormEdit?: () => void;
+  onDecisionSaved?: () => void;
 }) {
   const sourceId = props.origin?.args?.note_id;
   if (
@@ -241,6 +243,8 @@ function PluginResult({
   origin,
   deskPage,
   renderText,
+  onFormEdit,
+  onDecisionSaved,
 }: {
   value: unknown;
   onDismiss?: () => void;
@@ -249,12 +253,13 @@ function PluginResult({
   origin?: CommandOrigin;
   deskPage?: DeskPageActions;
   renderText?: (item: unknown) => React.ReactNode;
+  onFormEdit?: () => void;
+  onDecisionSaved?: () => void;
 }) {
   useLanguage();
   const heading = useRef<HTMLHeadingElement>(null);
   const headingId = useId();
   const panel = useRef<HTMLElement>(null);
-  const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState<{ id?: string } | null>(null);
   const client = useQueryClient();
   const manifest = usePlugins();
@@ -541,10 +546,12 @@ function PluginResult({
     setDisplay(value);
     setCurrentOrigin(origin);
     setResponseId((prior) => prior + 1);
-    setCopied(false);
     setSaved(null);
     setApplied([]);
   }, [value, origin, session]);
+  useEffect(() => {
+    if (decisionSaved) onDecisionSaved?.();
+  }, [decisionSaved]);
   const followup = useMutation({
     networkMode: "always",
     mutationFn: async ({
@@ -600,7 +607,6 @@ function PluginResult({
         args: choice.args,
       });
       setResponseId((prior) => prior + 1);
-      setCopied(false);
       setSaved(null);
       setApplied([]);
       if (
@@ -897,6 +903,7 @@ function PluginResult({
               ? (id) => setReview({ id, response: responseId })
               : undefined
           }
+          onFormEdit={onFormEdit}
           onForm={
             currentOrigin?.command && !followup.isPending
               ? (args) => {
@@ -966,12 +973,12 @@ function PluginResult({
               !interactive &&
               text &&
               !deskStartActions.length && (
-                <button
+                <CopyButton
+                  key={responseId}
                   className="button"
-                  onClick={() => void copyText(text).then(setCopied)}
-                >
-                  {copied ? t("settingsaccess.copied") : t("slots.copy_text")}
-                </button>
+                  text={text}
+                  label={t("slots.copy_text")}
+                />
               )}
             {genericSave && !interactive && text && (
               <button

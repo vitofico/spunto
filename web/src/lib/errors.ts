@@ -55,6 +55,9 @@ export class ApiError extends Error {
     this.name = "ApiError";
   }
   get message() {
+    // Only a note save keeps a conflict copy. A stale plugin form raises the same code without one.
+    if (this.code === "version_conflict" && !this.conflictId)
+      return this.detail ?? t("errors.changed_since_opened");
     return messages()[this.code] ?? this.detail ?? fallback(this.status);
   }
   get retryable() {

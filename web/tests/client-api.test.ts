@@ -177,6 +177,19 @@ it("keeps the client's sentence for draft and sign-in codes, never the raw body"
   expect(error.conflictId).toBe("00000000-0000-4000-8000-000000000002");
   expect(error.retryable).toBe(false);
 });
+it("claims a saved conflict copy only when the server names one", () => {
+  const copy = "00000000-0000-4000-8000-000000000002";
+  expect(new ApiError(409, "version_conflict", copy, "Detail").message).toMatch(
+    /conflict copy/,
+  );
+  expect(
+    new ApiError(409, "version_conflict", undefined, "This pack changed.")
+      .message,
+  ).toBe("This pack changed.");
+  expect(new ApiError(409, "version_conflict").message).toBe(
+    "This changed since you opened it.",
+  );
+});
 
 it("shows a problem document's detail, but not a detail from any other body", async () => {
   const fail = (headers: Record<string, string>) =>

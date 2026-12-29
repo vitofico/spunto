@@ -480,6 +480,54 @@ describe("quiet slots", () => {
     expect(decide).toHaveBeenCalledWith("s0", "dismiss");
     expect(decide).toHaveBeenCalledWith("s1", "dismiss");
   });
+  it("moves focus to the next suggestion, then to the note, as suggestions are dismissed", async () => {
+    const manifest = {
+      ui: 1,
+      plugins_rev: 1,
+      plugins: [{ ...plugin, state: undefined }],
+    };
+    client.setQueryData(["manifest"], manifest);
+    vi.spyOn(api, "manifest").mockResolvedValue(manifest);
+    vi.spyOn(api, "decideSuggestion").mockResolvedValue({} as never);
+    const pending = (...ids: string[]) => (
+      <QueryClientProvider client={client}>
+        <article aria-label="Note">
+          {ids.length > 0 && (
+            <SuggestionLine
+              note={
+                {
+                  id: "n",
+                  annotations: [],
+                  suggestions: ids.map((id) => ({
+                    id,
+                    plugin: "tasks",
+                    status: "pending",
+                    action: "add_label",
+                    payload: { path: id },
+                  })),
+                } as unknown as Note
+              }
+            />
+          )}
+        </article>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(pending("one", "two"));
+    const dismiss = async (name: string, ...left: string[]) => {
+      const button = screen.getByRole("button", { name }) as HTMLButtonElement;
+      button.focus();
+      await act(async () => fireEvent.click(button));
+      rerender(pending(...left));
+    };
+    await dismiss("Dismiss #one", "two");
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Dismiss #two" }),
+    );
+    await dismiss("Dismiss #two");
+    expect(document.activeElement).toBe(
+      screen.getByRole("article", { name: "Note" }),
+    );
+  });
   it("shows a pill's provenance on a touch long-press without accepting it", async () => {
     const manifest = {
       ui: 1,
@@ -699,7 +747,13 @@ describe("review and result safety", () => {
     fireEvent.click(
       within(dialog).getByRole("button", { name: "Revoke access" }),
     );
+    vi.mocked(api.credentials).mockResolvedValue([session]);
     await waitFor(() => expect(revoke).toHaveBeenCalledWith("other"));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Revoke Chrome on macOS" }),
+      ),
+    );
   });
   it("starts a fresh token after a cancelled or completed privileged form", async () => {
     vi.spyOn(api, "credentials").mockResolvedValue([]);
@@ -1069,3 +1123,44 @@ it.each(["plugins", "plugins/tasks"])(
     );
   },
 );
+
+it("saves plugin settings when browser storage is blocked and keeps no empty device entry", async () => {
+  vi.mocked(api.catalog).mockResolvedValue({
+    plugins: [{ ...plugin, state: "enabled", switch: "on" }],
+    plugins_rev: 1,
+  });
+  vi.spyOn(api, "pluginSettings").mockResolvedValue({
+    schema: {
+      type: "object",
+      properties: { heading: { type: "string", title: "Heading" } },
+    },
+    values: { heading: "Before" },
+    secrets: {},
+  });
+  const save = vi
+    .spyOn(api, "savePluginSettings")
+    .mockResolvedValue({} as never);
+  const submit = async (value: string) => {
+    const field = await screen.findByLabelText("Heading");
+    fireEvent.change(field, { target: { value } });
+    fireEvent.submit(field.closest("form")!);
+    await waitFor(() =>
+      expect(save).toHaveBeenLastCalledWith("tasks", { heading: value }),
+    );
+  };
+  const key = "spunto-plugin-device-tasks";
+  localStorage.setItem(key, "{}");
+  wrap(<SettingsPage section="plugins/tasks" />);
+  await submit("After");
+  expect(localStorage.getItem(key)).toBeNull();
+  for (const method of ["setItem", "removeItem"] as const)
+    vi.spyOn(Storage.prototype, method).mockImplementation(() => {
+      throw new DOMException("Blocked", "SecurityError");
+    });
+  await waitFor(() =>
+    expect(
+      (screen.getByLabelText("Heading") as HTMLInputElement).disabled,
+    ).toBe(false),
+  );
+  await submit("Later");
+});

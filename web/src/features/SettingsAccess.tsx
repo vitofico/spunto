@@ -3,7 +3,8 @@ import { useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { api } from "../lib/api";
-import { copyText } from "./copy";
+import { CopyButton } from "./CopyButton";
+import { useRemovalFocus } from "./focus";
 import { agentSnippets } from "./agentSnippets";
 import { useConfirm } from "../components/core/ConfirmDialog";
 import type { Credential, Meta, TokenInput } from "../lib/types";
@@ -79,6 +80,7 @@ function CredentialRows({ kind }: { kind: "tokens" | "devices" }) {
   });
   const client = useQueryClient();
   const [confirm, dialog] = useConfirm();
+  const { removing, fallback } = useRemovalFocus();
   const mutation = useMutation({
     mutationFn: (credential: Credential) => api.revokeCredential(credential.id),
     onSuccess: (_, credential) => {
@@ -107,15 +109,17 @@ function CredentialRows({ kind }: { kind: "tokens" | "devices" }) {
         confirmLabel: t("settingsaccess.revoke_access"),
         danger: true,
       })
-    )
+    ) {
+      removing(opener);
       mutation.mutate(c);
+    }
   };
   return (
     <>
       {query.isPending ? (
         <p>{t("settingsaccess.loading_access")}</p>
       ) : items.length ? (
-        <ul className={styles.list}>
+        <ul className={styles.list} data-rows>
           {items.map((c) => {
             const facts = credentialFacts(c);
             return (
@@ -138,6 +142,7 @@ function CredentialRows({ kind }: { kind: "tokens" | "devices" }) {
                   </div>
                   <div className={styles.actions}>
                     <button
+                      data-remove
                       aria-label={t("settingsaccess.revoke_value1_2", {
                         value1: credentialName(c),
                       })}
@@ -153,7 +158,7 @@ function CredentialRows({ kind }: { kind: "tokens" | "devices" }) {
           })}
         </ul>
       ) : (
-        <p className="muted">
+        <p className="muted" ref={fallback} tabIndex={-1}>
           {kind === "tokens"
             ? t("settingsaccess.no_access_tokens_yet")
             : t("settingsaccess.no_other_devices")}
@@ -197,7 +202,6 @@ function TokenCreator({
     client: TokenInput["client"];
     scope: TokenInput["scope"];
   } | null>(null);
-  const [copied, setCopied] = useState(false);
   const [name, setName] = useState("");
   const [scope, setScope] = useState<"read" | "write" | "status">("read");
   const [clientName, setClientName] = useState<TokenInput["client"]>("script");
@@ -438,26 +442,14 @@ function TokenCreator({
       {secret && (
         <Dialog
           title={t("settingsaccess.copy_your_token_now")}
-          onClose={() => {
-            setSecret(null);
-            setCopied(false);
-          }}
+          onClose={() => setSecret(null)}
           footer={
             <>
-              <button
-                onClick={() => void copyText(secret.value).then(setCopied)}
-              >
-                {copied
-                  ? t("settingsaccess.copied")
-                  : t("settingsaccess.copy_token")}
-              </button>
-              <button
-                className="primary"
-                onClick={() => {
-                  setSecret(null);
-                  setCopied(false);
-                }}
-              >
+              <CopyButton
+                text={secret.value}
+                label={t("settingsaccess.copy_token")}
+              />
+              <button className="primary" onClick={() => setSecret(null)}>
                 {t("collaboration.done")}
               </button>
             </>
@@ -496,16 +488,11 @@ export function Tokens() {
 
 function CopySnippet({ title, text }: { title: string; text: string }) {
   useLanguage();
-  const [copied, setCopied] = useState(false);
   return (
     <>
       <h2>{title}</h2>
       <pre className={styles.copy}>{text}</pre>
-      <button onClick={() => void copyText(text).then(setCopied)}>
-        {copied
-          ? t("settingsaccess.copied")
-          : t("settingsaccess.copy_instructions")}
-      </button>
+      <CopyButton text={text} label={t("settingsaccess.copy_instructions")} />
     </>
   );
 }

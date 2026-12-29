@@ -1040,7 +1040,7 @@ for (const width of [1024, 360, 320]) {
       creation.getByRole("button", { name: "Undo", exact: true }),
     ).toBeVisible();
     await expect(
-      creation.getByText(/opening a note leaves the chat/),
+      creation.getByText(/Undo is temporary and only available here/),
     ).toBeVisible();
     await capture("created-undo");
     await input.fill("Add olive oil to that note.");

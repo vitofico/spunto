@@ -293,3 +293,28 @@ it("says when an installed pack could not be loaded and asks for it again", asyn
   expect(screen.queryByRole("alert")).toBeNull();
   expect(document.documentElement.dataset.theme).toBe("river-ink");
 });
+it("applies the reading size without browser storage and reports a failed theme beside the gallery", async () => {
+  const blocked = () => {
+    throw new DOMException("Blocked", "SecurityError");
+  };
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(blocked);
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(blocked);
+  vi.spyOn(api, "saveSettings").mockRejectedValue(new Error("Not saved"));
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  client.setQueryData(["settings"], { theme: "carta", theme_accent: null });
+  client.setQueryData(["manifest"], manifest([]));
+  render(
+    <QueryClientProvider client={client}>
+      <AppearancePanel />
+    </QueryClientProvider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: /^Large/ }));
+  expect(document.documentElement.dataset.size).toBe("l");
+  const theme = screen.getByRole("button", { name: "Salvia" });
+  await userEvent.click(theme);
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toBe("Not saved");
+  expect(alert.previousElementSibling?.contains(theme)).toBe(true);
+});

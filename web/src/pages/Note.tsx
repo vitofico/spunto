@@ -558,7 +558,7 @@ function NoteEditor({ note }: { note: NoteDetail }) {
           <NoteAudience privateNote={note.private} />
         </div>
         <div className="row note-tools">
-          <ShareNote id={note.id} />
+          <ShareNote id={note.id} title={note.title} />
           {!trashed && !editing && !draft.conflict && (
             <button
               className="button"

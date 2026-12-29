@@ -171,6 +171,50 @@ async def test_clear_fences_in_flight_answer_and_concurrent_turns(ai_host):
     assert not ask.receipts(ctx)
 
 
+async def test_stop_drops_only_the_running_question_and_keeps_the_conversation(ai_host):
+    host, provider = ai_host
+    await Notes(host.store, OWNER).create("Spunto uses SQLite")
+    ctx = Ctx(host, "ask", principal=OWNER)
+    first = await ask.ask(ctx, "What database does Spunto use?")
+    args = continuation(first)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def pause():
+        entered.set()
+        await release.wait()
+
+    provider.on_chat = pause
+    task = asyncio.create_task(ask.ask(ctx, "Why?", **args))
+    await entered.wait()
+    stranger = Ctx(host, "ask", principal=replace(OWNER, id="another-session"))
+    with pytest.raises(Problem) as refused:
+        await ask.clear_conversation(stranger, args["conversation_id"], stop=True)
+    assert refused.value.code == "ask_conversation_expired"
+    stopped = await host.invoke_command(
+        "ask",
+        "clear-conversation",
+        {"conversation_id": args["conversation_id"], "stop": True},
+        principal=OWNER,
+    )
+    assert continuation(stopped) == args
+    provider.on_chat = None
+    # The provider still holds the stopped request; the next question is accepted meanwhile.
+    next_question = asyncio.create_task(ask.ask(ctx, "Where does it run?", **args))
+    await asyncio.sleep(0)
+    release.set()
+    with pytest.raises(Problem) as late:
+        await task
+    follow_up = await next_question
+    assert late.value.code == "ask_conversation_changed"
+    assert continuation(follow_up)["after_turn"] == 2
+    history = ask.conversation(ctx, args["conversation_id"])["history"]
+    assert [turn["question"] for turn in history] == [
+        "What database does Spunto use?",
+        "Where does it run?",
+    ]
+    assert (await ask.save_answer(ctx, **save_args(first)))["type"] == "notes"
+
+
 async def test_clear_invalidates_future_saves_but_preserves_saved_notes(ai_host):
     host, _ = ai_host
     notes = Notes(host.store, OWNER)

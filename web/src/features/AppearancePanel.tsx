@@ -29,6 +29,21 @@ import { ErrorLine } from "./SettingsParts";
 import styles from "./Feature.module.css";
 import "../styles/theme-previews.css";
 
+function readStored(key: string) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function store(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // The current choice still works when browser storage is unavailable.
+  }
+}
+
 export function AppearancePanel() {
   useLanguage();
   const query = useQuery({ queryKey: ["settings"], queryFn: api.settings });
@@ -52,11 +67,10 @@ export function AppearancePanel() {
   }, []);
   const [device, setDevice] = useState(readDeviceAppearance);
   const [face, setFace] = useState(
-    () =>
-      device.reading ?? localStorage.getItem("spunto-reading-face") ?? "serif",
+    () => device.reading ?? readStored("spunto-reading-face") ?? "serif",
   );
   const [size, setSize] = useState(
-    () => device.size ?? localStorage.getItem("spunto-text-size") ?? "m",
+    () => device.size ?? readStored("spunto-text-size") ?? "m",
   );
   const [systemDark, setSystemDark] = useState(
     () => matchMedia("(prefers-color-scheme: dark)").matches,
@@ -144,12 +158,12 @@ export function AppearancePanel() {
   const setReading = (next: Pick<DeviceAppearance, "reading" | "size">) => {
     if (next.reading) {
       setFace(next.reading);
-      localStorage.setItem("spunto-reading-face", next.reading);
+      store("spunto-reading-face", next.reading);
       document.documentElement.dataset.reading = next.reading;
     }
     if (next.size) {
       setSize(next.size);
-      localStorage.setItem("spunto-text-size", next.size);
+      store("spunto-text-size", next.size);
       document.documentElement.dataset.size = next.size;
     }
     storeDevice({ ...device, ...next });
@@ -376,6 +390,7 @@ export function AppearancePanel() {
           </div>
         </>
       )}
+      <ErrorLine error={save.error} />
       <h2>{t("appearancepanel.mode")}</h2>
       <div
         className={`${styles.segments} ${ux.choice}`}
@@ -463,7 +478,6 @@ export function AppearancePanel() {
         {t("appearancepanel.leave_room_for_the_next_thought")}
       </p>
       <ErrorLine error={query.error} onRetry={query.refetch} />
-      <ErrorLine error={save.error} />
     </>
   );
 }

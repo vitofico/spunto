@@ -576,7 +576,7 @@ it("adds and revokes a note grant by exact email, without an account directory",
   const remove = vi.spyOn(api, "unshareNote").mockResolvedValue(undefined);
   render(
     <IdentityHarness>
-      <ShareNote id={note.id} />
+      <ShareNote id={note.id} title={note.title} />
     </IdentityHarness>,
     { wrapper: Wrapper },
   );
@@ -602,8 +602,97 @@ it("adds and revokes a note grant by exact email, without an account directory",
     name: "Remove access for bob@example.test",
   }) as HTMLButtonElement;
   await waitFor(() => expect(revoke.disabled).toBe(false));
-  fireEvent.click(revoke);
+  const ask = async () => {
+    fireEvent.click(revoke);
+    return within(
+      await screen.findByRole("dialog", {
+        name: "Remove access for bob@example.test",
+      }),
+    );
+  };
+  let confirm = await ask();
+  expect(confirm.getByText(/^Bob will lose.*“Shared fixture”/)).toBeTruthy();
+  fireEvent.click(confirm.getByRole("button", { name: "Cancel" }));
+  expect(remove).not.toHaveBeenCalled();
+  vi.mocked(api.noteShares).mockResolvedValue({ shares: [] });
+  confirm = await ask();
+  fireEvent.click(confirm.getByRole("button", { name: "Remove access" }));
   await waitFor(() => expect(remove).toHaveBeenCalledWith(note.id, "bob"));
+  const empty = await screen.findByText("Not shared with anyone yet.");
+  await waitFor(() =>
+    expect(document.activeElement?.contains(empty)).toBe(true),
+  );
+  expect(document.activeElement).not.toBe(document.body);
+});
+it("tells loading from empty, shows a role while it is saved and restores it on failure", async () => {
+  seed();
+  let load!: (value: { shares: AccessGrant[] }) => void;
+  const people = ["bob", "carol"].map((id) => ({
+    user_id: id,
+    username: id,
+    role: "viewer" as const,
+  })) as AccessGrant[];
+  const shares = vi
+    .spyOn(api, "noteShares")
+    .mockImplementationOnce(() => new Promise((resolve) => (load = resolve)))
+    .mockResolvedValue({ shares: people });
+  let fail!: (error: Error) => void;
+  vi.spyOn(api, "changeNoteShareRole").mockImplementation(
+    () => new Promise((_, reject) => (fail = reject)),
+  );
+  vi.spyOn(api, "unshareNote").mockResolvedValue(undefined);
+  render(
+    <IdentityHarness>
+      <ShareNote id={note.id} />
+    </IdentityHarness>,
+    { wrapper: Wrapper },
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Share" }));
+  expect(screen.getByText("Loading access…")).toBeTruthy();
+  expect(screen.queryByText("Not shared with anyone yet.")).toBeNull();
+  await act(async () => load({ shares: people }));
+  const role = (await screen.findByLabelText(
+    "Access for bob",
+  )) as HTMLSelectElement;
+  fireEvent.change(role, { target: { value: "editor" } });
+  await waitFor(() => expect(role.disabled).toBe(true));
+  expect(role.value).toBe("editor");
+  await act(async () => fail(new Error("Role refused")));
+  await screen.findByText("Role refused");
+  await waitFor(() => expect(role.value).toBe("viewer"));
+  shares.mockResolvedValue({ shares: [people[1]] });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Remove access for bob" }),
+  );
+  fireEvent.click(
+    within(
+      await screen.findByRole("dialog", { name: "Remove access for bob" }),
+    ).getByRole("button", { name: "Remove access" }),
+  );
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Remove access for carol" }),
+    ),
+  );
+});
+it("explains why an expiry in the past can't be granted", async () => {
+  seed();
+  vi.spyOn(api, "noteShares").mockResolvedValue({ shares: [] });
+  render(
+    <IdentityHarness>
+      <ShareNote id={note.id} />
+    </IdentityHarness>,
+    { wrapper: Wrapper },
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Share" }));
+  const expiry = screen.getByLabelText(/Access expires/);
+  fireEvent.change(expiry, { target: { value: "2020-01-02T10:30" } });
+  const reason = screen.getByText(/This time has passed/);
+  expect(expiry.getAttribute("aria-invalid")).toBe("true");
+  expect(expiry.getAttribute("aria-describedby")).toBe(reason.id);
+  fireEvent.change(expiry, { target: { value: "2099-01-02T10:30" } });
+  expect(screen.queryByText(/This time has passed/)).toBeNull();
+  expect(expiry.getAttribute("aria-invalid")).toBeNull();
 });
 it("keeps a new shared space open for member setup", async () => {
   seed();

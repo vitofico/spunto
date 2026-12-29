@@ -210,12 +210,25 @@ export function noteLinkIds(html: string | null | undefined) {
     ids.add(match[1].toLowerCase());
   return [...ids];
 }
+/** Emphasis, code and strikethrough without their marks. */
+export function stripMarks(text: string) {
+  return text
+    .replace(/(?<!\\)\*{1,3}(?!\s)([^*\n]+)(?<!\s)\*{1,3}/g, "$1")
+    .replace(/(?<![\w\\])_{1,3}([^_\n]+)_{1,3}(?!\w)/g, "$1")
+    .replace(/(?<!\\)`+([^`\n]+)`+/g, "$1")
+    .replace(/(?<!\\)~~(.+?)~~/g, "$1");
+}
 /** What to call a note where it is only listed, and one line of what it says. */
 export function noteSummary(note: { title: string; body: string }) {
-  const title = note.title.trim();
-  const text = note.body
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/^\s*(?:#{1,6}\s+|>\s*|[-+*]\s+(?:\[[ xX]\]\s*)?)/gm, "")
+  const title = note.title.replace(/\s+/g, " ").trim();
+  const text = stripMarks(
+    note.body
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(
+        /^\s*(?:#{1,6}\s+|>\s*|(?:[-+*]|\d+[.)])\s+(?:\[[ xX]\]\s*)?)/gm,
+        "",
+      ),
+  )
     .replace(/\s+/g, " ")
     .trim();
   if (!title)

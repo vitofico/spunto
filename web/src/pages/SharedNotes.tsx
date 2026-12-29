@@ -1,7 +1,11 @@
 import { getLanguage, t, useLanguage } from "../lib/i18n";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useSearch as useLocationSearch } from "wouter";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import {
   api,
   useDraftEditor,
@@ -12,11 +16,20 @@ import {
 import { useDocumentTitle } from "../lib/useDocumentTitle";
 import { toggleRenderedCheckbox } from "../components/core/NoteCard";
 import { NoteBody } from "../components/core/NoteCard";
+import { useConfirm } from "../components/core/ConfirmDialog";
+import { Loading, LoadError } from "../components/core/PageState";
+import { isUnavailable } from "../lib/errors";
 
 function sharedPath(id: string, workspaceId: string) {
   return `/shared/n/${encodeURIComponent(id)}?${new URLSearchParams({ workspace_id: workspaceId })}`;
 }
-function SharedEditor({ note }: { note: SharedNote }) {
+function SharedEditor({
+  note,
+  show,
+}: {
+  note: SharedNote;
+  show: (latest: SharedNote) => void;
+}) {
   useLanguage();
   const update = useCallback(
     (id: string, body: string, version: number, key?: string) =>
@@ -29,6 +42,9 @@ function SharedEditor({ note }: { note: SharedNote }) {
     update,
   });
   const [latest, setLatest] = useState<SharedNote | null>(null);
+  const [loadError, setLoadError] = useState<Error | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [confirm, dialog] = useConfirm();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(draft.dirty);
@@ -38,18 +54,41 @@ function SharedEditor({ note }: { note: SharedNote }) {
       return;
     }
     let cancelled = false;
+    setLoadError(null);
     void api
       .sharedNote(note.id, note.workspace_id)
       .then((value) => {
         if (!cancelled) setLatest(value);
       })
       .catch((error: Error) => {
-        if (!cancelled) setError(error.message);
+        if (!cancelled) setLoadError(error);
       });
     return () => {
       cancelled = true;
     };
-  }, [draft.conflict, note.id, note.workspace_id]);
+  }, [draft.conflict, note.id, note.workspace_id, attempt]);
+  /** Acts on the saved text only if it is still the one shown for review. */
+  const settle = async (act: (saved: SharedNote) => unknown) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const saved = await api.sharedNote(note.id, note.workspace_id);
+      if (saved.version !== latest?.version) {
+        setLatest(saved);
+        setError(
+          t("sharednotes.the_saved_note_changed_again_review_its_latest"),
+        );
+      } else await act(saved);
+    } catch (error) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : t("sharednotes.could_not_save_your_review"),
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <>
       {draft.alternate && (
@@ -108,39 +147,48 @@ function SharedEditor({ note }: { note: SharedNote }) {
               <button
                 className="button"
                 disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  setError(null);
-                  try {
-                    const value = await api.sharedNote(
-                      note.id,
-                      note.workspace_id,
-                    );
-                    if (value.version !== latest.version) {
-                      setLatest(value);
-                      setError(
-                        t(
-                          "sharednotes.the_saved_note_changed_again_review_its_latest",
-                        ),
-                      );
-                      return;
-                    }
-                    if (draft.resumeReviewed(value)) await draft.save();
-                  } catch (error) {
-                    setError(
-                      error instanceof Error
-                        ? error.message
-                        : t("sharednotes.could_not_save_your_review"),
-                    );
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
+                onClick={() =>
+                  void settle(
+                    (saved) => draft.resumeReviewed(saved) && draft.save(),
+                  )
+                }
               >
                 {t("sharednotes.save_reviewed_text")}
               </button>
+              <button
+                className="button"
+                disabled={busy}
+                onClick={async (event) => {
+                  if (
+                    await confirm({
+                      opener: event.currentTarget,
+                      title: t("decisions.discard_edits"),
+                      body: t("sharednotes.keep_saved_body"),
+                      confirmLabel: t("note.keep_saved"),
+                      danger: true,
+                    })
+                  )
+                    void settle((saved) => {
+                      if (!draft.discard(saved))
+                        throw new Error(
+                          t("note.keep_this_page_open_and_try_again"),
+                        );
+                      setEditing(false);
+                      show(saved);
+                    });
+                }}
+              >
+                {t("note.keep_saved")}
+              </button>
             </>
           )}
+          {loadError && (
+            <LoadError
+              error={loadError}
+              retry={() => setAttempt((value) => value + 1)}
+            />
+          )}
+          {dialog}
         </section>
       )}
       {(editing || draft.dirty || draft.conflict) && (
@@ -187,43 +235,49 @@ function SharedDetail({
 }) {
   useLanguage();
   const owner = useOwner();
+  const client = useQueryClient();
+  const queryKey = ["shared-note", workspaceId, id];
   const query = useQuery({
-    queryKey: ["shared-note", workspaceId, id],
+    queryKey,
     queryFn: () => api.sharedNote(id, workspaceId),
   });
+  const shown = !isUnavailable(query.error) && query.data;
   useDocumentTitle(query.data?.title || t("sharednotes.shared_note"));
   return (
     <>
       <Link href="/shared">{t("sharednotes.shared_with_me")}</Link>
-      {query.isPending ? (
-        <p>{t("note.opening_note")}</p>
-      ) : query.error ? (
-        <p className="error" role="alert">
-          {query.error.message}
-        </p>
-      ) : (
-        query.data && (
-          <>
-            <h1 className="page-title">
-              {query.data.title || t("sharednotes.shared_note")}
-            </h1>
-            <p className="muted">
-              {t("sharednotes.shared_by")}
-              {query.data.shared_by} ·{" "}
-              {query.data.share_role === "editor"
-                ? t("collaboration.can_edit")
-                : t("collaboration.can_view")}
-            </p>
-            {query.data.share_role === "viewer" ? (
-              <NoteBody note={query.data} />
-            ) : (
-              <SharedEditor
-                key={owner + ":" + query.data.workspace_id + ":" + id}
-                note={query.data}
-              />
-            )}
-          </>
-        )
+      {query.isPending && (
+        <Loading query={query}>{t("note.opening_note")}</Loading>
+      )}
+      {query.error && (
+        <LoadError
+          error={query.error}
+          busy={query.isFetching}
+          retry={query.refetch}
+        />
+      )}
+      {shown && (
+        <>
+          <h1 className="page-title">
+            {shown.title || t("sharednotes.shared_note")}
+          </h1>
+          <p className="muted">
+            {t("sharednotes.shared_by")}
+            {shown.shared_by} ·{" "}
+            {shown.share_role === "editor"
+              ? t("collaboration.can_edit")
+              : t("collaboration.can_view")}
+          </p>
+          {shown.share_role === "viewer" ? (
+            <NoteBody note={shown} />
+          ) : (
+            <SharedEditor
+              key={owner + ":" + shown.workspace_id + ":" + id}
+              note={shown}
+              show={(latest) => client.setQueryData(queryKey, latest)}
+            />
+          )}
+        </>
       )}
     </>
   );
@@ -249,25 +303,35 @@ function SharedList() {
     getNextPageParam: (page) => page.next_cursor ?? undefined,
     enabled: hosted,
   });
-  const notes = query.data?.pages.flatMap((page) => page.notes) ?? [];
+  const notes =
+    (!isUnavailable(query.error) &&
+      query.data?.pages.flatMap((page) => page.notes)) ||
+    [];
   useDocumentTitle(t("app.shared_with_me"));
   return (
     <>
       <h1 className="page-title">{t("app.shared_with_me")}</h1>
+      {query.error && (
+        <LoadError
+          error={query.error}
+          busy={query.isFetching}
+          retry={
+            query.isFetchNextPageError ? query.fetchNextPage : query.refetch
+          }
+        />
+      )}
       {!hosted ? (
         <p className="muted">
           {t("sharednotes.this_spunto_has_one_owner_so_there_is")}
         </p>
       ) : query.isPending ? (
-        <p>{t("sharednotes.opening_shared_notes")}</p>
-      ) : query.error ? (
-        <p className="error" role="alert">
-          {query.error.message}
-        </p>
+        <Loading query={query}>{t("sharednotes.opening_shared_notes")}</Loading>
       ) : !notes.length ? (
-        <p className="muted">
-          {t("sharednotes.notes_shared_with_your_account_will_appear_here")}
-        </p>
+        !query.error && (
+          <p className="muted">
+            {t("sharednotes.notes_shared_with_your_account_will_appear_here")}
+          </p>
+        )
       ) : (
         notes.map((note) => (
           <article className="entry" key={note.workspace_id + ":" + note.id}>
@@ -287,7 +351,7 @@ function SharedList() {
           </article>
         ))
       )}
-      {query.hasNextPage && (
+      {!!notes.length && query.hasNextPage && (
         <button
           className="button"
           disabled={query.isFetchingNextPage}

@@ -34,6 +34,7 @@ import { Editor } from "../components/core/Editor";
 import { Icon } from "../components/core/Icon";
 import { MoreMenu } from "../components/core/Menu";
 import { NotFound } from "../components/core/NotFound";
+import { Loading } from "../components/core/PageState";
 import { useConfirm } from "../components/core/ConfirmDialog";
 import { useToast } from "../components/core/Toast";
 import { TimelinePages } from "../components/core/TimelinePages";
@@ -495,9 +496,7 @@ export default function Timeline({
         </p>
       )}
       {notes.isPending && (
-        <p className="page-status" role="status">
-          {t("timeline.loading_notes")}
-        </p>
+        <Loading query={notes}>{t("timeline.loading_notes")}</Loading>
       )}
       {notes.isError && (
         <p className="error" role="alert">

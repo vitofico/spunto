@@ -1,4 +1,4 @@
-import { fold } from "./text";
+import { fold, stripMarks } from "./text";
 
 export function searchMatchRanges(
   text: string,
@@ -61,13 +61,7 @@ export function searchExcerpt(
   const firstLine = lineEnd < 0 ? source : source.slice(0, lineEnd);
   // The displayed title strips inline formatting from the first line. Keep
   // link destinations in the excerpt even when their link text is the title.
-  const titleLine =
-    heading &&
-    plainText(firstLine)
-      .replace(/(?<!\\)\*{1,3}([^*]+)\*{1,3}/g, "$1")
-      .replace(/(?<![\w\\])_{1,3}([^_]+)_{1,3}(?!\w)/g, "$1")
-      .replace(/(?<!\\)`+([^`]+)`+/g, "$1")
-      .replace(/(?<!\\)~~(.+?)~~/g, "$1");
+  const titleLine = heading && stripMarks(plainText(firstLine));
   const strippedHeading = !!heading && titleLine === heading;
   const plain = plainText(
     strippedHeading ? (lineEnd < 0 ? "" : source.slice(lineEnd + 1)) : body,

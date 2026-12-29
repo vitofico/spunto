@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
+import { Loading } from "../components/core/PageState";
 import { NotFound } from "../components/core/NotFound";
 import { Icon } from "../components/core/Icon";
 import { useToast } from "../components/core/Toast";
@@ -32,7 +33,6 @@ const root = "/thinking-desk";
 const deskTitle = () => t("plugin.thinking-desk.name");
 const commandOrigin = { plugin: "thinking-desk", command: "desk" };
 const loadDesk = (args: Args) => api.command("thinking-desk", "desk", args);
-const loading = () => <p role="status">{t("app.opening")}</p>;
 
 export default function ThinkingDesk({ desk }: { desk?: string }) {
   useLanguage();
@@ -46,7 +46,8 @@ export default function ThinkingDesk({ desk }: { desk?: string }) {
       (item.state === "enabled" || item.state === undefined),
   );
   if (role !== "owner" || !owner) return <NotFound />;
-  if (manifest.isPending) return loading();
+  if (manifest.isPending)
+    return <Loading query={manifest}>{t("app.opening")}</Loading>;
   if (manifest.isError)
     return (
       <DeskFrame title={deskTitle()}>
@@ -103,7 +104,9 @@ function DeskLanding() {
   return (
     <DeskFrame title={deskTitle()}>
       {!online && <p role="status">{t("ask.offline")}</p>}
-      {online && listing.isPending && loading()}
+      {online && listing.isPending && (
+        <Loading query={listing}>{t("app.opening")}</Loading>
+      )}
       {desks.size > 0 ? (
         <>
           <div className={styles.actions}>
@@ -211,7 +214,7 @@ function OpenDesk({ desk, modern }: { desk: string; modern: boolean }) {
   if (deskData.isPending)
     return (
       <DeskFrame title={deskTitle()} back>
-        {loading()}
+        <Loading query={deskData}>{t("app.opening")}</Loading>
       </DeskFrame>
     );
   if (deskData.isError)

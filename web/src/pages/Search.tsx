@@ -4,6 +4,7 @@ import { useLocation, useSearch as useLocationSearch } from "wouter";
 import { useManifest, useOwner, useSearch } from "../lib";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
 import { SearchResultBody } from "../features/SearchResultBody";
+import { Loading } from "../components/core/PageState";
 import { NoteCard } from "../components/core/NoteCard";
 import { SavedSearches } from "../features/SavedSearches";
 import { Icon } from "../components/core/Icon";
@@ -356,9 +357,7 @@ export default function SearchPage() {
         </p>
       )}
       {enabled && shown.isPending && (
-        <p className="page-status" role="status">
-          {t("search.searching_your_notes")}
-        </p>
+        <Loading query={shown}>{t("search.searching_your_notes")}</Loading>
       )}
       {shown.error && (
         <p className="error" role="alert">

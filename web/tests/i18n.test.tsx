@@ -257,12 +257,29 @@ it("keeps the current language and saved preference when an optional catalog chu
   });
   try {
     const isolated = await import("../src/lib/i18n");
-    await isolated.setLanguage("en");
+    await isolated.setLanguage("en", true);
     await expect(isolated.setLanguage("fr")).resolves.toBe(false);
     expect(isolated.getLanguage()).toBe("en");
     expect(localStorage.getItem(languageStorageKey)).toBe("en");
   } finally {
     vi.doUnmock("../src/locales/fr.json");
+    vi.resetModules();
+  }
+});
+
+it("follows the browser language without storing it, until a language is picked", async () => {
+  localStorage.clear();
+  vi.spyOn(navigator, "languages", "get").mockReturnValue(["fr"]);
+  vi.resetModules();
+  try {
+    const isolated = await import("../src/lib/i18n");
+    await isolated.languageReady;
+    expect(isolated.getLanguage()).toBe("fr");
+    expect(localStorage.getItem(languageStorageKey)).toBeNull();
+    await isolated.setLanguage("it", true);
+    expect(localStorage.getItem(languageStorageKey)).toBe("it");
+  } finally {
+    vi.restoreAllMocks();
     vi.resetModules();
   }
 });

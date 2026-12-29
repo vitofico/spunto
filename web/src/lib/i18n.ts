@@ -70,6 +70,7 @@ export function readLanguage(): string {
 let locale = "en";
 let requested = 0;
 let failed = "";
+let failedChoice = false;
 const unavailable = new Set<string>();
 export function useLanguageFailure() {
   const language = useSyncExternalStore(
@@ -93,7 +94,8 @@ applyDocumentLanguage();
 export function getLanguage() {
   return locale;
 }
-export async function setLanguage(value: string) {
+/** `chosen` keeps the language in this browser; without it the app follows the browser. */
+export async function setLanguage(value: string, chosen = false) {
   const request = ++requested;
   const next = resolveLanguage([value]);
   if (!catalogs[next]) {
@@ -112,6 +114,7 @@ export async function setLanguage(value: string) {
       unavailable.add(next);
       if (request === requested) {
         failed = next;
+        failedChoice = chosen;
         listeners.forEach((listener) => listener());
       }
       return false;
@@ -120,20 +123,26 @@ export async function setLanguage(value: string) {
   if (request !== requested) return;
   failed = "";
   locale = next;
-  try {
-    localStorage.setItem(languageStorageKey, locale);
-  } catch {
-    /* Switching still works without persistence. */
-  }
+  if (chosen)
+    try {
+      localStorage.setItem(languageStorageKey, locale);
+    } catch {
+      /* Switching still works without persistence. */
+    }
   applyDocumentLanguage();
   listeners.forEach((listener) => listener());
 }
+export function retryLanguage() {
+  return setLanguage(failed, failedChoice);
+}
+/** Settles once the language of this visit is loaded, or could not be. */
+export let languageReady: Promise<unknown> | undefined;
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (event) => {
     if (event.key === languageStorageKey) void setLanguage(readLanguage());
   });
   const initial = readLanguage();
-  if (initial !== "en") void setLanguage(initial);
+  if (initial !== "en") languageReady = setLanguage(initial);
 }
 export function useLanguage() {
   return useSyncExternalStore(

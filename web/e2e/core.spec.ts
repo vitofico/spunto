@@ -1089,3 +1089,97 @@ test("mobile capture and note tools stay in view with full tap targets and reada
   }
   await page.screenshot({ path: info.outputPath("edit.png") });
 });
+
+test("high contrast keeps focus and finished tasks visible without colours", async ({
+  page,
+}, info) => {
+  await fixture(page);
+  await page.emulateMedia({ forcedColors: "active" });
+  await page.goto("/");
+  const task = page
+    .locator("article.entry")
+    .first()
+    .locator('input[type="checkbox"]');
+  const open = await task.screenshot();
+  await task.evaluate((box: HTMLInputElement) => {
+    box.checked = true;
+  });
+  expect((await task.screenshot()).equals(open)).toBe(false);
+  const ring = (selector: string) =>
+    page.evaluate((query) => {
+      const { outlineStyle, outlineWidth } = getComputedStyle(
+        document.querySelector(query)!,
+      );
+      return [outlineStyle, outlineWidth];
+    }, selector);
+  await page.getByLabel("New note", { exact: true }).focus();
+  expect(await ring(".composer")).toEqual(["solid", "2px"]);
+  await page.getByRole("button", { name: "Templates", exact: true }).click();
+  await page
+    .getByRole("region", { name: "Templates" })
+    .locator(".field")
+    .first()
+    .focus();
+  expect(await ring(".field:focus")).toEqual(["solid", "2px"]);
+  await page.screenshot({ path: info.outputPath("high-contrast.png") });
+});
+
+test("a note prints in dark ink without its controls from dark mode", async ({
+  page,
+}, info) => {
+  await fixture(page);
+  await page.goto("/n/" + initial.id);
+  const text = page.locator(".note-body");
+  await expect(text).toBeVisible();
+  await page.evaluate(() => {
+    document.documentElement.dataset.mode = "dark";
+  });
+  await page.emulateMedia({ media: "print" });
+  const [r, g, b] = await text.evaluate((node) =>
+    getComputedStyle(node).color.match(/\d+/g)!.map(Number),
+  );
+  expect(Math.max(r, g, b)).toBeLessThan(0x50); // Over 7:1 on white.
+  await expect(page.locator(".note-tools")).toBeHidden();
+  await expect(page.locator(".history")).toBeHidden();
+  await page.screenshot({ path: info.outputPath("print.png") });
+});
+
+test("phones do not zoom into the small-text editor or the label filter", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.route("**/api/v1/labels", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        labels: Array.from({ length: 30 }, (_, index) => ({
+          key: "label" + index,
+          path: "label" + index,
+          count: 1,
+        })),
+        total: 30,
+      }),
+    }),
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/n/" + initial.id);
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.evaluate(() => {
+    document.documentElement.dataset.reading = "sans";
+    document.documentElement.dataset.size = "s";
+  });
+  const metrics = (selector: string) =>
+    page
+      .locator(selector)
+      .first()
+      .evaluate((node) => {
+        const { fontSize, lineHeight, padding } = getComputedStyle(node);
+        return { fontSize, lineHeight, padding };
+      });
+  const editor = await metrics(".note-editor textarea");
+  expect(parseFloat(editor.fontSize)).toBeGreaterThanOrEqual(16);
+  expect(await metrics(".note-editor .highlight")).toEqual(editor);
+  expect(
+    parseFloat((await metrics(".label-filter input")).fontSize),
+  ).toBeGreaterThanOrEqual(16);
+});

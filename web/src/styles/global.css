@@ -146,7 +146,7 @@ button.primary {
 }
 /* Rounded text fields show focus on their own edge, never as a second ring. */
 .field:focus-visible {
-  outline: none;
+  outline: 2px solid transparent; /* Drawn in high-contrast mode, as below. */
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
 }
@@ -459,10 +459,12 @@ kbd {
   border-radius: var(--r-20);
 }
 .composer:has(textarea:focus) {
+  outline: 2px solid transparent;
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
 }
 .note-editor:has(textarea:focus) {
+  outline: 2px solid transparent;
   box-shadow: 0 0 0 2px var(--accent);
 }
 .highlight {
@@ -672,7 +674,8 @@ kbd {
   color: var(--danger);
 }
 .menu [role="menuitem"]:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: -2px;
   background: var(--sunken);
 }
 @media (hover: hover) {
@@ -1293,7 +1296,8 @@ mark[data-match] {
 }
 /* The palette is the field: its caret marks focus, no ring inside it. */
 .palette-head input:focus {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: -2px;
 }
 .palette-group {
   padding: var(--s-12) var(--s-12) 0;
@@ -1754,9 +1758,14 @@ mark[data-match] {
   .composer-hint {
     display: none;
   }
+  /* iOS zooms in on a focused field with text below 16px. */
+  .label-filter input {
+    font-size: var(--t-ui-lg-size);
+  }
   .editor-wrap textarea,
   .highlight {
     padding: var(--s-16);
+    font-size: max(1rem, var(--body-size));
   }
   .palette {
     border-radius: var(--r-14);
@@ -1822,6 +1831,32 @@ mark[data-match] {
   }
 }
 @media print {
+  /* Dark ink on white in every theme and mode: browsers leave backgrounds out. */
+  :root {
+    color-scheme: light !important;
+    --paper: #fff !important;
+    --raised: #fff !important;
+    --sunken: #fff !important;
+    --ink: #111 !important;
+    --ink-2: #333 !important;
+    --ink-3: #555 !important;
+    --rule: #ccc !important;
+    --rule-strong: #999 !important;
+    --field: #666 !important;
+    --accent: #333 !important;
+    --accent-strong: #111 !important;
+    --accent-soft: #fff !important;
+    --on-accent: #fff !important;
+    --highlight: #eee !important;
+    --danger: #911 !important;
+    --warn: #640 !important;
+  }
+  .app::before,
+  .auth::after {
+    content: none !important;
+  }
+  .note-tools,
+  .history,
   .rail,
   .rail-backdrop,
   .topbar,
@@ -2477,4 +2512,14 @@ mark[data-match] {
   min-height: 36px;
   white-space: nowrap;
   font: var(--t-meta) var(--f-sans);
+}
+/* High-contrast mode drops backgrounds and shadows, so nothing may rely on them alone. */
+@media (forced-colors: active) {
+  .palette [aria-selected="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .note-pane .note-body input[type="checkbox"] {
+    appearance: auto;
+  }
 }

@@ -289,6 +289,19 @@
   opacity: 0.5;
   cursor: default;
 }
+/* High-contrast mode drops the backgrounds that draw the track and knob. */
+@media (forced-colors: active) {
+  .switch {
+    appearance: auto;
+  }
+  .switch::before,
+  .switch::after {
+    content: none;
+  }
+  .switch:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}
 /* High contrast replaces the palette: only system colours still tell on from off. */
 @media (forced-colors: active) {
   .switch::before {

@@ -7,7 +7,7 @@ export function LanguagePicker() {
       <select
         className="field"
         value={language}
-        onChange={(event) => setLanguage(event.target.value)}
+        onChange={(event) => setLanguage(event.target.value, true)}
       >
         {languages.map((choice) => (
           <option key={choice.code} value={choice.code} lang={choice.code}>

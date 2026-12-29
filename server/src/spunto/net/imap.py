@@ -118,8 +118,12 @@ def _poll(hostname, addresses, port, username, password, folder, after_uid, uidv
     try:
         connection = _PinnedIMAP(hostname, addresses, port, time.monotonic() + 25)
         connection.step()
-        if connection.login(username, password)[0] != "OK":
-            raise MailboxError("imap_auth_failed")
+        try:
+            connection.login(username, password)
+        except imaplib.IMAP4.abort:
+            raise
+        except imaplib.IMAP4.error:
+            raise MailboxError("imap_auth_failed") from None
         connection.step()
         if connection.select('"' + folder + '"', readonly=True)[0] != "OK":
             raise MailboxError("imap_folder_unavailable")

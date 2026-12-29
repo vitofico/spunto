@@ -237,3 +237,23 @@ def test_socket_fragment_buffer_preserves_lines_and_literal_boundaries():
     assert connection.readline() == b"* OK hello\r\n"
     assert connection.read(5) == b"abcde"
     assert connection.readline() == b"f\r\n"
+
+
+@pytest.mark.parametrize(
+    ("stage", "error", "code"),
+    [
+        ("login", imap.imaplib.IMAP4.error("refused"), "imap_auth_failed"),
+        ("login", imap.imaplib.IMAP4.abort("closed"), "imap_auth_or_protocol_failed"),
+        ("select", imap.imaplib.IMAP4.error("refused"), "imap_auth_or_protocol_failed"),
+    ],
+)
+def test_only_a_refused_login_is_reported_as_one(monkeypatch, stage, error, code):
+    def fail(*args, **kwargs):
+        raise error
+
+    steps = {"login": lambda *args: ("OK", []), "select": fail, stage: fail}
+    connection = SimpleNamespace(step=lambda: None, shutdown=lambda: None, **steps)
+    monkeypatch.setattr(imap, "_PinnedIMAP", lambda *args: connection)
+    with pytest.raises(imap.MailboxError) as failure:
+        imap._poll("mail.invalid", ["192.168.99.20"], 993, "owner", "x", "INBOX", 0, None, 5)
+    assert failure.value.code == code

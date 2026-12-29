@@ -1,6 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api } from "../src/lib/api";
-import { localizePluginSchema } from "../src/features/pluginDiagnostics";
+import {
+  localizePluginSchema,
+  pluginDiagnostic,
+} from "../src/features/pluginDiagnostics";
 import CommandResult from "../src/features/CommandResult";
 import { NotePanel } from "../src/features/NotePluginPanel";
 import { useManifest } from "../src/lib/query";
@@ -340,6 +343,20 @@ it("localizes compact manifest UI through trusted catalog provenance without cha
     client.getQueryData<{ plugins: Plugin[] }>(["manifest"])?.plugins[0],
   ).toBe(plugin);
   client.clear();
+});
+
+it("names the cause of a refused inbound connection in every language", async () => {
+  const plugin = { id: "telegram", origin: "bundled" } as Plugin;
+  expect(pluginDiagnostic(plugin, "telegram_token_rejected")).toContain(
+    "rejected the bot token",
+  );
+  await setLanguage("de");
+  expect(pluginDiagnostic(plugin, "telegram_other_receiver")).toContain(
+    "Webhook",
+  );
+  expect(pluginDiagnostic(plugin, "telegram_poll_failed")).toBe(
+    "telegram_poll_failed",
+  );
 });
 
 it("translates an editable bundled schema without changing values or an operator schema", async () => {

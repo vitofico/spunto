@@ -81,6 +81,13 @@ class NativePluginFactsTest {
   assertTrue(facts.facts(settingsTestResources()).any {it.contains("embed-model at ollama.synthetic.lan, on your network")})
   assertTrue(facts.facts(settingsTestResources()).any {it.contains("Fetches")});assertTrue(facts.facts(settingsTestResources()).any {it.contains("Talks to api.synthetic.example")});assertTrue(facts.facts(settingsTestResources()).any {it.startsWith("Sunday 18:00 (server time)")})
  }
+ @Test fun receiverFailuresNameTheirCauseAndOtherCodesStayGeneric() {
+  fun message(code:String,language:String="en")=pluginActivityError(settingsTestResources(language),NativePluginFacts(JsonObject(pluginFixture(id="telegram")+("last_error" to JsonPrimitive(code)))))
+  assertEquals("Telegram rejected the bot token. Check it in the environment.",message("telegram_token_rejected"))
+  assertTrue(message("telegram_other_receiver","de")!!.contains("Webhook"))
+  assertTrue(message("imap_auth_failed","it")!!.contains("password"))
+  assertEquals("The last run failed.",message("telegram_poll_failed"))
+ }
  @Test fun settingsRemoveSecretValuesAndScopeCacheByInstanceAndContract() {
   val raw=Json.parseToJsonElement("""{"schema":{"type":"object","properties":{"bot_token":{"type":"string","x-secret":true},"language":{"type":"string","default":"en"}}},"values":{"bot_token":"synthetic-private-placeholder","language":"it","unknown":"drop"},"secrets":{"bot_token":{"set":true,"value":"synthetic-private-placeholder"}}}""").jsonObject
   val page=safePluginPage(raw)

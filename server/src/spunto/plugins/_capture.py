@@ -29,6 +29,13 @@ def clean(value, maximum=4000):
     )[:maximum]
 
 
+def input_refused(error):
+    """The AI cannot use this attachment. An outage or an ineligible note stops the whole job."""
+    return error.code != "ai_note_refused" and (
+        error.rejected or error.category in {"validation", "refused"}
+    )
+
+
 def bounded(value, maximum=12000):
     """The storage cap counts UTF-8 bytes, including four-byte characters."""
     return clean(value, maximum).encode()[:maximum].decode(errors="ignore")
@@ -179,7 +186,7 @@ def _ogg_opus_duration(data):
         if not page_audio and packet_index > 2 and pending and not unknown:
             return None
         if not unknown:
-            if granule < last or granule - skip > 3600 * 48000:
+            if granule < last:
                 return None
             last = granule
         eos = bool(flags & 4)
@@ -187,7 +194,7 @@ def _ogg_opus_duration(data):
             return None
         offset = end
         sequence += 1
-    if eos and audio_packets and not pending and 0 < last - skip <= 3600 * 48000:
+    if eos and audio_packets and not pending and last > skip:
         return (last - skip) / 48000
     return None
 

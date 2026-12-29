@@ -601,10 +601,10 @@ async def test_translation_preserves_inherited_note_links_and_previews_complete_
 
     fake = "/n/0192f3c4-1111-7000-8000-123456789012"
     provider.override = json.dumps({"body": f"{body}\n\n[fake]({fake})"})
-    with pytest.raises(ValueError, match="translation_changed_labels_or_links"):
+    with pytest.raises(AIError, match="ai_invalid_output"):
         await run()
     provider.override = json.dumps({"body": f"{body}\n\nFake reference {fake}"})
-    with pytest.raises(ValueError, match="undeclared_citation"):
+    with pytest.raises(AIError, match="ai_invalid_output"):
         await run()
 
 
@@ -979,7 +979,7 @@ async def test_existing_unsupplied_citations_fail_before_machine_creation(wave, 
         operation = develop.develop(ctx(host, id), seed["id"])
     with pytest.raises(AIError):
         await operation
-    with pytest.raises(ValueError, match="citations_outside"):
+    with pytest.raises(AIError, match="ai_invalid_output"):
         await write_machine(
             ctx(host, id), "Unsupported claim.", [unrelated["id"]], [seed], "outside"
         )
@@ -1266,3 +1266,55 @@ async def test_scheduled_digest_covers_notes_after_an_early_manual_one(wave, mon
     assert await digest.weekly(ctx(host, "digest", unattended=True)) == full
     assert await digest.digest(ctx(host, "digest")) == full
     assert len([request for request in provider.requests if "messages" in request]) == 1
+
+
+async def test_tidy_note_is_sent_once_for_each_version(wave):
+    host, provider, notes = wave
+    note = await notes.create("Already tidy.")
+    provider.override = json.dumps({"body": note["body"], "meaning_preserved": True})
+    for _ in range(2):
+        answer = await tidy.tidy(ctx(host, "tidy"), note["id"])
+        assert answer["text"] == "The text is already tidy."
+    assert len(provider.requests) == 1
+    await notes.edit(note["id"], "Edited since.", note["version"])
+    await tidy.tidy(ctx(host, "tidy"), note["id"])
+    assert len(provider.requests) == 2
+
+
+@pytest.mark.parametrize("plugin_id", ["translate", "tidy", "develop"])
+async def test_badly_shaped_model_answer_is_not_called_an_invalid_request(wave, plugin_id):
+    from spunto.api.errors import Problem
+    from spunto.api.plugins import _call
+
+    host, provider, notes = wave
+    note = await notes.create("Synthetic source #kept")
+    related = await notes.create("Related source #kept")
+    provider.override = json.dumps(
+        {
+            "translate": {"body": "Fonte sintetica"},
+            "tidy": {"body": "Synthetic source", "meaning_preserved": True},
+            "develop": {"body": "Follow-up.", "citations": [related["id"]]},
+        }[plugin_id]
+    )
+    call = {
+        "translate": lambda c: translate.translate(c, note["id"], language="it"),
+        "tidy": lambda c: tidy.tidy(c, note["id"]),
+        "develop": lambda c: develop.develop(c, note["id"]),
+    }[plugin_id]
+    with pytest.raises(Problem) as failure:
+        await _call(call(ctx(host, plugin_id)))
+    assert (failure.value.status, failure.value.code) == (422, "ai_invalid_output")
+    assert failure.value.detail.startswith("The model returned an invalid answer.")
+
+
+async def test_translation_can_be_longer_than_its_source(wave):
+    host, provider, notes = wave
+    note = await notes.create("word " * 3_800)
+    body = ("parola " * 3_429)[:24_000].strip()
+    provider.override = json.dumps({"body": body})
+    preview = await host.invoke_command(
+        "translate", "translate", {"note_id": note["id"], "language": "it"}, principal=OWNER
+    )
+    assert "".join(i["text"] for i in preview["items"] if i["type"] == "markdown") == body
+    saved = await translate.save(ctx(host, "translate"), preview["items"][-1]["args"]["result_id"])
+    assert (await notes.get(saved["ids"][0]))["body"].startswith(body)

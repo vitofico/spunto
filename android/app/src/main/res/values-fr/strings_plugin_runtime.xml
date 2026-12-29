@@ -12,6 +12,9 @@
     <string name="plugin_check_secrets">Les secrets de l’extension sont indisponibles. Vérifiez l’environnement.</string>
     <string name="plugin_needs_index">L’index de recherche des notes est indisponible. Vérifiez l’indexation dans les paramètres d’IA.</string>
     <string name="plugin_last_run_failed">La dernière exécution a échoué.</string>
+    <string name="plugin_imap_auth_failed">Le serveur de messagerie a refusé la connexion. Vérifiez l’identifiant et le mot de passe.</string>
+    <string name="plugin_telegram_other_receiver">Une autre application ou un webhook reçoit déjà les messages de ce bot. Arrêtez-le pour continuer.</string>
+    <string name="plugin_telegram_token_rejected">Telegram a refusé le jeton du bot. Vérifiez-le dans l’environnement.</string>
     <string name="plugin_working">Traitement en cours…</string>
     <string name="plugin_collision">Combiner des idées</string>
     <string name="plugin_builds_on">S’appuie sur</string>

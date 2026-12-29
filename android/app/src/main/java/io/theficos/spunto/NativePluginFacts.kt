@@ -127,7 +127,13 @@ internal fun pluginAvailabilityText(resources:Resources,plugin:NativePluginFacts
 }
 internal fun pluginActivityError(resources:Resources,plugin:NativePluginFacts):String? = plugin.raw.pluginText("last_error")
  ?.takeIf {it.isNotBlank() && it!="plugin_removed"}?.let {reason ->
-  if(Regex("[a-z][a-z0-9]*(?:_[a-z0-9]+)+").matches(reason)) resources.getString(R.string.plugin_last_run_failed) else reason
+  when {
+   reason=="imap_auth_failed" -> resources.getString(R.string.plugin_imap_auth_failed)
+   reason=="telegram_other_receiver" -> resources.getString(R.string.plugin_telegram_other_receiver)
+   reason=="telegram_token_rejected" -> resources.getString(R.string.plugin_telegram_token_rejected)
+   Regex("[a-z][a-z0-9]*(?:_[a-z0-9]+)+").matches(reason) -> resources.getString(R.string.plugin_last_run_failed)
+   else -> reason
+  }
  }
 
 internal fun pluginScheduleFacts(resources:Resources,plugin:NativePluginFacts):List<String> {

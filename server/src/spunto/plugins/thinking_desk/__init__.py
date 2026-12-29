@@ -627,8 +627,14 @@ async def edit(
     }
     if not old:
         desk_id = identifier(request_id) if request_id else str(uuid.uuid4())
-        if await ctx.storage.records.get(COLLECTION, desk_id) is not None:
-            conflict()
+        saved = await ctx.storage.records.get(COLLECTION, desk_id)
+        if saved is not None:
+            # A repeated request, whose first answer was lost, opens the desk it created.
+            if saved.get("deleted") or any(
+                saved[name] != data[name] for name in ("title", "mode", "prompt", "thinking")
+            ):
+                conflict()
+            return await render(ctx, desk_id)
         if note_id:
             note = await ctx.notes.get(identifier(note_id))
             if note is None:

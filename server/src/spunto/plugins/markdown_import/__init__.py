@@ -11,6 +11,7 @@ import stat
 import uuid
 import weakref
 import zipfile
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -19,12 +20,13 @@ from urllib.parse import unquote, urlsplit
 
 from markdown_it import MarkdownIt
 
+from spunto.api.errors import Problem
 from spunto.api.notes import Source
 from spunto.core.export import _rewrite_links
 from spunto.core.notes import MAX_BODY
 from spunto.core.text import label_key, labels, title_of
 from spunto.host import Ctx, Plugin
-from spunto.host.language import tr
+from spunto.host.language import language, tr, use_language
 from spunto.host.plugin import ContextError
 
 from .evernote import convert, markdown_literal
@@ -536,13 +538,16 @@ def prepare(name: str, data: bytes, now: int, source_format: ImportFormat = "mar
         ):
             raise ValueError("The Spunto export has invalid flags")
         expected = {item.key for item in labels(body)}
-        if (
-            not isinstance(metadata["labels"], list)
-            or any(not isinstance(item, str) for item in metadata["labels"])
-            or {label_key(item) for item in metadata["labels"]} != expected
-        ):
+        try:
+            exported = {label_key(item) for item in metadata["labels"]}
+        except ValueError, TypeError:
+            exported = None
+        if not isinstance(metadata["labels"], list) or exported != expected:
             raise ValueError("The Spunto export labels do not match its body")
-        Source.model_validate(metadata["source"])
+        try:
+            Source.model_validate(metadata["source"])
+        except ValueError:
+            raise ValueError("The Spunto export has invalid provenance") from None
         if metadata["origin"] not in {"owner", "agent", "external", "plugin"}:
             raise ValueError("The Spunto export has invalid provenance")
         if metadata["conflict_of"] is not None:
@@ -618,6 +623,19 @@ def prepare(name: str, data: bytes, now: int, source_format: ImportFormat = "mar
     }
 
 
+class NoteProblem(Problem, ValueError):
+    """One note stops the whole archive, so the message says which."""
+
+
+@contextmanager
+def naming(name: str):
+    try:
+        yield
+    except ValueError as error:
+        name = name if len(name) <= 120 else "…" + name[-119:]
+        raise NoteProblem(422, "import_note_invalid", f"{name}: {tr(str(error))}.") from None
+
+
 class ImportReport(TypedDict):
     notes: int
     attachments: int
@@ -639,6 +657,7 @@ async def run_import(ctx: Ctx, source: Bundle, *, dry_run: bool = True) -> Impor
     if ctx.principal is not None and not ctx.principal.owner or ctx.unattended:
         raise ContextError("owner_import_required")
     now = ctx.clock()
+    code = language()
 
     def prepare_notes():
         vault = VaultLinks(source.files) if source.format == "obsidian" else None
@@ -646,11 +665,14 @@ async def run_import(ctx: Ctx, source: Bundle, *, dry_run: bool = True) -> Impor
         prepared = []
         for name, data in sorted(source.files.items()):
             if is_note_member(name, portable=source.portable):
-                note = prepare(name, data, now, source.format)
-                if source.native and (
-                    note["import_metadata"] is None or not name.endswith("-" + note["id"] + ".md")
-                ):
-                    raise ValueError("A Spunto note does not match its exported ID")
+                # Worker threads do not inherit the language of the request.
+                with use_language(code), naming(name):
+                    note = prepare(name, data, now, source.format)
+                    if source.native and (
+                        note["import_metadata"] is None
+                        or not name.endswith("-" + note["id"] + ".md")
+                    ):
+                        raise ValueError("A Spunto note does not match its exported ID")
                 if vault is not None and note["import_metadata"] is None:
                     note["body"], unresolved = vault.rewrite(name, note["body"])
                     missing += unresolved
@@ -702,7 +724,8 @@ async def run_import(ctx: Ctx, source: Bundle, *, dry_run: bool = True) -> Impor
             for asset in sorted(omitted_assets)[:20]
         ]
         for url in await ctx.to_thread(destinations, note["body"]):
-            target = local_target(note["name"], url)
+            with naming(note["name"]):
+                target = local_target(note["name"], url)
             if target is None:
                 continue
             if target not in source.files and target not in source.media:
@@ -718,8 +741,10 @@ async def run_import(ctx: Ctx, source: Bundle, *, dry_run: bool = True) -> Impor
             + _suffix(url)
             for url, target in targets.items()
         }
-        if len(await ctx.to_thread(_rewrite_links, note["body"], projected)) > MAX_BODY:
-            raise ValueError("A note exceeds 100,000 characters after resolving links")
+        rewritten = await ctx.to_thread(_rewrite_links, note["body"], projected)
+        with naming(note["name"]):
+            if len(rewritten) > MAX_BODY:
+                raise ValueError("A note exceeds 100,000 characters after resolving links")
         fingerprint = hashlib.sha256()
         fingerprint.update(source.files[note["name"]])
         if source.format in {"obsidian", "notion"}:

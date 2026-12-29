@@ -5,6 +5,7 @@ import json
 import re
 from datetime import datetime
 
+from spunto.ai.errors import AIError
 from spunto.api.errors import Problem
 from spunto.core.tool_inputs import MAX_SINGLE as MAX_SINGLE
 from spunto.host.language import tr
@@ -63,7 +64,7 @@ def cited_body(body, citations, *, inherited_body=""):
     """Models cannot smuggle undeclared internal references into grounded output."""
     references = set(NOTE_REFERENCE.findall(body))
     if references - set(citations) - set(NOTE_REFERENCE.findall(inherited_body)):
-        raise ValueError("undeclared_citation")
+        raise AIError("validation", "ai_invalid_output")
     return (
         body
         + "\n\n"
@@ -171,7 +172,7 @@ async def write_machine(ctx, body, citations, sources, request_id):
         or len(set(citations)) != len(citations)
         or not set(citations) <= {source["id"] for source in sources}
     ):
-        raise ValueError("citations_outside_supplied_context")
+        raise AIError("validation", "ai_invalid_output")
     await unchanged(ctx, sources)
     return await ctx.notes.create(
         cited_body(body, citations),

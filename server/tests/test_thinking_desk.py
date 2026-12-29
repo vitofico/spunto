@@ -500,3 +500,18 @@ async def test_source_limits_say_what_to_change(host):
         await add(host, desk_id, note)
     with pytest.raises(Problem, match="at most 10 notes"):
         await add(host, desk_id, notes[10])
+
+
+async def test_repeated_create_request_opens_the_desk_it_made(host):
+    request = {"title": "Synthetic topic", "mode": "history", "request_id": str(uuid.uuid4())}
+    first = await desk.edit(ctx(host), **request)
+    assert await desk.edit(ctx(host), **request) == first
+    assert len(await ctx(host).storage.records.list(desk.COLLECTION)) == 1
+    for changed in ({"title": "Another topic"}, {"mode": "collision"}, {"thinking": "New words"}):
+        with pytest.raises(Problem) as failure:
+            await desk.edit(ctx(host), **{**request, **changed})
+        assert failure.value.status == 409
+    await desk.edit(ctx(host), request["request_id"], 1, action="delete")
+    with pytest.raises(Problem) as failure:
+        await desk.edit(ctx(host), **request)
+    assert failure.value.status == 409

@@ -156,7 +156,9 @@ async def dispatch(
             status_family = f"{response.status_code // 100}xx"
             transient = response.status_code in {408, 429} or response.status_code >= 500
         except ContextError as exc:
-            if str(exc) not in {"capture_source_changed", "capture_destination_changed"}:
+            if str(exc) == "capture_destination_changed":
+                continue
+            if str(exc) != "capture_source_changed":
                 raise
             return
         except FetchError as exc:

@@ -187,12 +187,14 @@ async def run(ctx: Ctx, *, manual=False):
     payloads = []
     old_labels = set()
     allowed = {n["id"]: n for n in sources if not n["labels"]}
+    skipped = []
     for proposal in answer.proposals:
         if proposal.old is not None:
+            if label_key(proposal.old) not in shown or label_key(proposal.old) not in grounded:
+                skipped.append("invalid_label_rename")
+                continue
             if (
                 proposal.note_ids
-                or label_key(proposal.old) not in shown
-                or label_key(proposal.old) not in grounded
                 or label_key(proposal.old) in old_labels
                 or (proposal.new is not None and label_key(proposal.old) == label_key(proposal.new))
             ):
@@ -205,10 +207,12 @@ async def run(ctx: Ctx, *, manual=False):
                 else None,
             }
         else:
+            if not set(proposal.note_ids) <= set(allowed):
+                skipped.append("invalid_new_cluster_label")
+                continue
             if (
                 proposal.new is None
                 or not 2 <= len(proposal.note_ids) <= 10
-                or not set(proposal.note_ids) <= set(allowed)
                 or label_key(proposal.new) in known
             ):
                 raise ValueError("invalid_new_cluster_label")
@@ -218,6 +222,10 @@ async def run(ctx: Ctx, *, manual=False):
             payloads.append((payload, proposal.reason))
             offered.add(key)
             subjects.add(subject(payload))
+    if skipped:
+        if len(skipped) == len(answer.proposals):
+            raise ValueError(skipped[0])
+        ctx.log("label_proposals_skipped", proposals=len(skipped))
     await unchanged(ctx, sources)
     if payloads[:available]:
         await ctx.notes.suggest_batch(

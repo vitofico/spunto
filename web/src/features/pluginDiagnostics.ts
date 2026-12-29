@@ -21,10 +21,17 @@ const modelNeeds = {
   "a vision model": "a_vision_model",
 } as const;
 
+const receiverFailures = new Set([
+  "imap_auth_failed",
+  "telegram_other_receiver",
+  "telegram_token_rejected",
+]);
+
 // Older servers supply English prerequisite prose. Match only bundled host messages.
 export function pluginDiagnostic(plugin: Plugin | undefined, value: string) {
-  if (!plugin || !isBundledPlugin(plugin) || getLanguage() === "en")
-    return value;
+  if (!plugin || !isBundledPlugin(plugin)) return value;
+  if (receiverFailures.has(value)) return t(`pluginui.${value}`);
+  if (getLanguage() === "en") return value;
   if (Object.hasOwn(prerequisites, value))
     return t(`pluginui.${prerequisites[value]}`);
   const model =

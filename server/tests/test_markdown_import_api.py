@@ -283,3 +283,26 @@ async def test_import_state_follows_the_job_and_previews_leave_the_last_report(o
     # Another import can start after a failed one, and the state follows it.
     await confirm()
     assert await settled() == "done"
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        (b"---\ncreated: someday\n---\nText", "La nota ha una data non valida."),
+        (b"\xff", "Le note Markdown devono usare UTF-8."),
+        (b"[out](../../secret.txt)", "Un link della nota esce dalla cartella importata."),
+    ],
+)
+async def test_one_bad_note_is_named_with_its_reason(owner, body, reason):
+    data = io.BytesIO()
+    folder = "f" * 130
+    with zipfile.ZipFile(data, "w") as zip_file:
+        zip_file.writestr("first.md", "Synthetic first")
+        zip_file.writestr(f"{folder}/bad.md", body)
+        zip_file.writestr("last.md", "Synthetic last")
+    response = await upload(owner, data.getvalue(), {**ORIGIN, "Accept-Language": "it"})
+    assert response.status_code == 422
+    problem = response.json()
+    assert problem["code"] == "import_note_invalid"
+    name, _, detail = problem["detail"].partition(": ")
+    assert len(name) == 120 and name.endswith("f/bad.md") and detail == reason

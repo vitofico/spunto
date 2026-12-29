@@ -2,6 +2,7 @@
 
 import re
 
+from spunto.ai.errors import AIError
 from spunto.core.quiet_changes import finish_recordings
 from spunto.core.tool_inputs import AUDIO_MIMES as MIMES
 from spunto.host import Ctx, Plugin
@@ -15,6 +16,7 @@ from spunto.plugins._capture import (
     clean,
     current,
     identity,
+    input_refused,
     link,
     markdown,
     markdown_output,
@@ -22,6 +24,7 @@ from spunto.plugins._capture import (
 )
 
 plugin = Plugin("voice-memos")
+NO_SPEECH = "No speech was found in this recording."
 
 
 @plugin.on("attachment.added")
@@ -45,10 +48,13 @@ async def process(
     ]
     if not attachments:
         return text(tr("This note has no supported recording."))
-    pending, values = [], []
+    explicit = (ctx.operation or "").startswith("command:")
+    pending, values, skipped = [], [], []
     for attachment in attachments:
         key = identity(note_id, attachment["sha256"])
         receipt = await ctx.storage.records.get("recordings", key)
+        if explicit and receipt and receipt.get("error"):
+            receipt = None
         if receipt and receipt.get("complete"):
             if not receipt.get("words"):
                 continue
@@ -72,33 +78,50 @@ async def process(
                 attachment["id"], note_id=note_id, note_version=note["version"]
             )
             duration = await ctx.to_thread(audio_duration, audio, attachment["mime"])
-            if duration is None or not 0 < duration <= 3600:
+            if not duration:
+                skipped.append(tr("This audio format cannot be read. Use WAV or Ogg Opus."))
+                continue
+            if duration > 3600:
+                skipped.append(tr("This recording is longer than one hour."))
                 continue
             language = attachment.get("recording_language") or ctx.settings.get("language", "auto")
-            transcript = await ctx.ai.transcribe(
-                audio,
-                attachment["mime"],
-                duration_s=duration,
-                language=None if language == "auto" else language,
-                notes=[note],
-            )
+            words, failure = "", {}
+            try:
+                transcript = await ctx.ai.transcribe(
+                    audio,
+                    attachment["mime"],
+                    duration_s=duration,
+                    language=None if language == "auto" else language,
+                    notes=[note],
+                )
+            except AIError as error:
+                if not input_refused(error):
+                    raise
+                skipped.append(tr(error.detail))
+                failure = {
+                    "error": error.code,
+                    "preview": "This recording could not be transcribed.",
+                }
+            else:
+                words = clean(transcript.text, 100000).strip()
+                if not words:
+                    skipped.append(tr(NO_SPEECH))
+                    failure = {"error": "no_speech", "preview": NO_SPEECH}
             if not await current(ctx, note, attachment):
                 return text(tr("The recording source changed."))
-            words = clean(transcript.text, 100000).strip()
-            if not words:
-                continue
             receipt = {
                 "attachment_id": attachment["id"],
                 "seconds": round(duration, 2),
                 "marker_seconds": int(duration),
                 "preview": bounded(words, 1800),
                 "words": words,
-                "complete": False,
+                # A stored failure keeps every later save from sending the recording again.
+                "complete": bool(failure),
+                **failure,
             }
             try:
                 encoded(receipt)
             except ManifestError:
-                # A durable metadata-only failure prevents repeated charges on every save.
                 receipt.update(
                     words="",
                     complete=True,
@@ -114,13 +137,9 @@ async def process(
     if not await current(ctx, note):
         return text(tr("The recording source changed."))
     if not pending:
-        return text(
-            tr(
-                "Transcript proposals are ready; recordings are kept."
-                if values
-                else "No new transcript was available."
-            )
-        )
+        if values:
+            return text(tr("Transcript proposals are ready; recordings are kept."))
+        return text(" ".join(dict.fromkeys(skipped)) or tr("No new transcript was available."))
     body = note["body"]
     if not ctx.settings.get("keep_link", True):
         for attachment in attachments:
@@ -158,7 +177,7 @@ async def panel(ctx: Ctx, id: str):
                 "/a/" + value["attachment_id"],
             )
             + "\n\n"
-            + markdown(value["preview"])
+            + markdown(value["preview"] if value.get("words") else tr(value["preview"]))
             for value in values
         )
     )

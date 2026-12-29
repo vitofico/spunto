@@ -12,6 +12,9 @@
     <string name="plugin_check_secrets">Los secretos del complemento no están disponibles. Comprueba el entorno.</string>
     <string name="plugin_needs_index">El índice de búsqueda de notas no está disponible. Comprueba la indexación en los ajustes de IA.</string>
     <string name="plugin_last_run_failed">La última ejecución falló.</string>
+    <string name="plugin_imap_auth_failed">El servidor de correo rechazó el acceso. Comprueba el usuario y la contraseña.</string>
+    <string name="plugin_telegram_other_receiver">Otra aplicación o un webhook ya recibe los mensajes de este bot. Detenlo para continuar.</string>
+    <string name="plugin_telegram_token_rejected">Telegram rechazó el token del bot. Compruébalo en el entorno.</string>
     <string name="plugin_working">Procesando…</string>
     <string name="plugin_collision">Combinar ideas</string>
     <string name="plugin_builds_on">Se basa en</string>

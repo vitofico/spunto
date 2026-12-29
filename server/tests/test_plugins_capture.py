@@ -10,6 +10,7 @@ import httpx
 import pytest
 from ai_fake import FakeProvider
 
+from spunto.ai.errors import AIError
 from spunto.ai.gateway import Gateway
 from spunto.ai.profiles import Profile
 from spunto.auth.tokens import Principal
@@ -249,7 +250,7 @@ def ogg_cases():
         "reserved-flags": (prefix + ogg_page(audio, 48312, 2, flags=12), None),
         "zero-audio-packet": (prefix + ogg_page(b"", 48312, 2, flags=4), None),
         "zero-duration": (prefix + last(312), None),
-        "too-long": (prefix + last(3600 * 48000 + 313), None),
+        "too-long": (prefix + last(3601 * 48000 + 312), 3601),
         "unknown-eos-granule": (prefix + last(unknown), None),
         "signed-granule-overflow": (prefix + last(1 << 63), None),
         "regressing-granule": (
@@ -674,8 +675,9 @@ async def test_voice_ogg_container_gate_keeps_originals_and_never_sends_invalid_
     host.gateway = gateway
     try:
         cases = ogg_cases()
-        for name in ("native-style", "corrupt-crc"):
+        for name in ("native-style", "corrupt-crc", "too-long"):
             data, seconds = cases[name]
+            seconds = None if name == "too-long" else seconds
             note, attachment = await attached(host, notes, data, "audio/ogg", name)
             scoped = ctx(host, IDS[2], note)
             previous = len(fake.requests)
@@ -1307,3 +1309,273 @@ async def test_webhook_replay_rechecks_current_destination_and_private_source(ca
     with pytest.raises(ValueError, match="delivery_no_longer_eligible"):
         await webhooks.replay(context, event["id"])
     assert len(http.calls) == 1
+
+
+def page(status, body=b"", kind="text/html"):
+    return FetchResponse(status, httpx.Headers({"content-type": kind}), body)
+
+
+async def jobs(host, plugin_id):
+    async with host.store.read() as conn:
+        rows = await conn.execute_fetchall(
+            "SELECT kind,args,run_after FROM job WHERE plugin_id=? ORDER BY id", (plugin_id,)
+        )
+    return [
+        (
+            row["kind"],
+            {k: v for k, v in json.loads(row["args"]).items() if k != "_host_unattended"},
+            row["run_after"] - host.clock(),
+        )
+        for row in rows
+    ]
+
+
+async def annotations(notes, note):
+    return {
+        item["kind"]: item["payload"]["text"]
+        for item in (await notes.get(note["id"]))["annotations"]
+    }
+
+
+async def test_dead_link_never_counts_as_a_plugin_failure(capture):
+    host, _, http, notes = capture
+    host.clock = lambda: 1_800_000_000_000
+    note = await notes.create("https://gone.test/page")
+    http.responses = [FetchError("fetch_connection_failed") for _ in range(3)]
+    for attempt, wait in ((0, 300_000), (1, 3_600_000), (2, None)):
+        await link_enrichment.enrich(ctx(host, IDS[0], note), note["id"], attempt=attempt)
+        # Another save while the retry waits does not fetch again.
+        await link_enrichment.enrich(ctx(host, IDS[0], note), note["id"])
+        assert len(http.calls) == attempt + 1
+        queued = await jobs(host, IDS[0])
+        if wait:
+            args = {"note_id": note["id"], "attempt": attempt + 1}
+            assert [(kind, given) for kind, given, _ in queued] == [("job:enrich", args)]
+            assert abs(queued[0][2] - wait) < 5_000
+        async with host.store.write() as conn:
+            await conn.execute("DELETE FROM job")
+    assert not queued
+    host.clock = lambda: 1_800_000_000_000 + 86_400_000
+    http.responses = [FetchError("fetch_address_blocked")]
+    await host._queue(IDS[0], "job:enrich", {"note_id": note["id"]}, note_id=note["id"])
+    async with host.store.read() as conn:
+        row = dict((await conn.execute_fetchall("SELECT * FROM job"))[0])
+    await host._run_job(row)
+    assert len(http.calls) == 4 and not await jobs(host, IDS[0])
+    assert host.states[IDS[0]]["state"] == "enabled" and not host.failures[IDS[0]]
+
+
+async def test_page_without_details_is_fetched_once_a_week_unless_asked(capture):
+    host, _, http, notes = capture
+    now = 1_800_000_000_000
+    host.clock = lambda: now
+    note = await notes.create("https://public.test/missing")
+    http.responses = [page(404), page(200, b"%PDF", "application/pdf"), page(403)]
+    for _ in range(3):
+        await link_enrichment.enrich(ctx(host, IDS[0], note), note["id"])
+    assert len(http.calls) == 1
+    await link_enrichment.enrich(ctx(host, IDS[0], note, explicit=True), note["id"])
+    assert len(http.calls) == 2
+    now += 7 * 86_400_000
+    await link_enrichment.enrich(ctx(host, IDS[0], note), note["id"])
+    assert len(http.calls) == 3
+
+
+async def test_page_without_text_shows_no_reading_time(capture):
+    host, _, http, notes = capture
+    http.responses = [page(200, b"<title>App</title><script>draw()</script>")]
+    note = await notes.create("https://public.test/app")
+    await ctx(host, IDS[0], note).notes.annotate(
+        note["id"], "meta", {"type": "text", "text": "9 min read"}, note_version=note["version"]
+    )
+    await link_enrichment.enrich(ctx(host, IDS[0], note), note["id"])
+    shown = await annotations(notes, note)
+    assert "meta" not in shown and "min read" not in shown["panel"]
+
+
+@pytest.mark.parametrize("by_owner", [False, True])
+async def test_summary_follows_after_an_ai_outage_without_a_second_fetch(capture, by_owner):
+    host, ai, http, notes = capture
+    answer, failures = ai.chat, [AIError("provider", "ai_profile_paused", retry_after=90)]
+
+    async def chat(output, **options):
+        assert "A test page." in options["external_text"]
+        if failures:
+            raise failures.pop()
+        await answer(output, **options)
+        return output(summary="Late summary.", labels=[{"path": "late", "confidence": 0.9}])
+
+    ai.chat = chat
+    note = await notes.create("https://public.test/article")
+    await link_enrichment.enrich(ctx(host, IDS[0], note), note["id"])
+    assert "Late summary." not in (await annotations(notes, note))["panel"]
+    [(kind, args, delay)] = await jobs(host, IDS[0])
+    assert (kind, args) == ("job:summary", {"note_id": note["id"]}) and 80_000 < delay <= 90_000
+    title = next(s for s in (await notes.get(note["id"]))["suggestions"])
+    await decide(host.store, OWNER, title["id"], "dismiss")
+    note = await notes.edit(note["id"], note["body"] + " with a comment", note["version"])
+    if by_owner:
+        await link_enrichment.enrich(ctx(host, IDS[0], note, explicit=True), note["id"])
+    else:
+        failures.append(AIError("provider", "ai_profile_paused", retry_after=90))
+        with pytest.raises(AIError):
+            await link_enrichment.summary(ctx(host, IDS[0], note), note["id"])
+        await link_enrichment.summary(ctx(host, IDS[0], note), note["id"])
+    assert "Late summary." in (await annotations(notes, note))["panel"]
+    pending = [
+        s["action"]
+        for s in (await notes.get(note["id"]))["suggestions"]
+        if s["status"] == "pending"
+    ]
+    assert pending == ["add_label"]
+    calls = len(ai.calls)
+    await link_enrichment.summary(ctx(host, IDS[0], note), note["id"])
+    await link_enrichment.enrich(ctx(host, IDS[0], note, explicit=True), note["id"])
+    assert len(http.calls) == 1 and len(ai.calls) == calls == 1
+
+
+async def test_interrupted_link_details_are_shown_after_an_edit(capture, monkeypatch):
+    host, ai, http, notes = capture
+    note = await notes.create("https://public.test/interrupted")
+
+    async def interrupted(*_, **__):
+        raise RuntimeError("synthetic interruption")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(PluginNotes, "annotate", interrupted)
+        with pytest.raises(RuntimeError):
+            await link_enrichment.enrich(ctx(host, IDS[0], note), note["id"])
+    note = await notes.edit(note["id"], "Read later: " + note["body"], note["version"])
+    await link_enrichment.enrich(ctx(host, IDS[0], note), note["id"], note["version"])
+    assert "Synthetic source" in (await annotations(notes, note))["panel"]
+    assert len(http.calls) == len(ai.calls) == 1
+
+
+async def test_refused_image_does_not_hide_the_others_and_is_sent_once(capture):
+    host, ai, _, notes = capture
+    snippets = []
+    for number in range(3):
+        stored = await write_attachment(
+            host.store,
+            host.settings,
+            b"\x89PNG\r\n\x1a\n%d" % number,
+            filename="fixture",
+            mime="image/png",
+        )
+        snippets.append(stored["snippet"])
+    note = await notes.create("\n\n".join(snippets))
+    sent = []
+
+    async def vision(output, image, mime, **_):
+        sent.append(image[-1:])
+        if image.endswith(b"0"):
+            raise AIError("provider", "ai_provider_http_error", status=400)
+        if len(sent) == 3 and outage:
+            raise AIError("provider", "ai_provider_timeout")
+        return output(text=f"lighthouse{image[-1:].decode()}", description="")
+
+    ai.vision, outage = vision, True
+    with pytest.raises(AIError, match="timeout"):
+        await image_text.process(ctx(host, IDS[1], note), note["id"])
+    outage = False
+    for _ in range(2):
+        await image_text.process(ctx(host, IDS[1], note), note["id"])
+    assert sorted(sent) == [b"0", b"1", b"2", b"2"]
+    for word in ("lighthouse1", "lighthouse2"):
+        assert (await notes.search(word, mode="keyword"))["hits"]
+    panel = await host.invoke_panel(IDS[1], note["id"], principal=OWNER)
+    assert "lighthouse1" in panel["text"] and "lighthouse2" in panel["text"]
+    answer = await host.invoke_command(IDS[1], "read", {"note_id": note["id"]}, principal=OWNER)
+    assert sent[-1] == b"0" and answer["text"].startswith("The AI provider did not accept")
+
+
+@pytest.mark.parametrize("refused", [False, True])
+async def test_recording_without_words_is_sent_once_unless_asked(capture, refused):
+    host, ai, _, notes = capture
+    note, _ = await attached(host, notes, wav(), "audio/wav")
+    calls = 0
+
+    async def silent(*_, **__):
+        nonlocal calls
+        calls += 1
+        if refused:
+            raise AIError("validation", "ai_invalid_transcript")
+        return SimpleNamespace(text=" \n")
+
+    ai.transcribe = silent
+    for _ in range(3):
+        await voice_memos.process(ctx(host, IDS[2], note), note["id"])
+    assert calls == 1
+    panel = await host.invoke_panel(IDS[2], note["id"], principal=OWNER)
+    answer = await host.invoke_command(
+        IDS[2], "transcribe", {"note_id": note["id"]}, principal=OWNER
+    )
+    assert calls == 2
+    if refused:
+        assert "could not be transcribed" in panel["text"]
+        assert "invalid answer" in answer["text"]
+    else:
+        assert "No speech was found" in panel["text"] and "No speech was found" in answer["text"]
+
+
+async def test_refused_recording_keeps_the_transcript_of_the_other(capture):
+    host, ai, _, notes = capture
+    clips = [
+        await write_attachment(
+            host.store, host.settings, wav(seconds), filename="clip.wav", mime="audio/wav"
+        )
+        for seconds in (1, 2)
+    ]
+    note = await notes.create("\n".join(clip["snippet"] for clip in clips))
+
+    async def transcript(*_, duration_s, **__):
+        if duration_s == 1:
+            raise AIError("provider", "ai_provider_http_error", status=422)
+        return SimpleNamespace(text="Second clip.")
+
+    ai.transcribe = transcript
+    await voice_memos.process(ctx(host, IDS[2], note), note["id"])
+    [proposal] = (await notes.get(note["id"]))["suggestions"]
+    assert "Second clip." in proposal["payload"]["body"]
+
+
+async def test_skipped_recording_says_why(capture):
+    host, ai, _, notes = capture
+    long = bytearray(wav())
+    struct.pack_into("<I", long, 40, 61 * 60 * 32_000)
+    vorbis = ogg_page(b"\x01vorbis" + bytes(23), 0, 0, flags=2)
+    for data, mime, reason in (
+        (bytes(long), "audio/wav", "This recording is longer than one hour."),
+        (
+            vorbis,
+            "audio/ogg",
+            "This audio format cannot be read. Use WAV or Ogg Opus.",
+        ),
+    ):
+        note, _ = await attached(host, notes, data, mime)
+        answer = await host.invoke_command(
+            IDS[2], "transcribe", {"note_id": note["id"]}, principal=OWNER
+        )
+        assert answer == {"type": "text", "text": reason}
+    assert not ai.calls
+
+
+async def test_removed_webhook_target_does_not_stop_the_others(capture):
+    host, _, http, notes = capture
+    urls = [f"https://{name}.test/hook" for name in "abc"]
+    await host.set_settings(IDS[3], {"urls": urls})
+    note = await notes.create("Synthetic event")
+    delivered = []
+
+    async def fetch(_, url, *, pre_send, **__):
+        if url == urls[1]:
+            await host.set_settings(IDS[3], {"urls": [urls[0], urls[2]]})
+        await pre_send()
+        delivered.append(url)
+        return page(503 if url == urls[0] else 200)
+
+    host.fetcher = fetch
+    await webhooks.saved(ctx(host, IDS[3], note), note["id"])
+    assert delivered == [urls[0], urls[2]]
+    [(kind, args, _)] = await jobs(host, IDS[3])
+    assert kind == "job:deliver" and args["targets"] == [urls[0]]

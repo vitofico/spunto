@@ -10,6 +10,19 @@ from spunto.net import FetchError
 from spunto.plugins import capture_operations as operations
 
 plugin = Plugin("telegram")
+REFUSALS = {
+    401: "telegram_token_rejected",
+    404: "telegram_token_rejected",
+    409: "telegram_other_receiver",
+}
+
+
+def retry_delay(response):
+    try:
+        seconds = response.json()["parameters"]["retry_after"]
+    except FetchError, KeyError, TypeError:
+        seconds = 0
+    return min(86_400_000, max(60_000, seconds * 1000)) if type(seconds) is int else 60_000
 
 
 @plugin.on("plugin.enabled")
@@ -45,6 +58,11 @@ async def poll(ctx: Ctx):
             max_bytes=262_144,
             timeout=10,
         )
+        if response.status_code in REFUSALS:
+            delay = 3_600_000
+            raise FetchError(REFUSALS[response.status_code])
+        if response.status_code == 429:
+            delay = retry_delay(response)
         payload = response.json()
         if (
             response.status_code != 200
@@ -96,8 +114,8 @@ async def poll(ctx: Ctx):
                     await operations.captured(ctx)
             offset = uid + 1
             await ctx.storage.kv.set("checkpoint", {"source": source, "offset": offset})
-    except FetchError:
-        error = "telegram_poll_failed"
+    except FetchError as failure:
+        error = failure.code if failure.code in REFUSALS.values() else "telegram_poll_failed"
     except ContextError as failure:
         if str(failure) != "creation_daily_limit":
             raise

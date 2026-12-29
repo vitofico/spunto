@@ -105,3 +105,11 @@ export function browserName(agent: string) {
     return t("format.browser_on_system", { browser, system });
   return browser ?? system ?? agent;
 }
+
+/** The current minute as a `datetime-local` value, which has no time zone. */
+export function localMinute() {
+  const now = new Date();
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60_000)
+    .toISOString()
+    .slice(0, 16);
+}

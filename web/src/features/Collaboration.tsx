@@ -14,7 +14,7 @@ import {
 } from "../lib";
 import { useConfirm } from "../components/core/ConfirmDialog";
 import { useRemovalFocus } from "./focus";
-import { choiceLabel } from "./format";
+import { choiceLabel, localMinute } from "./format";
 import { OutgoingShares } from "./OutgoingShares";
 import { NoteAudience } from "./NoteAudience";
 import { FollowSpace } from "./Notifications";
@@ -32,14 +32,6 @@ function RoleOptions() {
       <option value="editor">{t("collaboration.can_edit")}</option>
     </>
   );
-}
-
-/** The current minute as a `datetime-local` value, which has no time zone. */
-function localMinute() {
-  const now = new Date();
-  return new Date(now.getTime() - now.getTimezoneOffset() * 60_000)
-    .toISOString()
-    .slice(0, 16);
 }
 
 function GrantForm({

@@ -1,6 +1,7 @@
 import { t, useLanguage } from "../lib/i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import qrcode from "qrcode-generator";
+import { useQueryClient } from "@tanstack/react-query";
 import { api, type PairingCode } from "../lib/api";
 import { Dialog } from "./Dialog";
 import { copyText } from "./copy";
@@ -47,6 +48,7 @@ function PairingQR({ payload }: { payload: string }) {
 
 export function PairDevice() {
   useLanguage();
+  const client = useQueryClient();
   const [pairing, setPairing] = useState<PairingCode | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -96,6 +98,8 @@ export function PairDevice() {
     setPending(false);
     setPairing(null);
     setError(null);
+    // The phone may have paired meanwhile: the list of devices should show it.
+    void client.invalidateQueries({ queryKey: ["credentials"] });
   }
   const minutes = Math.max(1, Math.ceil((expires - now) / 60000));
   const payload = pairing ? pairingPayload(pairing) : "";

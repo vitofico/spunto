@@ -1,10 +1,17 @@
 import { RecoveryChecklist } from "./RecoveryChecklist";
 import { t, useLanguage } from "../lib/i18n";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import { api } from "../lib/api";
-import { currentOwner, useAuth, useHosted } from "../lib/query";
+import {
+  currentOwner,
+  useAuth,
+  useHosted,
+  useWorkspaceRole,
+} from "../lib/query";
+import { ApiError } from "../lib/errors";
+import { useToast } from "../components/core/Toast";
 import {
   DraftController,
   draftStorageKey,
@@ -27,6 +34,7 @@ export function ProfilePanel({
 }) {
   useLanguage();
   const hosted = useHosted();
+  const role = useWorkspaceRole();
   return (
     <>
       <h1>{t("profilepanel.profile")}</h1>
@@ -34,7 +42,16 @@ export function ProfilePanel({
         <RecoveryChecklist />
       )}
       {hosted ? (
-        <DisplayName />
+        <>
+          <p className="muted">
+            {role === "owner" && t("profilepanel.account_explanation") + " "}
+            <Link href="/settings/account">
+              {t("profilepanel.account_settings")}
+            </Link>
+            .
+          </p>
+          {role === "owner" && <DisplayName />}
+        </>
       ) : (
         <>
           <AccountIdentityDetails />
@@ -86,13 +103,6 @@ function DisplayName() {
   const error = save.error ?? query.error;
   return (
     <>
-      <p className="muted">
-        {t("profilepanel.account_explanation")}{" "}
-        <Link href="/settings/account">
-          {t("profilepanel.account_settings")}
-        </Link>
-        .
-      </p>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -147,11 +157,16 @@ function Password() {
     queryFn: () => api.session(),
   });
   const [password, setPassword] = useState("");
+  const [repeated, setRepeated] = useState("");
+  const [mismatch, setMismatch] = useState(false);
+  const [revealed, reveal] = useState(false);
+  const repeatedField = useRef<HTMLInputElement>(null);
   const [confirm, setConfirm] = useState(false);
   const change = useMutation({
     mutationFn: () => api.changePassword(password),
     onSuccess: () => {
       setPassword("");
+      setRepeated("");
       location.assign("/settings/profile?recover_access=1");
     },
   });
@@ -164,28 +179,68 @@ function Password() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            setConfirm(true);
+            const differs = password !== repeated;
+            setMismatch(differs);
+            if (differs) repeatedField.current?.focus();
+            else setConfirm(true);
           }}
         >
           <label className={styles.formField}>
             {t("accountpanel.new_password")}
             <input
               className="field"
-              type="password"
+              type={revealed ? "text" : "password"}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               value={password}
               autoComplete="new-password"
               minLength={12}
               maxLength={1024}
               required
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                setMismatch(false);
+              }}
             />
             <small>
               {t("profilepanel.at_least_12_characters_changing_it_signs_out")}
             </small>
           </label>
-          <button disabled={!password}>
-            {t("profilepanel.change_password")}
-          </button>
+          <label className={styles.formField}>
+            {t("accountpanel.confirm_new_password")}
+            <input
+              className="field"
+              ref={repeatedField}
+              type={revealed ? "text" : "password"}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              value={repeated}
+              autoComplete="new-password"
+              maxLength={1024}
+              required
+              aria-invalid={mismatch || undefined}
+              aria-describedby={mismatch ? "password-mismatch" : undefined}
+              onChange={(e) => {
+                setRepeated(e.target.value);
+                setMismatch(false);
+              }}
+            />
+          </label>
+          {mismatch && (
+            <p className="error" role="alert" id="password-mismatch">
+              {t("accountpanel.the_passwords_do_not_match")}
+            </p>
+          )}
+          <div className={styles.row}>
+            <button type="button" onClick={() => reveal(!revealed)}>
+              {revealed ? t("journey.hide") : t("journey.show")}
+            </button>
+            <button disabled={!password}>
+              {t("profilepanel.change_password")}
+            </button>
+          </div>
         </form>
       )}
       {!confirm && change.error && (
@@ -238,6 +293,7 @@ function unsentNotes() {
 function SignOut() {
   useLanguage();
   const auth = useAuth();
+  const toast = useToast();
   const [, navigate] = useLocation();
   const [prompt, show] = useState<{
     owner: string;
@@ -247,6 +303,25 @@ function SignOut() {
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
   const owner = currentOwner();
+  // This browser forgets the session either way; only the server can end it.
+  const warnUnconfirmed = (error: unknown) => {
+    if (error instanceof ApiError && error.status === 401) return;
+    toast.show({
+      message: t("profilepanel.sign_out_unconfirmed"),
+      actionLabel: t("app.try_again"),
+      timeoutMs: 60_000,
+      onAction: async () => {
+        // Someone has signed in again since: that session is not the one to end.
+        if (currentOwner()) return;
+        try {
+          await api.logout();
+          toast.show({ message: t("profilepanel.signed_out") });
+        } catch (error) {
+          warnUnconfirmed(error);
+        }
+      },
+    });
+  };
   const signOut = async () => {
     if (prompt && prompt.owner !== currentOwner()) return;
     show(undefined);
@@ -254,8 +329,9 @@ function SignOut() {
     try {
       await auth.logout();
       navigate("/", { replace: true });
-    } catch {
+    } catch (error) {
       setPending(false);
+      warnUnconfirmed(error);
     }
   };
   const unsent = prompt ? unsentNotes() : 0;

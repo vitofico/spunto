@@ -1460,6 +1460,7 @@ it("reviews direct outgoing grants separately from space membership before revoc
         user_id: "bob",
         username: "bob",
         role: "viewer",
+        expires_at: "2099-01-02T10:30:00Z",
       },
     ],
     next_cursor: null,
@@ -1471,17 +1472,33 @@ it("reviews direct outgoing grants separately from space membership before revoc
     </IdentityHarness>,
     { wrapper: Wrapper },
   );
-  await screen.findByRole("link", { name: "Shared plan" });
+  const row = (await screen.findByRole("link", { name: "Shared plan" }))
+    .parentElement!;
+  expect(row.textContent).toMatch(/ · Expires .*2099/);
+  const filter = screen.getByRole("searchbox");
+  fireEvent.change(filter, { target: { value: "nobody" } });
+  expect(screen.getByText("No loaded grant matches this filter.")).toBeTruthy();
+  fireEvent.change(filter, { target: { value: "" } });
   expect(
     screen.getByText(/does not remove access through space membership/),
   ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Remove access" }));
   expect(revoke).not.toHaveBeenCalled();
   const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain(
+    "bob will lose direct access to “Shared plan”.",
+  );
+  vi.mocked(api.request).mockResolvedValue({ grants: [], next_cursor: null });
   fireEvent.click(
     within(dialog).getByRole("button", { name: "Remove access" }),
   );
   await waitFor(() => expect(revoke).toHaveBeenCalledWith(note.id, "bob"));
+  expect(
+    await screen.findByText(
+      "You have not given anyone direct access to a note.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByRole("searchbox")).toBeNull();
 });
 
 it("keeps a second recipient while the first grant completes and retains failed input", async () => {
@@ -1608,4 +1625,141 @@ it("retries a failed page of outgoing shares without losing the first", async ()
   fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
   expect(await screen.findByRole("link", { name: "Second plan" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "First plan" })).toBeTruthy();
+});
+
+it("claims no audience for a note before its space is known", async () => {
+  seed();
+  const { NoteAudience } = await import("../src/features/NoteAudience");
+  let answer!: (value: Awaited<ReturnType<typeof api.workspaces>>) => void;
+  vi.spyOn(api, "workspaces")
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    )
+    .mockRejectedValue(new Error("Connection lost"));
+  const view = () =>
+    render(
+      <IdentityHarness>
+        <NoteAudience />
+      </IdentityHarness>,
+      { wrapper: Wrapper },
+    );
+  const first = view();
+  await waitFor(() => expect(api.workspaces).toHaveBeenCalled());
+  expect(screen.queryByText(/Audience/)).toBeNull();
+  await act(async () =>
+    answer({
+      workspaces: [
+        { id: "personal-alice", name: "Alice", personal: true, role: "owner" },
+      ],
+      active_workspace_id: "personal-alice",
+    }),
+  );
+  expect(await screen.findByText(/^Audience: you and any/)).toBeTruthy();
+  first.unmount();
+  queryClient.removeQueries({ queryKey: ["workspaces"] });
+  view();
+  expect(
+    await screen.findByText("Who can read this note could not be loaded."),
+  ).toBeTruthy();
+});
+
+it("says when the server did not confirm a sign-out and tries again", async () => {
+  seed();
+  const { ProfilePanel } = await import("../src/features/ProfilePanel");
+  const { ToastProvider } = await import("../src/components/core/Toast");
+  vi.spyOn(api, "settings").mockResolvedValue({} as never);
+  const logout = vi
+    .spyOn(api, "logout")
+    .mockRejectedValueOnce(new Error("Offline"))
+    .mockRejectedValueOnce(new Error("Offline"))
+    .mockResolvedValue(undefined);
+  render(
+    <ToastProvider>
+      <IdentityHarness>
+        <ProfilePanel />
+      </IdentityHarness>
+    </ToastProvider>,
+    { wrapper: Wrapper },
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+  const warning = /did not confirm the sign-out/;
+  await screen.findByText(warning);
+  expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(logout).toHaveBeenCalledTimes(2));
+  await act(async () => {});
+  expect(screen.getByText(warning)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("This browser is signed out.")).toBeTruthy();
+  expect(logout).toHaveBeenCalledTimes(3);
+});
+
+it("keeps owner-only settings away from members of a shared space", async () => {
+  seed({ ...ownerSession, workspace_id: "team", workspace_role: "editor" });
+  const { SettingsPage } = await import("../src/features/Settings");
+  const settings = vi.spyOn(api, "settings");
+  const credentials = vi.spyOn(api, "credentials");
+  const status = vi.spyOn(api, "status");
+  const tasks = {
+    id: "tasks",
+    name: "Tasks",
+    description: "Collect tasks.",
+    category: "organize",
+    origin: "bundled",
+    kind: "server",
+    version: "1.0.0",
+    permissions: ["suggest"],
+    switch: "on",
+    state: "enabled",
+    has_settings: true,
+    data_count: 2,
+    contributes: {},
+  };
+  vi.spyOn(api, "catalog").mockResolvedValue({
+    plugins: [tasks],
+    plugins_rev: 1,
+  } as never);
+  vi.spyOn(api, "pluginSettings").mockResolvedValue({
+    schema: {
+      type: "object",
+      properties: { heading: { type: "string", title: "Heading" } },
+    },
+    values: { heading: "Today" },
+    secrets: {},
+  } as never);
+  const manages = "Only the space owner can manage this.";
+  const page = (section: string) => (
+    <IdentityHarness>
+      <SettingsPage section={section} />
+    </IdentityHarness>
+  );
+  const { rerender } = render(page("tokens"), { wrapper: Wrapper });
+  expect(await screen.findByText(manages)).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Access tokens" })).toBeTruthy();
+  for (const name of ["Devices", "Access tokens", "Agents"])
+    expect(screen.queryByRole("link", { name })).toBeNull();
+  rerender(page("plugins"));
+  expect(await screen.findByRole("link", { name: /^Tasks/ })).toBeTruthy();
+  expect(screen.queryByRole("switch")).toBeNull();
+  rerender(page("plugins/tasks"));
+  expect(
+    (await screen.findByLabelText<HTMLInputElement>("Heading")).disabled,
+  ).toBe(true);
+  expect(screen.queryByRole("switch")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /data/ })).toBeNull();
+  rerender(page("profile"));
+  expect(
+    await screen.findByRole("link", { name: "Account settings" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Save profile" })).toBeNull();
+  rerender(page("data"));
+  expect(
+    await screen.findByRole("button", { name: "Export notes" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Empty trash" })).toBeNull();
+  for (const request of [settings, credentials, status])
+    expect(request).not.toHaveBeenCalled();
 });

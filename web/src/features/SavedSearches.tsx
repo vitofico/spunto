@@ -6,6 +6,7 @@ import { Link } from "wouter";
 import { useOwner } from "../lib/query";
 import { t } from "../lib/i18n";
 import {
+  maxPinnedSearches,
   readSavedSearches,
   searchAddress,
   searchStorageKey,
@@ -35,12 +36,15 @@ export function SavedSearches({
       item.id !== editing &&
       item.name.toLowerCase() === name.trim().toLowerCase(),
   );
+  const pinnedFull =
+    items.filter((item) => item.pinned).length >= maxPinnedSearches;
+  const hasWords = !!new URLSearchParams(search).get("q")?.trim();
   const canSave =
     !!name.trim() &&
     !duplicate &&
     (editing
       ? !!rename && rename.name !== name.trim()
-      : !unsupported && items.length < 30);
+      : hasWords && !unsupported && items.length < 30);
   const [error, setError] = useState(false);
   useEffect(() => {
     const read = () => {
@@ -106,7 +110,7 @@ export function SavedSearches({
                   id: createIdempotencyKey(),
                   name: name.trim(),
                   query: searchAddress(search),
-                  pinned: true,
+                  pinned: !pinnedFull,
                 },
               ];
           if (save(next)) {
@@ -143,6 +147,9 @@ export function SavedSearches({
         )}
       </form>
       {name.length >= 60 && <small>{name.length} / 80</small>}
+      {!!name.trim() && !editing && !hasWords && (
+        <p role="status">{t("search.save_needs_words")}</p>
+      )}
       {duplicate && (
         <p role="alert" className="error">
           {t("library.duplicate")}
@@ -170,6 +177,11 @@ export function SavedSearches({
           {filtered.length} / {items.length}
         </small>
       )}
+      {pinnedFull && (
+        <p role="status">
+          {t("search.pin_full", { count: maxPinnedSearches })}
+        </p>
+      )}
       <ul className={styles.saved} data-rows>
         {filtered.map((item) => {
           const params = new URLSearchParams(item.query.slice(8));
@@ -193,6 +205,7 @@ export function SavedSearches({
                   <input
                     type="checkbox"
                     checked={item.pinned}
+                    disabled={pinnedFull && !item.pinned}
                     onChange={(event) =>
                       save(
                         items.map((value) =>

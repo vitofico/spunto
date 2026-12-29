@@ -13,6 +13,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api } from "../src/lib/api";
 import { SettingsPage } from "../src/features/Settings";
+import { ReviewPage } from "../src/features/Review";
 import { DailySlip, EntryMeta, ReviewLine } from "../src/features/Slots";
 import SuggestionLine from "../src/features/SuggestionLine";
 import { ToastProvider } from "../src/components/core/Toast";
@@ -629,7 +630,6 @@ describe("quiet slots", () => {
 
 describe("review and result safety", () => {
   it("waits for the server’s nested-label impact count before enabling Apply", async () => {
-    const { ReviewPage } = await import("../src/features/Review");
     vi.spyOn(api, "manifest").mockResolvedValue({
       ui: 1,
       plugins_rev: 1,
@@ -1166,4 +1166,157 @@ it("saves plugin settings when browser storage is blocked and keeps no empty dev
     ).toBe(false),
   );
   await submit("Later");
+});
+
+function online(value: boolean) {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(value);
+  fireEvent(window, new Event(value ? "online" : "offline"));
+}
+function reviewQueue() {
+  const suggestion = (id: string) => ({
+    id,
+    plugin: "tasks",
+    note_id: null,
+    action: "add_label",
+    payload: { path: id },
+    status: "pending",
+  });
+  const manifest = {
+    ui: 1,
+    plugins_rev: 1,
+    plugins: [{ ...plugin, state: "enabled" }],
+  };
+  vi.spyOn(api, "manifest").mockResolvedValue(manifest as never);
+  return vi.spyOn(api, "suggestions").mockResolvedValue({
+    suggestions: [suggestion("first"), suggestion("second")],
+  } as never);
+}
+it("sends one decision per suggestion however fast the review keys are pressed", async () => {
+  const list = reviewQueue();
+  let finish!: () => void;
+  const decide = vi.spyOn(api, "decideSuggestion").mockImplementation(
+    () =>
+      new Promise((done) => {
+        finish = () => done({} as never);
+      }),
+  );
+  wrap(<ReviewPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "One by one" }));
+  const dialog = document.body.appendChild(document.createElement("dialog"));
+  dialog.setAttribute("open", "");
+  fireEvent.keyDown(document.body, { key: "a" });
+  dialog.remove();
+  fireEvent.keyDown(document.body, { key: "a", repeat: true });
+  fireEvent.keyDown(document.body, { key: "a", metaKey: true });
+  expect(decide).not.toHaveBeenCalled();
+  fireEvent.keyDown(document.body, { key: "a" });
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Apply" })).toHaveProperty(
+      "disabled",
+      true,
+    ),
+  );
+  fireEvent.keyDown(document.body, { key: "x" });
+  // The list is slow to come back: the decided suggestion is gone meanwhile.
+  list.mockReturnValue(new Promise(() => {}));
+  await act(async () => finish());
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Apply" })).toHaveProperty(
+      "disabled",
+      false,
+    ),
+  );
+  expect(decide.mock.calls.map(([id, action]) => [id, action])).toEqual([
+    ["first", "accept"],
+  ]);
+  fireEvent.keyDown(document.body, { key: "x" });
+  await waitFor(() =>
+    expect(decide).toHaveBeenLastCalledWith("second", "dismiss"),
+  );
+});
+it("follows the connection in Review without another reason to redraw", async () => {
+  reviewQueue();
+  const decide = vi.spyOn(api, "decideSuggestion");
+  wrap(<ReviewPage />);
+  await screen.findAllByRole("button", { name: "Apply" });
+  online(false);
+  expect(
+    screen.getAllByRole("button", { name: "Needs a connection" }),
+  ).toHaveLength(2);
+  for (const dismiss of screen.getAllByRole("button", { name: "Dismiss" }))
+    expect(dismiss).toHaveProperty("disabled", true);
+  fireEvent.click(screen.getByRole("button", { name: "One by one" }));
+  fireEvent.keyDown(document.body, { key: "x" });
+  online(true);
+  expect(screen.getByRole("button", { name: "Apply" })).toHaveProperty(
+    "disabled",
+    false,
+  );
+  expect(decide).not.toHaveBeenCalled();
+});
+it("runs a note panel command once and shows that it is running", async () => {
+  const panel = {
+    ...plugin,
+    state: "enabled",
+    contributes: { panel: { title: "Tasks", mode: "live" } },
+  };
+  vi.spyOn(api, "manifest").mockResolvedValue({
+    ui: 1,
+    plugins_rev: 1,
+    plugins: [panel],
+  } as never);
+  const load = vi
+    .spyOn(api, "pluginPanel")
+    .mockResolvedValue([
+      { type: "command", id: "sum-up", title: "Sum up" },
+    ] as never);
+  const command = vi
+    .spyOn(api, "command")
+    .mockReturnValue(new Promise(() => {}));
+  online(false);
+  wrap(<NotePanel note={{ id: "n1", version: 1 } as Note} />);
+  await waitFor(() => expect(api.manifest).toHaveBeenCalled());
+  expect(load).not.toHaveBeenCalled();
+  online(true);
+  const run = await screen.findByRole("button", {
+    name: "Sum up",
+    hidden: true,
+  });
+  fireEvent.click(run);
+  expect((await screen.findByText("Running…")).getAttribute("role")).toBe(
+    "status",
+  );
+  fireEvent.click(run);
+  expect(command).toHaveBeenCalledTimes(1);
+});
+it("does not claim there are no tokens when the list could not be loaded", async () => {
+  vi.spyOn(api, "credentials").mockRejectedValue(new Error("Connection lost"));
+  vi.spyOn(api, "meta").mockResolvedValue({} as never);
+  wrap(<SettingsPage section="tokens" />);
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Connection lost",
+  );
+  expect(screen.queryByText("No access tokens yet.")).toBeNull();
+  vi.mocked(api.credentials).mockResolvedValue([]);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("No access tokens yet.")).toBeTruthy();
+});
+it("explains what a custom token expiry needs", async () => {
+  vi.spyOn(api, "credentials").mockResolvedValue([]);
+  vi.spyOn(api, "meta").mockResolvedValue({} as never);
+  wrap(<SettingsPage section="tokens" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Create token" }));
+  fireEvent.change(screen.getByLabelText("Access duration"), {
+    target: { value: "custom" },
+  });
+  const expires = screen.getByLabelText<HTMLInputElement>(/^Expires at/);
+  expect(expires.required).toBe(true);
+  expect(expires.min).not.toBe("");
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.change(expires, { target: { value: "2020-01-02T10:30" } });
+  const problem = screen.getByRole("alert");
+  expect(problem.textContent).toBe("This time has passed. Choose a later one.");
+  expect(expires.getAttribute("aria-describedby")).toBe(problem.id);
+  fireEvent.change(expires, { target: { value: "2099-01-02T10:30" } });
+  expect(screen.queryByRole("alert")).toBeNull();
 });

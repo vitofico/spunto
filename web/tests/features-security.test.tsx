@@ -185,13 +185,13 @@ describe("generated settings forms", () => {
       validateSettings(
         { type: "object", properties: { n: { type: "integer", minimum: 1 } } },
         { n: 0 },
-      ),
+      )?.message,
     ).toContain("range");
     expect(
       validateSettings(
         { type: "object", properties: { n: { type: "number" } } },
         { n: NaN },
-      ),
+      )?.message,
     ).toContain("invalid");
     expect(
       validateSettings(
@@ -200,8 +200,80 @@ describe("generated settings forms", () => {
           properties: { time: { type: "string", format: "time" } as never },
         },
         { time: "25:99" },
-      ),
+      )?.message,
     ).toContain("time");
+  });
+  it("adds a typed but unadded list entry when saving, and lets a composition finish", () => {
+    const onSave = vi.fn();
+    wrap(
+      <SchemaForm
+        schema={{
+          type: "object",
+          properties: {
+            senders: { type: "array", items: { type: "string" } } as never,
+          },
+        }}
+        initial={{ senders: ["ann@example.test"] }}
+        onSave={onSave}
+      />,
+    );
+    const input = screen.getByRole<HTMLInputElement>("textbox");
+    fireEvent.change(input, { target: { value: "bob@example.test " } });
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    expect(input.value).toBe("bob@example.test ");
+    fireEvent.click(screen.getByText("Save settings"));
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({
+      senders: ["ann@example.test", "bob@example.test"],
+    });
+    expect(input.value).toBe("");
+  });
+  it("connects labels, help and errors to their controls", () => {
+    const onSave = vi.fn();
+    const { container } = wrap(
+      <SchemaForm
+        schema={{
+          type: "object",
+          properties: {
+            mode: { type: "string", enum: ["a", "b"], description: "Pick one" },
+            words: { type: "array", items: { type: "string" } } as never,
+            folder: {
+              type: "string",
+              maxLength: 10,
+              description: "Where mail lands",
+            },
+          },
+        }}
+        advancedField="folder"
+        initial={{ mode: "a", words: [], folder: "INBOX" }}
+        onSave={onSave}
+      />,
+    );
+    for (const label of container.querySelectorAll("label"))
+      expect(label.control, label.textContent!).toBeTruthy();
+    expect(
+      screen.getByRole("group", { name: "Mode", description: "Pick one" }),
+    ).toBeTruthy();
+    const folder = screen.getByLabelText<HTMLInputElement>("Folder");
+    expect(folder.getAttribute("aria-describedby")).not.toBeNull();
+    expect(folder.getAttribute("aria-invalid")).toBeNull();
+    // Nothing is cut off: the form says how much is too much, then refuses.
+    fireEvent.change(folder, { target: { value: "🦊".repeat(12) } });
+    expect(folder.value).toBe("🦊".repeat(12));
+    expect(screen.getByText("Characters over limit: 2")).toBeTruthy();
+    expect(folder.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.click(screen.getByText("Save settings"));
+    expect(onSave).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Folder is too long. Maximum characters: 10.",
+    );
+    expect(folder.closest("details")!.open).toBe(true);
+    expect(document.activeElement).toBe(folder);
+    expect(folder.getAttribute("aria-describedby")!.split(" ")).toContain(
+      screen.getByRole("alert").id,
+    );
+    fireEvent.change(folder, { target: { value: "News" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(folder.getAttribute("aria-invalid")).toBeNull();
   });
 });
 describe("slot budgets and enabled-only output", () => {

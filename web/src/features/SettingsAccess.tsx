@@ -11,7 +11,7 @@ import type { Credential, Meta, TokenInput } from "../lib/types";
 import { Dialog } from "./Dialog";
 import styles from "./Feature.module.css";
 import { PairDevice } from "./PairDevice";
-import { browserName, formatWhen } from "./format";
+import { browserName, formatWhen, localMinute } from "./format";
 import { ErrorLine } from "./SettingsParts";
 const clientNames: () => Record<string, string> = () => ({
   script: t("settingsaccess.script_or_other_tool"),
@@ -157,13 +157,13 @@ function CredentialRows({ kind }: { kind: "tokens" | "devices" }) {
             );
           })}
         </ul>
-      ) : (
+      ) : query.isSuccess ? (
         <p className="muted" ref={fallback} tabIndex={-1}>
           {kind === "tokens"
             ? t("settingsaccess.no_access_tokens_yet")
             : t("settingsaccess.no_other_devices")}
         </p>
-      )}
+      ) : null}
       <ErrorLine error={query.error} onRetry={query.refetch} />
       <ErrorLine error={mutation.error} />
       {dialog}
@@ -194,6 +194,7 @@ function TokenCreator({
 }) {
   useLanguage();
   const formId = useId();
+  const expiryError = useId();
   const [open, setOpen] = useState(false);
   const creator = useRef<HTMLButtonElement>(null);
   const submitting = useRef(false);
@@ -228,11 +229,11 @@ function TokenCreator({
       submitting.current = false;
     },
   });
+  const past = !!expires && !(new Date(expires).getTime() > Date.now());
   const ready =
     !create.isPending &&
     !!name.trim() &&
-    (duration !== "custom" ||
-      (!!expires && new Date(expires).getTime() > Date.now()));
+    (duration !== "custom" || (!!expires && !past));
   const close = () => {
     if (!submitting.current) setOpen(false);
   };
@@ -418,16 +419,25 @@ function TokenCreator({
                 </label>
                 {duration === "custom" && (
                   <label>
-                    {t("settingsaccess.expires_at_optional")}
+                    {t("settingsaccess.expires_at")}
                     <input
                       className="field"
                       type="datetime-local"
+                      min={localMinute()}
+                      required
                       value={expires}
+                      aria-invalid={past || undefined}
+                      aria-describedby={past ? expiryError : undefined}
                       onChange={(e) => setExpires(e.target.value)}
                     />
                     <small>
                       {Intl.DateTimeFormat().resolvedOptions().timeZone}
                     </small>
+                    {past && (
+                      <small id={expiryError} className="error" role="alert">
+                        {t("access.expiry_past")}
+                      </small>
+                    )}
                   </label>
                 )}
                 <small>

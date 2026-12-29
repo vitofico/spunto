@@ -1,5 +1,12 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, act } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  act,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SettingsPage } from "../src/features/Settings";
@@ -304,4 +311,43 @@ it("retries a superseded edit and its latest text in one sign-out review", async
     ]),
   );
   expect(localStorage.getItem(key)).toBeNull();
+});
+
+it("catches a mistyped owner password before it signs every session out", async () => {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  const { client, view } = fixture(initial, false);
+  client.setQueryData(["session"], {
+    owner_id: "fixture-owner",
+    credential_id: "fixture-session",
+    password_managed: false,
+  });
+  const change = vi
+    .spyOn(api, "changePassword")
+    .mockReturnValue(new Promise(() => {}));
+  render(view());
+  const user = userEvent.setup();
+  const password = screen.getByLabelText<HTMLInputElement>(/New password/);
+  const repeated = screen.getByLabelText<HTMLInputElement>(
+    "Confirm new password",
+  );
+  await user.type(password, "a long fixture phrase");
+  await user.type(repeated, "a long fixture phrasr");
+  const submit = screen.getByRole("button", { name: /^Change password/ });
+  await user.click(submit);
+  expect(screen.getByRole("alert").textContent).toBe(
+    "The passwords do not match.",
+  );
+  expect(document.activeElement).toBe(repeated);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Show password" }));
+  expect([password.type, repeated.type]).toEqual(["text", "text"]);
+  await user.type(repeated, "{Backspace}e");
+  await user.click(submit);
+  const dialog = await screen.findByRole("dialog");
+  await user.click(
+    within(dialog).getByRole("button", { name: /^Change password/ }),
+  );
+  expect(change).toHaveBeenCalledExactlyOnceWith("a long fixture phrase");
 });

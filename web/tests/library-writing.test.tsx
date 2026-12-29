@@ -536,3 +536,42 @@ it("moves focus to the next saved search after a removal, then to the disclosure
   remove("Two");
   expect(document.activeElement?.tagName).toBe("SUMMARY");
 });
+
+it("saves only searches with words, and says when the rail is full of pins", () => {
+  const { rerender } = wrap(<SavedSearches search="from=2026-03-04" />);
+  const show = (search: string) =>
+    rerender(
+      <QueryClientProvider client={client}>
+        <SavedSearches search={search} />
+      </QueryClientProvider>,
+    );
+  const save = (name: string) => {
+    fireEvent.change(screen.getByLabelText("Search name"), {
+      target: { value: name },
+    });
+    fireEvent.click(button("Save search"));
+  };
+  fireEvent.click(screen.getByText("Saved searches on this browser"));
+  save("Dates only");
+  expect(button("Save search")).toHaveProperty("disabled", true);
+  expect(screen.getByText("Enter search words before saving.")).toBeTruthy();
+  for (const name of ["One", "Two", "Three", "Four", "Five"]) {
+    show("q=" + name);
+    save(name);
+  }
+  expect(
+    readSavedSearches(localStorage, "owner").every((item) => item.pinned),
+  ).toBe(true);
+  expect(
+    screen.getByText(/The rail shows 5 pinned searches at most/),
+  ).toBeTruthy();
+  save("Six");
+  expect(
+    readSavedSearches(localStorage, "owner").map((item) => item.pinned),
+  ).toEqual([true, true, true, true, true, false]);
+  const boxes = () => screen.getAllByRole<HTMLInputElement>("checkbox");
+  expect(boxes()[5].disabled).toBe(true);
+  fireEvent.click(boxes()[0]);
+  expect(boxes().every((box) => !box.disabled)).toBe(true);
+  expect(screen.queryByText(/The rail shows/)).toBeNull();
+});

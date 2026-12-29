@@ -32,6 +32,7 @@ export function ReviewPage() {
   );
   const owner = useOwner();
   const role = useWorkspaceRole();
+  const online = useBrowserOnline();
   const client = useQueryClient();
   const { acknowledge } = useSuggestionFeedback();
   const [preview, setPreview] = useState<Suggestion | null>(null);
@@ -56,6 +57,15 @@ export function ReviewPage() {
         : api.decideSuggestion(s.id, action),
     onSuccess: (result, { s, action }) => {
       if (action === "accept") acknowledge(result, s);
+      // Gone at once, so nothing can decide it again before the list is refetched.
+      client.setQueryData<{ suggestions: Suggestion[] }>(
+        ["suggestions", "review"],
+        (data) =>
+          data && {
+            ...data,
+            suggestions: data.suggestions.filter((item) => item.id !== s.id),
+          },
+      );
       const open = (
         result as {
           result?: {
@@ -91,18 +101,24 @@ export function ReviewPage() {
     const key = (e: KeyboardEvent) => {
       if (
         e.isComposing ||
+        e.repeat ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
         !one ||
         preview ||
+        document.querySelector("dialog[open]") ||
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
         !suggestions[0]
       )
         return;
-      if (e.key === "a") {
+      const decidable = online && !decide.isPending;
+      if (e.key === "a" && decidable) {
         e.preventDefault();
         apply(suggestions[0]);
       }
-      if (e.key === "x") {
+      if (e.key === "x" && decidable) {
         e.preventDefault();
         decide.mutate({ s: suggestions[0], action: "dismiss" });
       }
@@ -194,10 +210,10 @@ export function ReviewPage() {
                     <div className={styles.row}>
                       <button
                         className="primary"
-                        disabled={decide.isPending || !navigator.onLine}
+                        disabled={decide.isPending || !online}
                         onClick={(e) => apply(s, e.currentTarget)}
                       >
-                        {!navigator.onLine
+                        {!online
                           ? t("review.needs_a_connection")
                           : requiresSuggestionPreview(s)
                             ? t("review.compare")
@@ -209,7 +225,7 @@ export function ReviewPage() {
                         </button>
                       )}
                       <button
-                        disabled={decide.isPending}
+                        disabled={decide.isPending || !online}
                         onClick={() => decide.mutate({ s, action: "dismiss" })}
                       >
                         {s.action === "merge_notes"
@@ -248,6 +264,7 @@ export function ReviewPage() {
                 className="primary"
                 disabled={
                   decide.isPending ||
+                  !online ||
                   (preview.action === "label_change" && !impact.data)
                 }
                 onClick={() =>

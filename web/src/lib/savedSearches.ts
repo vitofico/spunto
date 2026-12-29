@@ -5,6 +5,8 @@ export type SavedSearch = {
   query: string;
   pinned: boolean;
 };
+/** The rail has room for this many; the rest stay in the list on the Search page. */
+export const maxPinnedSearches = 5;
 export const searchStorageKey = (owner: string) =>
   `spunto:searches:v1:${encodeURIComponent(browserSpaceScope(owner))}`;
 export function searchAddress(search: string) {

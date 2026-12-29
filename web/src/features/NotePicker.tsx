@@ -64,11 +64,13 @@ export function NotePicker({
   const target = choices.find(
     (note) => note.id === selected?.id && note.version === selected.version,
   );
+  // Chosen notes stay usable when only another page failed; a batch needs no list at all.
+  const blocked = !onSelectMany && notes.isError && !notes.isFetchNextPageError;
   return (
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        if (busy || notes.isError) return;
+        if (busy || blocked) return;
         if (onSelectMany) {
           if (batch.length) onSelectMany(batch);
           setBatch([]);
@@ -250,9 +252,7 @@ export function NotePicker({
       <div className={styles.row}>
         <button
           className="primary"
-          disabled={
-            (onSelectMany ? !batch.length : !target) || busy || notes.isError
-          }
+          disabled={(onSelectMany ? !batch.length : !target) || busy || blocked}
         >
           {busy ? t("app.saving") : action}
         </button>

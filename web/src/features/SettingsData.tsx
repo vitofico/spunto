@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { api } from "../lib/api";
+import { useWorkspaceRole } from "../lib/query";
 import { useToast } from "../components/core/Toast";
 import { useConfirm } from "../components/core/ConfirmDialog";
 import styles from "./Feature.module.css";
@@ -23,7 +24,12 @@ export function Data() {
     queryFn: api.catalog,
     select: (data) => localizeCatalog(data),
   });
-  const status = useQuery({ queryKey: ["status"], queryFn: api.status });
+  const owner = useWorkspaceRole() === "owner";
+  const status = useQuery({
+    queryKey: ["status"],
+    queryFn: api.status,
+    enabled: owner,
+  });
   const client = useQueryClient();
   const toast = useToast();
   const [confirm, dialog] = useConfirm();
@@ -85,7 +91,9 @@ export function Data() {
       </div>
       {download.progress}
       <h2 id="import-notes">{t("markdownimport.import_markdown")}</h2>
-      {importer?.state === "enabled" ? (
+      {!owner ? (
+        <p className="muted">{t("settings.owner_manages")}</p>
+      ) : importer?.state === "enabled" ? (
         <MarkdownImport />
       ) : importer && importer.state !== "removed" ? (
         <>
@@ -115,10 +123,12 @@ export function Data() {
         </p>
       )}
       <h2>{t("app.trash")}</h2>
-      <p className="muted">{t("settingsdata.trash_count", { count })}</p>
+      {owner && (
+        <p className="muted">{t("settingsdata.trash_count", { count })}</p>
+      )}
       <div className={styles.row}>
         <Link href="/trash">{t("settingsdata.open_trash")}</Link>
-        {count > 0 && (
+        {owner && count > 0 && (
           <button
             className="danger"
             disabled={deletion.isPending}

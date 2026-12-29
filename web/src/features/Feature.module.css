@@ -344,8 +344,10 @@
   max-width: 160px;
 }
 .formField small {
-  color: var(--ink-3);
   overflow-wrap: anywhere;
+}
+.formField small:not(:global(.error)) {
+  color: var(--ink-3);
 }
 .segments {
   display: flex;

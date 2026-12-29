@@ -94,3 +94,36 @@ it("keeps batch notes visible across searches and supports removal and reset", a
   );
   client.clear();
 });
+
+it("keeps a chosen note usable when loading more results fails", async () => {
+  const note = {
+    id: "n1",
+    version: 1,
+    title: "Target",
+    body: "Target",
+    created_at: "2026-11-09T20:03:00Z",
+  } as Note;
+  vi.spyOn(api, "search")
+    .mockResolvedValueOnce({ hits: [note], next_cursor: "more" } as never)
+    .mockRejectedValue(new Error("Connection lost"));
+  const onSelect = vi.fn();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <NotePicker
+        exclude={[]}
+        action="Add source"
+        busy={false}
+        onSelect={onSelect}
+      />
+    </QueryClientProvider>,
+  );
+  await userEvent.click(await screen.findByRole("radio", { name: /Target/ }));
+  await userEvent.click(
+    screen.getByRole("button", { name: "Load more results" }),
+  );
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Connection lost",
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Add source" }));
+  expect(onSelect).toHaveBeenCalledWith(note);
+});

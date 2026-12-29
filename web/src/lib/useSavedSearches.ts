@@ -1,6 +1,10 @@
 import { useEffect, useState } from "react";
 import { useOwner } from "./query";
-import { readSavedSearches, type SavedSearch } from "./savedSearches";
+import {
+  maxPinnedSearches,
+  readSavedSearches,
+  type SavedSearch,
+} from "./savedSearches";
 export function usePinnedSearches() {
   const owner = useOwner();
   const [state, setState] = useState<{
@@ -15,7 +19,7 @@ export function usePinnedSearches() {
           items: owner
             ? readSavedSearches(localStorage, owner)
                 .filter((item) => item.pinned)
-                .slice(0, 5)
+                .slice(0, maxPinnedSearches)
             : [],
         });
       } catch {

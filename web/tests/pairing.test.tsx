@@ -6,6 +6,8 @@ import {
   render,
   screen,
 } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Devices } from "../src/features/SettingsAccess";
 import { api, type PairingCode } from "../src/lib/api";
 import { PairDevice, pairingPayload } from "../src/features/PairDevice";
 import * as clipboard from "../src/features/copy";
@@ -32,6 +34,13 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
+function view(child = <PairDevice />) {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      {child}
+    </QueryClientProvider>,
+  );
+}
 async function open() {
   await act(async () => {
     fireEvent.click(
@@ -40,7 +49,7 @@ async function open() {
   });
 }
 it("creates only on request, renders a local QR and copies the interoperable JSON payload", async () => {
-  render(<PairDevice />);
+  view();
   expect(api.createPairing).not.toHaveBeenCalled();
   await open();
   expect(
@@ -62,7 +71,7 @@ it("creates only on request, renders a local QR and copies the interoperable JSO
   expect(localStorage.getItem("spunto-pairing")).toBeNull();
 });
 it("removes expired QR and copy controls and permits a fresh code", async () => {
-  render(<PairDevice />);
+  view();
   await open();
   await act(async () => {
     vi.advanceTimersByTime(300000);
@@ -85,7 +94,7 @@ it("removes expired QR and copy controls and permits a fresh code", async () => 
   ).toBeTruthy();
 });
 it("closing an expired code also cancels a pending replacement dialog", async () => {
-  render(<PairDevice />);
+  view();
   await open();
   await act(async () => {
     vi.advanceTimersByTime(300000);
@@ -107,14 +116,14 @@ it("shows a recoverable API failure without storing or displaying a code", async
   vi.mocked(api.createPairing).mockRejectedValue(
     new Error("Please sign in again."),
   );
-  render(<PairDevice />);
+  view();
   await open();
   expect(screen.getByRole("alert").textContent).toBe("Please sign in again.");
   expect(screen.queryByRole("img")).toBeNull();
 });
 
 it("keeps a failed replacement inside the visible pairing dialog", async () => {
-  render(<PairDevice />);
+  view();
   await open();
   await act(async () => {
     vi.advanceTimersByTime(300000);
@@ -129,4 +138,23 @@ it("keeps a failed replacement inside the visible pairing dialog", async () => {
     true,
   );
   expect(screen.queryByRole("img")).toBeNull();
+});
+
+it("shows the phone in the list of devices once the pairing dialog is closed", async () => {
+  const credentials = vi.spyOn(api, "credentials").mockResolvedValue([]);
+  view(<Devices />);
+  await open();
+  credentials.mockResolvedValue([
+    {
+      id: "phone",
+      kind: "device",
+      name: "Kitchen phone",
+      created_at: "2026-10-14T13:11:00Z",
+    },
+  ] as never);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await vi.advanceTimersByTimeAsync(10);
+  });
+  expect(screen.getByText("Kitchen phone")).toBeTruthy();
 });

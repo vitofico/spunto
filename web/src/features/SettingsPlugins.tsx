@@ -10,6 +10,7 @@ import { Link } from "wouter";
 import { api } from "../lib/api";
 import { fold } from "../lib/text";
 import { safeError } from "../lib/errors";
+import { useWorkspaceRole } from "../lib/query";
 import { useToast } from "../components/core/Toast";
 import type { Args, Plugin, AICapability } from "../lib/types";
 import { SchemaForm } from "./SchemaForm";
@@ -517,6 +518,7 @@ export function PluginManager() {
     queryFn: api.catalog,
     select: (data) => localizeCatalog(data),
   });
+  const owner = useWorkspaceRole() === "owner";
   const [filter, setFilter] = useState("");
   const words = fold(filter.trim()).split(/\s+/);
   const [state, setState] = useState("all");
@@ -593,6 +595,7 @@ export function PluginManager() {
           "settingsplugins.everything_beyond_notes_labels_and_search_switch_one",
         )}
       </p>
+      {!owner && <p>{t("settings.owner_manages")}</p>}
       {aiOff ? (
         <p className="notice">
           {t("settingsplugins.ai_is_off_so_plugins_that_need_a")}{" "}
@@ -771,7 +774,7 @@ export function PluginManager() {
                                 ? t("settingsplugins.on_3")
                                 : t("aisettings.off")}
                             </span>
-                            {canReviewPinned(p) && (
+                            {owner && canReviewPinned(p) && (
                               <button
                                 disabled={action.isPending}
                                 aria-label={t("quiet.review_plugin", {
@@ -791,6 +794,8 @@ export function PluginManager() {
                           <span className={styles.facts}>
                             {t("settingsplugins.removed_off")}
                           </span>
+                        ) : !owner ? (
+                          <PluginSwitchState plugin={p} />
                         ) : (
                           <input
                             type="checkbox"
@@ -837,8 +842,16 @@ export function PluginManager() {
           }
         />
       )}
-      <PluginArrangement />
+      {owner && <PluginArrangement />}
     </>
+  );
+}
+/** What members of a shared space see where the owner has a switch. */
+function PluginSwitchState({ plugin }: { plugin: Plugin }) {
+  return (
+    <span className={styles.facts}>
+      {plugin.switch === "on" ? t("settingsplugins.on_3") : t("aisettings.off")}
+    </span>
   );
 }
 /** Plugins whose order or visibility matters: on, and filling a shared slot. */
@@ -976,6 +989,7 @@ export function PluginPage({ id }: { id: string }) {
     queryFn: api.catalog,
     select: (data) => localizeCatalog(data),
   });
+  const owner = useWorkspaceRole() === "owner";
   const plugin = catalog.data?.plugins.find((p) => p.id === id);
   const removed = plugin?.state === "removed";
   const bundled = plugin && isBundledPlugin(plugin);
@@ -1089,7 +1103,7 @@ export function PluginPage({ id }: { id: string }) {
   const recordCount = pluginCountKnown(plugin.data_count)
     ? plugin.data_count
     : undefined;
-  const canDelete = pluginCanDelete(plugin);
+  const canDelete = owner && pluginCanDelete(plugin);
   const usesAI = aiCapabilities(plugin).length > 0;
   const aiOff = aiIsOff([plugin]);
   const saveValues = (values: Args) => {
@@ -1122,9 +1136,11 @@ export function PluginPage({ id }: { id: string }) {
       {plugin.id === "decision-journal" && plugin.origin === "bundled" && (
         <DueDecisionPreference />
       )}
-      {plugin.id === "label-suggestions" && plugin.origin === "bundled" && (
-        <AutoLabelPreview enabled={plugin.state === "enabled"} />
-      )}
+      {owner &&
+        plugin.id === "label-suggestions" &&
+        plugin.origin === "bundled" && (
+          <AutoLabelPreview enabled={plugin.state === "enabled"} />
+        )}
       <div className={styles.between}>
         <h1>{plugin.name}</h1>
         {plugin.pinned_by_env ? (
@@ -1135,7 +1151,7 @@ export function PluginPage({ id }: { id: string }) {
                 ? t("settingsplugins.on_3")
                 : t("aisettings.off")}
             </span>
-            {canReviewPinned(plugin) && (
+            {owner && canReviewPinned(plugin) && (
               <button
                 ref={pinnedReviewer}
                 disabled={action.isPending}
@@ -1152,6 +1168,8 @@ export function PluginPage({ id }: { id: string }) {
           <span className={styles.facts}>
             {t("settingsplugins.removed_off")}
           </span>
+        ) : !owner ? (
+          <PluginSwitchState plugin={plugin} />
         ) : (
           <input
             ref={enabler}
@@ -1175,6 +1193,7 @@ export function PluginPage({ id }: { id: string }) {
         )}
       </div>
       <p>{plugin.description}</p>
+      {!owner && <p>{t("settings.owner_manages")}</p>}
       <p className={styles.facts}>
         {t(
           `category.${["capture", "organize", "recall", "develop", "agents", "data", "look"].includes(plugin.category) ? plugin.category : "data"}`,
@@ -1250,6 +1269,7 @@ export function PluginPage({ id }: { id: string }) {
             id === "label-suggestions" ? "confidence_threshold" : undefined
           }
           onSave={saveValues}
+          readOnly={!owner}
           busy={save.isPending}
         />
       )}
@@ -1264,7 +1284,7 @@ export function PluginPage({ id }: { id: string }) {
           <AIRouting plugin={plugin} />
         </>
       )}
-      {plugin.state === "enabled" && (canRun || settingsCommand) && (
+      {owner && plugin.state === "enabled" && (canRun || settingsCommand) && (
         <>
           <h2>
             {t(

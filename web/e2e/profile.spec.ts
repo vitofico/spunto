@@ -76,7 +76,8 @@ test("password-only unlock leads to a single-owner profile with password and sig
   await expect(
     page.getByRole("button", { name: "Create an account" }),
   ).toHaveCount(0);
-  await expect(page.locator("input")).toHaveCount(1);
+  // The hidden one only names the entry in a password manager.
+  await expect(page.locator("input:not([aria-hidden])")).toHaveCount(1);
   await expect(page.getByLabel("Password", { exact: true })).toHaveAttribute(
     "type",
     "password",

@@ -765,7 +765,15 @@ function CollectionEditor({
         className={styles.back}
         href="/collections"
         onClick={async (event) => {
-          if (!dirty) return;
+          // A new tab leaves this page, and its edits, where they are.
+          if (
+            !dirty ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            event.altKey
+          )
+            return;
           event.preventDefault();
           if (
             await confirm({

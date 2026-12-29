@@ -159,7 +159,11 @@ it("asks before leaving a collection with unsaved edits", async () => {
     target: { value: "Project" },
   });
   expect(leave()).toBe(false);
-  fireEvent.click(screen.getByRole("link", { name: "Collections" }));
+  // Opening the list in a new tab leaves the edits here, so nothing is asked.
+  const back = screen.getByRole("link", { name: "Collections" });
+  expect(fireEvent.click(back, { metaKey: true })).toBe(true);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(back);
   fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
   expect(location.pathname).toBe("/collections/new");
   fireEvent.click(screen.getByRole("link", { name: "Collections" }));

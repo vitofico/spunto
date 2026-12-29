@@ -514,6 +514,15 @@ test("a switch shows its state in high contrast", async ({
     toggle.evaluate(
       (element) => getComputedStyle(element, "::before").backgroundColor,
     );
+  // The track and knob are drawn, not replaced by a stretched checkbox.
+  expect(
+    await toggle.evaluate((element) => [
+      getComputedStyle(element).appearance,
+      getComputedStyle(element, "::before").content,
+      getComputedStyle(element, "::after").content,
+    ]),
+  ).toEqual(["none", '""', '""']);
+  await toggle.focus();
   const off = await track();
   await toggle.evaluate((element: HTMLInputElement) => {
     element.checked = true;

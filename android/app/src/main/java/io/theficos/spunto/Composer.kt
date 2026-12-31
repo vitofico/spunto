@@ -62,7 +62,7 @@ import kotlinx.coroutines.flow.flowOf
 
 @Composable fun Composer(model:SpuntoViewModel,id:String="capture",initial:String="",draftId:String=id,autoFocus:Boolean=true,autoDictate:Boolean=false,canSaveEmpty:Boolean=false,onTextChanged:(String)->Unit={},onFinishReady:((suspend ()->Unit)?)->Unit={},allowVoiceCapture:Boolean=draftId=="capture" || id!="capture",onPlainCaptureSaved:((String)->Unit)?=null,onRecordingSaved:suspend (String)->Unit={},startNewParagraph:Boolean=false,showSaveAction:Boolean=true,boxed:Boolean=id=="capture",tools:Boolean=true,compact:Boolean=false,placeholder:String?=null,trailing:(@Composable ()->Unit)?=null,caret:Int?=null,focusCapture:Boolean=false,onCaptureFocused:()->Unit={},onExpandCapture:(()->Unit)?=null,captureExpanded:Boolean=false,
  captureMinimized:Boolean=false,onMinimizeCapture:(()->Unit)?=null,onOpenCapture:()->Unit={},
- captureProgress:State<Float>?=null,openDockHeight:Dp=0.dp,onOpenDockHeightChanged:(Dp)->Unit={},onCaptureEngagementChanged:(Boolean)->Unit={},
+ captureProgress:State<Float>?=null,openDockHeight:Dp=0.dp,onOpenDockHeightChanged:(Dp)->Unit={},onCaptureStateChanged:(engaged:Boolean,hasDraft:Boolean)->Unit={_,_->},
  modifier:Modifier=Modifier,allowNoteWriting:Boolean=false,allowQuickWriting:Boolean=false,existingPrivate:Boolean=false,onSave:suspend (String)->Unit) {
  val captureDock=onExpandCapture!=null
  val collapsedDock=captureDock && !captureExpanded
@@ -523,7 +523,7 @@ import kotlinx.coroutines.flow.flowOf
       val partialSpan=if(voice.hasSession) recording.partialSpan else dictation.partialSpan
       val colours=MaterialTheme.colorScheme
       val highlight=remember(colours.primary,colours.surfaceContainer,partialSpan,colours.onSurfaceVariant) {MarkdownEditorHighlight(colours.primary,colours.surfaceContainer,partialSpan,colours.onSurfaceVariant)}
-      BasicTextField(value=value,maxLines=maxLines,enabled=ready && !closing && (id=="capture" || !saving),onValueChange={ownerValue(continueList(value,it))},keyboardOptions=KeyboardOptions(capitalization=KeyboardCapitalization.Sentences),textStyle=fieldStyle.copy(color=MaterialTheme.colorScheme.onSurface),cursorBrush=SolidColor(MaterialTheme.colorScheme.primary),modifier=Modifier.fillMaxWidth().heightIn(min=if(captureDock) fieldHeight else 0.dp).focusRequester(focus).onFocusChanged { focused=it.isFocused }.semantics { contentDescription=context.getString(R.string.core_note_text) },visualTransformation=highlight)
+      BasicTextField(value=value,maxLines=maxLines,enabled=ready && !closing && (id=="capture" || !saving),onValueChange={ownerValue(continueList(value,it))},keyboardOptions=KeyboardOptions(capitalization=KeyboardCapitalization.Sentences),textStyle=fieldStyle.noteDirection().copy(color=MaterialTheme.colorScheme.onSurface),cursorBrush=SolidColor(MaterialTheme.colorScheme.primary),modifier=Modifier.fillMaxWidth().heightIn(min=if(captureDock) fieldHeight else 0.dp).focusRequester(focus).onFocusChanged { focused=it.isFocused }.semantics { contentDescription=context.getString(R.string.core_note_text) },visualTransformation=highlight)
      }
      if(compact && showSaveAction && (!focused || value.text.count {it=='\n'}<3)) Button(onClick={saveNow()},enabled=canSave && !startingVoice,modifier=Modifier.heightIn(min=48.dp),shape=androidx.compose.foundation.shape.RoundedCornerShape(10.dp),contentPadding=PaddingValues(horizontal=16.dp,vertical=10.dp),colors=ButtonDefaults.buttonColors(disabledContainerColor=MaterialTheme.colorScheme.primary.copy(alpha=.8f),disabledContentColor=MaterialTheme.colorScheme.onPrimary)) {
       Text(context.getString(if(saving) R.string.sys_saving else R.string.sys_save),style=SpuntoType.readingSmall.copy(fontSize=15.sp))
@@ -592,9 +592,10 @@ import kotlinx.coroutines.flow.flowOf
  val captureWorking=saving || imageBusy || startingVoice || listening || recordingActive(recording.phase)
  val captureNeedsAttention=recordingNeedsPermission || dictation.phase in setOf(DictationPhase.NeedsPermission,DictationPhase.NeedsLanguage) ||
   recording.phase==RecordingPhase.Failed || pendingRecording!=null || recoveries.isNotEmpty()
+ val hasDraft=privateCapture || value.text.isNotBlank() || imageCount>0 || decision!=null || pendingRecording!=null || recoveries.isNotEmpty()
  if(captureDock) SideEffect {
   // IME insets belong to the whole window and can report visible during Activity recreation.
-  onCaptureEngagementChanged(captureBodyFocused || toolTray!=null || photoPickerKeyboard!=null || captureWorking || captureNeedsAttention)
+  onCaptureStateChanged(captureBodyFocused || toolTray!=null || photoPickerKeyboard!=null || captureWorking || captureNeedsAttention,hasDraft)
  }
  val docked=id!="capture" || canSaveEmpty || focused || value.text.isNotEmpty() || imageCount>0 || listening || recordingActive(recording.phase) || pendingRecording!=null || dictation.phase==DictationPhase.NeedsLanguage
  // A label already typed in full offers nothing to complete, so the tools stay.
@@ -741,7 +742,6 @@ import kotlinx.coroutines.flow.flowOf
    }
   }
   if(dockProgress!=null) {
-   val hasDraft=privateCapture || value.text.isNotBlank() || imageCount>0 || decision!=null || pendingRecording!=null || recoveries.isNotEmpty()
    BoxWithConstraints(modifier) {
     val trayHeight=minOf(132.dp,maxHeight*.4f)
     QuickCaptureMorph(captureMinimized,dockProgress,openDockHeight,dockInteractive,hasDraft,onOpenCapture,

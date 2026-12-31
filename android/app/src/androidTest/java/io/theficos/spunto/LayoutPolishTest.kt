@@ -6,6 +6,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
@@ -21,6 +22,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import io.theficos.spunto.core.design.SpuntoTheme
+import io.theficos.spunto.core.design.Markdown
+import io.theficos.spunto.core.design.LocalCompactMarkdown
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -86,6 +89,37 @@ class LayoutPolishTest {
    for((seen,wanted) in listOf(end.red to card.red,end.green to card.green,end.blue to card.blue)) assertEquals(next,wanted,seen,.012f)
   }
  }
+ @Test fun noteAndPreviewAlignEachParagraphByItsOwnContent() {
+  val preview=mutableStateOf(true)
+  val text="123 مرحبا\nHello"
+  compose.setContent {SpuntoTheme("carta","light") {
+   Box(Modifier.width(280.dp)) { Markdown(text,maxLines=if(preview.value) 2 else null) }
+  }}
+  for(compact in listOf(true,false)) {
+   compose.runOnIdle {preview.value=compact}
+   compose.onNodeWithText(text).assertMixedParagraphAlignment()
+  }
+ }
+
+ @Test fun compactCheckStaysInsideItsCircleAtTwoHundredPercent() {
+  var toggled:Int?=null
+  compose.setContent {CompactLargeText {
+   CompositionLocalProvider(LocalCompactMarkdown provides true) {
+    Markdown("- [x] Done",onToggle={toggled=it})
+   }
+  }}
+  val row=compose.onNode(isToggleable()).assertIsOn().assertHeightIsAtLeast(48.dp)
+  val pixels=row.captureToImage().toPixelMap()
+  // Sample both tips and the bend of the tick against the solid fill of the 20 dp circle.
+  fun light(x:Int,y:Int)=with(compose.density) {
+   pixels[x.dp.roundToPx(),pixels.height/2+y.dp.roundToPx()].luminance()
+  }
+  val fill=light(9,-5)
+  for((x,y) in listOf(5 to 0,8 to 3,15 to -3)) assertTrue("Tick at ($x,$y)",light(x,y)>fill+.25f)
+  row.performClick()
+  compose.runOnIdle {assertEquals(0,toggled)}
+ }
+
  @Test fun compactProseUsesTwoLinesWithAnEllipsis() {
   val text=(1..20).joinToString(" ") {"A readable synthetic paragraph"}
   compose.setContent {SpuntoTheme("carta","light") {Box(Modifier.width(240.dp)) {io.theficos.spunto.core.design.Markdown(text,maxLines=2)}}}
@@ -180,4 +214,14 @@ class LayoutPolishTest {
   compose.onNodeWithText("Cancel").assertIsDisplayed().performClick()
   compose.onNodeWithText("Scan pairing QR").assertDoesNotExist()
  }
+}
+
+internal fun SemanticsNodeInteraction.assertMixedParagraphAlignment() {
+ assertWidthIsAtLeast(200.dp)
+ val layouts=mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+ performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) {get ->assertTrue(get(layouts))}
+ val layout=layouts.single()
+ assertEquals(2,layout.lineCount)
+ assertEquals(layout.size.width.toFloat(),layout.getLineRight(0),1f)
+ assertEquals(0f,layout.getLineLeft(1),1f)
 }

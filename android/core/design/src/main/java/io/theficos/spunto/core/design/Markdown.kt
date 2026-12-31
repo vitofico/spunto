@@ -28,6 +28,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.style.ResolvedTextDirection
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,6 +41,9 @@ import io.theficos.spunto.core.model.taskMarkers
 import org.commonmark.node.*
 import org.commonmark.parser.Parser
 import org.commonmark.parser.IncludeSourceSpans
+
+/** Each note paragraph follows its first strong character, falling back to the interface direction. */
+fun TextStyle.noteDirection() = copy(textDirection=TextDirection.Content,textAlign=TextAlign.Start)
 
 val LocalCompactMarkdown=compositionLocalOf {false}
 private val parser=Parser.builder().includeSourceSpans(IncludeSourceSpans.BLOCKS_AND_INLINES).build()
@@ -141,17 +147,23 @@ internal fun sourceOffset(body:String,start:Int,end:Int,rendered:CharSequence,of
  val chips=remember(text) { text.getStringAnnotations(noteChip,0,text.length) }
  val tint=MaterialTheme.colorScheme.primaryContainer;val ink=MaterialTheme.colorScheme.onPrimaryContainer
  // A span background is a hard-edged box that fills the line height, so each line of a note link gets its own rounded tint here.
- val drawn=if(chips.isEmpty()) modifier else modifier.drawBehind { layout?.takeIf { it.layoutInput.text.length==text.length }?.let { shown ->
+ val fullWidth=modifier.fillMaxWidth()
+ val drawn=if(chips.isEmpty()) fullWidth else fullWidth.drawBehind { layout?.takeIf { it.layoutInput.text.length==text.length }?.let { shown ->
   val pad=3.dp.toPx();val inset=2.dp.toPx()
   chips.forEach { chip -> for(line in shown.getLineForOffset(chip.start)..shown.getLineForOffset(chip.end-1)) {
    val from=maxOf(chip.start,shown.getLineStart(line));val end=shown.getLineEnd(line,visibleEnd=true);val to=minOf(chip.end,end)
    if(to<=from) continue
-   val left=shown.getHorizontalPosition(from,true);val right=if(to==end) shown.getLineRight(line) else shown.getHorizontalPosition(to,true)
-   drawRoundRect(tint,Offset(minOf(left,right)-pad,shown.getLineTop(line)+inset),Size(kotlin.math.abs(right-left)+2*pad,shown.getLineBottom(line)-shown.getLineTop(line)-2*inset),CornerRadius(8.dp.toPx()))
+   val startX=shown.getHorizontalPosition(from,true)
+   val endX=when {
+    to!=end -> shown.getHorizontalPosition(to,true)
+    shown.getParagraphDirection(from)==ResolvedTextDirection.Rtl -> shown.getLineLeft(line)
+    else -> shown.getLineRight(line)
+   }
+   drawRoundRect(tint,Offset(minOf(startX,endX)-pad,shown.getLineTop(line)+inset),Size(kotlin.math.abs(endX-startX)+2*pad,shown.getLineBottom(line)-shown.getLineTop(line)-2*inset),CornerRadius(8.dp.toPx()))
   } }
  } }
  val icons=if(chips.isEmpty()) emptyMap() else mapOf(noteChip to InlineTextContent(Placeholder(1.em,1.em,PlaceholderVerticalAlign.TextCenter)) { Icon(painterResource(R.drawable.ic_note_link),contentDescription=null,modifier=Modifier.fillMaxSize(),tint=ink) })
- Text(text,if(tap==null) drawn else drawn.pointerInput(Unit) { awaitEachGesture { val down=awaitFirstDown(requireUnconsumed=false);layout?.let { current?.invoke(it.layoutInput.text,it.getOffsetForPosition(down.position)) } } },style=style,maxLines=maxLines,overflow=TextOverflow.Ellipsis,inlineContent=icons,onTextLayout={ layout=it })
+ Text(text,if(tap==null) drawn else drawn.pointerInput(Unit) { awaitEachGesture { val down=awaitFirstDown(requireUnconsumed=false);layout?.let { current?.invoke(it.layoutInput.text,it.getOffsetForPosition(down.position)) } } },style=style.noteDirection(),maxLines=maxLines,overflow=TextOverflow.Ellipsis,inlineContent=icons,onTextLayout={ layout=it })
 }
 @Composable private fun MarkdownText(text:AnnotatedString,machine:Boolean,color:Color=MaterialTheme.colorScheme.onSurface,modifier:Modifier=Modifier,tap:((CharSequence,Int)->Unit)?=null) {
  TappableText(text,markdownBodyStyle(machine,SpuntoType.reading).copy(color=color),tap,modifier)
@@ -213,7 +225,13 @@ internal fun sourceOffset(body:String,start:Int,end:Int,rendered:CharSequence,of
    val checked=marker.checked
    val title=segment.subSequence(prefix.value.length,segment.length)
    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).toggleable(checked,enabled=onToggle!=null,role=Role.Checkbox) {onToggle?.invoke(marker.line)},horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s12),verticalAlignment=Alignment.CenterVertically) {
-    if(LocalCompactMarkdown.current) Box(Modifier.size(20.dp).border(1.dp,MaterialTheme.colorScheme.onSurfaceVariant,CircleShape).background(if(checked) MaterialTheme.colorScheme.primary else Color.Transparent,CircleShape).clearAndSetSemantics {},contentAlignment=Alignment.Center) {if(checked) Text("✓",color=MaterialTheme.colorScheme.onPrimary,style=MaterialTheme.typography.labelSmall)} else Checkbox(checked=checked,onCheckedChange=null)
+    if(LocalCompactMarkdown.current) {
+     Box(Modifier.size(20.dp).border(1.dp,MaterialTheme.colorScheme.onSurfaceVariant,CircleShape)
+      .background(if(checked) MaterialTheme.colorScheme.primary else Color.Transparent,CircleShape)
+      .clearAndSetSemantics {},contentAlignment=Alignment.Center) {
+      if(checked) Icon(painterResource(R.drawable.ic_task_done),contentDescription=null,modifier=Modifier.size(16.dp),tint=MaterialTheme.colorScheme.onPrimary)
+     }
+    } else Checkbox(checked=checked,onCheckedChange=null)
     MarkdownText(title,machine,if(checked) SpuntoColors.ink3 else MaterialTheme.colorScheme.onSurface,Modifier.weight(1f))
    }
   }

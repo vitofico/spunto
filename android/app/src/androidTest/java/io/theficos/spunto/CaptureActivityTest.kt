@@ -28,6 +28,16 @@ class CaptureActivityTest {
 
     private fun intent(action: String) = Intent(app, CaptureActivity::class.java).setAction(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
+    @Test fun sharedTextFollowsEachParagraphDirection() {
+        runBlocking { LocalFixtureAuthority.require(app.container) }
+        val text = "123 مرحبا\nHello"
+        val share = intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+        ActivityScenario.launch<CaptureActivity>(share).use {
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(text).assertMixedParagraphAlignment()
+        }
+    }
+
     @SdkSuppress(minSdkVersion = 29)
     @Test fun savedSelectionWaitsForTheTimeTheReaderAskedFor() {
         val authority = runBlocking { LocalFixtureAuthority.require(app.container) }

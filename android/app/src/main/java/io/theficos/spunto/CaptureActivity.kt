@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextOverflow
 import io.theficos.spunto.core.design.SpuntoSpacing
+import io.theficos.spunto.core.design.noteDirection
 import io.theficos.spunto.core.design.SpuntoColors
 import io.theficos.spunto.core.design.SpuntoTheme
 import io.theficos.spunto.core.design.SpuntoWordmark
@@ -147,7 +148,7 @@ open class CaptureActivity:LockedActivity() {
       if(shared.isNotEmpty()) Surface(color=MaterialTheme.colorScheme.surfaceVariant,contentColor=MaterialTheme.colorScheme.onSurface,shape=MaterialTheme.shapes.medium) {
        Column(Modifier.fillMaxWidth().padding(SpuntoSpacing.s12),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s4)) {
         val title=intent.getStringExtra(Intent.EXTRA_SUBJECT)?.takeIf {source!=null && it.isNotBlank()}
-        Text(title ?: shared,style=SpuntoType.reading,maxLines=if(title!=null) 2 else 4,overflow=TextOverflow.Ellipsis)
+        Text(title ?: shared,Modifier.fillMaxWidth(),style=SpuntoType.reading.noteDirection(),maxLines=if(title!=null) 2 else 4,overflow=TextOverflow.Ellipsis)
         (source?.let {Uri.parse(it).host} ?: referrer?.host)?.let {Text(it,style=MaterialTheme.typography.labelSmall,color=SpuntoColors.ink3)}
        }
       }

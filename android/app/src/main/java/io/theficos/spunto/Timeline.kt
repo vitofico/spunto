@@ -33,6 +33,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -161,6 +162,7 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
  var overrideMode by rememberSaveable { mutableStateOf(compactCapture) }
  var requestFocus by rememberSaveable { mutableStateOf(false) }
  var engaged by remember { mutableStateOf(false) }
+ var hasDraft by remember { mutableStateOf(false) }
  var dockHeightDp by rememberSaveable { mutableFloatStateOf(0f) }
  val visibleDockHeight = remember { mutableIntStateOf(0) }
  val density=LocalDensity.current
@@ -178,10 +180,14 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
   if(overrideMode!=compactCapture || !browsing && !compactCapture) captureOverride=null
   overrideMode=compactCapture
  }
- val canMinimize=compactCapture || browsing
+ // In compact-height landscape, give the list the empty dock's space until capture is opened.
+ val window=LocalConfiguration.current
+ val shortLandscape=window.screenHeightDp in 1 until 480 && window.screenWidthDp>window.screenHeightDp
+ val canMinimize=compactCapture || browsing || shortLandscape
+ val minimizeIdle=compactCapture || browsing || !hasDraft
  val override=captureOverride.takeIf {overrideMode==compactCapture}
  val minimized=writable && !captureExpanded && canMinimize && override!=true && !focusCapture && !requestFocus &&
-  (!engaged || override==false)
+  (!engaged && minimizeIdle || override==false)
  val dockProgress=if(writable && !captureExpanded) rememberQuickCaptureProgress(minimized) else null
  // After Save the new entry, with its day header, is scrolled into view, with a brief context.getString(R.string.core_saved).
  LaunchedEffect(savedId) {
@@ -233,7 +239,7 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
    onMinimizeCapture=if(canMinimize) {{captureOverride=false}} else null,
    onOpenCapture={captureOverride=true;requestFocus=true},
    captureProgress=dockProgress,openDockHeight=dockHeightDp.dp,onOpenDockHeightChanged={dockHeightDp=it.value},
-   onCaptureEngagementChanged={engaged=it},
+   onCaptureStateChanged={active,draft -> engaged=active;hasDraft=draft},
    modifier=if(captureExpanded) Modifier.fillMaxSize().padding(horizontal=20.dp) else Modifier
     .align(Alignment.BottomEnd).onSizeChanged {visibleDockHeight.intValue=it.height},onSave={model.saveLocal(it)})
   if(!captureExpanded) Box(Modifier.align(Alignment.BottomCenter).offset {
@@ -359,7 +365,7 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
    }
    if(preview.title!=null) {
     Row(verticalAlignment=Alignment.CenterVertically) {
-     Text(preview.title,Modifier.weight(1f),maxLines=3,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=previewType.reading.copy(fontFamily=if(note.machine) uiFont() else readingFont(),
+     Text(preview.title,Modifier.weight(1f),maxLines=3,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=previewType.reading.noteDirection().copy(fontFamily=if(note.machine) uiFont() else readingFont(),
       fontWeight=if(notebook) FontWeight.SemiBold else previewType.reading.fontWeight))
      previewActions()
     }

@@ -69,6 +69,11 @@ class NoteCardPreviewTest {
     compose.onNodeWithText("◯").assertIsDisplayed()
     compose.runOnIdle {assertEquals(previous+1,opens.size);assertEquals(id,opens.last());assertEquals(opens.size,menus)}
    }
+   show("عنوان\n\nEnglish")
+   val titles=mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+   compose.onNodeWithText("عنوان",useUnmergedTree=true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) {it(titles)}
+   assertEquals(titles.single().size.width.toFloat(),titles.single().getLineRight(0),1f)
+
    val long=List(30) {"A complete synthetic thought"}.joinToString(" ")
    show("#work/plans $long")
    once("A complete synthetic thought")

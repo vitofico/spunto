@@ -1,15 +1,10 @@
 import { useEffect, useState } from "react";
+import { browserSpaceScope } from "./browserSpaceScope";
 // A workspace choice survives credential rotation. Never share between accounts.
 export function localPreferenceKey(owner: string, feature: string) {
-  let scope = owner;
-  try {
-    const parsed = JSON.parse(owner);
-    if (Array.isArray(parsed) && parsed.length === 3)
-      scope = JSON.stringify(parsed.slice(0, 2));
-  } catch {
-    /* Single-user owner ID */
-  }
-  return "spunto:" + feature + ":" + encodeURIComponent(scope);
+  return (
+    "spunto:" + feature + ":" + encodeURIComponent(browserSpaceScope(owner))
+  );
 }
 type Pair = [string, string];
 function readPairs(key: string): Pair[] {

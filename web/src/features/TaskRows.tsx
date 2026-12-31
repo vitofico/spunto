@@ -2,7 +2,11 @@ import { useMemo } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { api } from "../lib/api";
-import { invalidateContent, useWorkspaceRole } from "../lib/query";
+import {
+  invalidateContent,
+  invalidateContentSoon,
+  useWorkspaceRole,
+} from "../lib/query";
 import type { Note } from "../lib/types";
 import { t } from "../lib/i18n";
 import { toggleRenderedCheckbox } from "../components/core/NoteCard";
@@ -65,9 +69,10 @@ export default function TaskRows({ notes }: { notes: Note[] }) {
               saved.version,
             )
             .catch(fail)
-            .finally(() => void invalidateContent()),
+            .finally(invalidateContentSoon),
       }),
     onError: fail,
+    // At once: another tick on this note is refused until its new version is here.
     onSettled: () => void invalidateContent(),
   });
   /** Ticked from the click until the refreshed list drops the task. */

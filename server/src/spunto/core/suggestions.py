@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
 from spunto.api.errors import Problem
+from spunto.core.label_queries import candidates
 from spunto.core.note_links import append_link, link_text, proposal_target, visible_link
 from spunto.core.note_links import targets as note_link_targets
 from spunto.core.notes import MAX_BODY, Notes, _body, iso, sequence
@@ -533,20 +534,15 @@ async def suggest_many(
 
 
 async def _rename_cluster(conn, domain, visibility, payload):
-    affected = await conn.execute_fetchall(
-        "SELECT n.*,n.rowid AS fts_id FROM note n WHERE " + visibility  # noqa: S608
-    )
     changed = 0
-    for target in affected:
-        try:
+    try:
+        for target in await candidates(conn, payload["old"], visibility):
             body = rewrite_labels(target["body"], payload["old"], payload["new"])
-        except ValueError:
-            raise Problem(
-                422, "validation_failed", "The rename creates an invalid label."
-            ) from None
-        if body != target["body"]:
-            await domain._update(conn, dict(target), body, "label_rewrite", coalesce=False)
-            changed += 1
+            if body != target["body"]:
+                await domain._update(conn, dict(target), body, "label_rewrite", coalesce=False)
+                changed += 1
+    except ValueError:
+        raise Problem(422, "validation_failed", "The rename creates an invalid label.") from None
     return {"changed": changed}
 
 

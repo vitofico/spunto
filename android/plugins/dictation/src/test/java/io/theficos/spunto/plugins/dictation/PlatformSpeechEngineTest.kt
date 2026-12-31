@@ -25,7 +25,7 @@ class PlatformSpeechEngineTest {
  @Test @Config(sdk=[34]) fun autoUsesSupportedLanguagesWithBalancedSwitching() {
   val intent=PlatformSpeechEngine.recognitionIntent("it-IT",SpeechOptions(auto=true))
   assertEquals(arrayListOf("it-IT","en-US","fr-FR","de-DE","es-ES"),intent.getStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES))
-  assertEquals(ArrayList(speechLanguages),intent.getStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES))
+  assertEquals(ArrayList(spokenLanguageTags),intent.getStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES))
   assertEquals(RecognizerIntent.LANGUAGE_SWITCH_BALANCED,intent.getStringExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH))
  }
  @Test fun recognizerConsentAndLocaleChoicesAreIndependent() {

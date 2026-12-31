@@ -6,11 +6,16 @@ import { api } from "../src/lib/api";
 import { ApiError } from "../src/lib/errors";
 import {
   currentSession,
+  invalidateContent,
+  invalidateContentSoon,
   queryClient,
+  useApiQuery,
   useAuth,
   useLiveChanges,
 } from "../src/lib/query";
 import { useDraftEditor } from "../src/lib/editor";
+import { NoteCard } from "../src/components/core/NoteCard";
+import { ToastProvider } from "../src/components/core/Toast";
 import { draftStorageKey } from "../src/lib/drafts";
 import type { Note, Session } from "../src/lib/types";
 let root: Root;
@@ -47,6 +52,8 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  // A refetch still waiting would never run once the clock is gone.
+  await vi.runOnlyPendingTimersAsync();
   container.remove();
   queryClient.clear();
   vi.restoreAllMocks();
@@ -252,6 +259,7 @@ it("invalidates note content and plugin slots on visible long-poll changes", asy
       </QueryClientProvider>,
     );
   });
+  await act(() => vi.advanceTimersByTimeAsync(100));
   const keys = invalidate.mock.calls.map(([options]) => options?.queryKey?.[0]);
   for (const key of [
     "notes",
@@ -264,6 +272,116 @@ it("invalidates note content and plugin slots on visible long-poll changes", asy
     "plugin-settings",
   ])
     expect(keys).toContain(key);
+});
+
+it("refetches once for the two reports of a save, and at once for who waits", async () => {
+  let stored = 1;
+  const load = vi.fn(async () => {
+    const read = stored;
+    await new Promise((done) => setTimeout(done, 50));
+    return read;
+  });
+  function List() {
+    return useApiQuery(["notes", "refetch"], load).data;
+  }
+  await act(async () => {
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <List />
+      </QueryClientProvider>,
+    );
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  expect(load).toHaveBeenCalledTimes(1);
+  stored = 2;
+  invalidateContentSoon();
+  await act(() => vi.advanceTimersByTimeAsync(60));
+  stored = 3;
+  invalidateContentSoon();
+  await act(() => vi.advanceTimersByTimeAsync(40 + 60));
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(container.textContent).toBe("3");
+  // A report that comes while a refetch is under way still gets its own.
+  invalidateContentSoon();
+  await act(() => vi.advanceTimersByTimeAsync(110));
+  stored = 4;
+  invalidateContentSoon();
+  await act(() => vi.advanceTimersByTimeAsync(160));
+  expect(load).toHaveBeenCalledTimes(4);
+  expect(container.textContent).toBe("4");
+  // An awaited refetch does not wait for the window and takes a waiting report along.
+  stored = 5;
+  invalidateContentSoon();
+  let settled = false;
+  void invalidateContent().then(() => {
+    settled = true;
+    expect(queryClient.getQueryData(["notes", "refetch"])).toBe(5);
+  });
+  await act(() => vi.advanceTimersByTimeAsync(50));
+  expect(settled).toBe(true);
+  await act(() => vi.advanceTimersByTimeAsync(500));
+  expect(load).toHaveBeenCalledTimes(5);
+});
+
+it("unticks a box tapped again before the list shows the first tick", async () => {
+  const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+  let stored = { body: "- [ ] a", version: 1 };
+  const update = vi
+    .spyOn(api, "updateNote")
+    .mockImplementation(async (id, body, version) => {
+      await wait(20);
+      if (version !== stored.version)
+        throw new ApiError(409, "version_conflict", "changed");
+      stored = { body, version: version + 1 };
+      return { ...stored, id } as Note;
+    });
+  const load = async () => {
+    const read = stored;
+    await wait(40);
+    return {
+      ...read,
+      id: "tapped",
+      title: "Tapped",
+      html: `<ul><li><input type="checkbox" data-checkbox-offset="3"${read.body.includes("[x]") ? " checked" : ""}> a</li></ul>`,
+      labels: [],
+      suggestions: [],
+      annotations: [],
+      created_at: "2026-10-01T10:00:00Z",
+    } as unknown as Note;
+  };
+  function List() {
+    const note = useApiQuery(["notes", "tapped"], load).data;
+    return note ? <NoteCard note={note} /> : null;
+  }
+  await act(async () => {
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <List />
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+  });
+  const box = () => container.querySelector<HTMLInputElement>("article input")!;
+  const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  await pass(50);
+  act(() => box().click());
+  await pass(90);
+  expect(stored.body).toBe("- [x] a");
+  act(() => box().click());
+  expect(box().checked).toBe(false);
+  await pass(300);
+  expect(stored).toEqual({ body: "- [ ] a", version: 3 });
+  expect(box().checked).toBe(false);
+  // A change made elsewhere is what the next tick starts from.
+  stored = { body: "- [ ] a\nmore", version: 4 };
+  void invalidateContent();
+  await pass(50);
+  act(() => box().click());
+  await pass(300);
+  expect(stored).toEqual({ body: "- [x] a\nmore", version: 5 });
+  expect(box().checked).toBe(true);
+  expect(update).toHaveBeenCalledTimes(3);
 });
 
 it("retries queued captures restored from storage after idle without an online event", async () => {

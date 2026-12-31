@@ -1,5 +1,6 @@
 """What request handlers share: the running services, the session, the Origin rule."""
 
+import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Annotated
 
@@ -38,6 +39,14 @@ def get_services(request: Request) -> Services:
 ServicesDep = Annotated[Services, Depends(get_services)]
 
 _UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def accepts_gzip(request: Request) -> bool:
+    return any(
+        entry.strip().split(";", 1)[0] == "gzip"
+        and not re.search(r";\s*q=0(?:\.0*)?(?:\s*$|;)", entry)
+        for entry in request.headers.get("accept-encoding", "").lower().split(",")
+    )
 
 
 def is_viewer_reconciliation(request: Request, principal: tokens.Principal) -> bool:

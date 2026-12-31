@@ -189,21 +189,3 @@ fun validSchema(value:JsonElement?):Boolean {
   }) { Text(saveLabel ?: stringResource(R.string.plugin_ui_save_settings)) }
  }
 }
-data class ViewNote(val id:String,val body:String,val createdAt:Long,val pinned:Boolean=false,val archived:Boolean=false,val trashed:Boolean=false,val source:String="owner",val latestAgent:Boolean=false,val sourceRef:String="",val members:Set<String> = emptySet(),val labels:Set<String> = emptySet(),val origin:String="owner")
-fun matchesView(note:ViewNote,filter:JsonObject,now:Long):Boolean = runCatching {
- if(note.trashed) return false
- val accepted=setOf("labels","no_labels","open_tasks","pinned","archived","source","member","not_member","created_within_days","days")
- if(filter.keys.any { it !in accepted }) return false
- filter.all { (key,value) -> when(key) {
-  "labels" -> (value as? JsonArray)?.all { target -> val path=io.theficos.spunto.core.model.labelKey(target.jsonPrimitive.content);note.labels.any { it==path || it.startsWith("$path/") } } ?: false
-  "no_labels" -> note.labels.isEmpty()==value.jsonPrimitive.boolean
-  "open_tasks" -> io.theficos.spunto.core.design.hasOpenTasks(note.body)==value.jsonPrimitive.boolean
-  "pinned" -> note.pinned==value.jsonPrimitive.boolean
-  "archived" -> note.archived==value.jsonPrimitive.boolean
-  "source" -> when(val source=value.jsonPrimitive.content) { "owner" -> note.origin=="owner";"agent" -> note.source=="agent" || note.latestAgent; else -> if(source.startsWith("plugin:")) note.sourceRef==source.substringAfter(':') else note.source==source }
-  "member" -> value.jsonPrimitive.content in note.members
-  "not_member" -> value.jsonPrimitive.content !in note.members
-  "days","created_within_days" -> { val days=value.jsonPrimitive.long;days in 1L..36500L && note.createdAt>=java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneOffset.UTC).toLocalDate().atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()-(days-1)*86400000 }
-  else -> false
- } }
-}.getOrDefault(false)

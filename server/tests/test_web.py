@@ -2,8 +2,10 @@
 
 import json
 import re
+import sys
 from urllib.parse import quote
 
+import pydantic_core
 import pytest
 from conftest import PUBLIC_URL
 
@@ -77,6 +79,57 @@ async def test_spa_theme_assets_and_api_boundaries(server, tmp_path):
     assert (
         await server.client.put("/api/v1/settings", json={"theme": "invented"}, headers=ORIGIN)
     ).status_code == 422
+
+
+async def test_built_text_files_are_compressed_once_and_ranges_stay_plain(
+    server, tmp_path, monkeypatch
+):
+    from spunto.api import web
+
+    root = tmp_path / "web"
+    (root / "assets").mkdir(parents=True)
+    (root / "fonts").mkdir()
+    script = root / "assets" / "app-12345678.js"
+    script.write_text("export const caffè = 1;\n" * 200)
+    (root / "assets" / "tiny-12345678.js").write_text("export{}")
+    (root / "fonts" / "inter-roman.cb91e4a081bc.woff2").write_bytes(b"font" * 1000)
+    server.services.settings.web_dir = root
+    compressed = []
+    original = web.gzip.compress
+    monkeypatch.setattr(
+        web.gzip, "compress", lambda data, **kw: compressed.append(1) or original(data, **kw)
+    )
+
+    async def get(path, encoding="identity", **headers):
+        return await server.client.get(path, headers={"Accept-Encoding": encoding, **headers})
+
+    path = "/assets/app-12345678.js"
+    plain = await get(path)
+    assert "content-encoding" not in plain.headers and plain.content == script.read_bytes()
+    packed = await get(path, "br, gzip;q=0.5")
+    assert packed.headers["content-encoding"] == "gzip" and packed.content == plain.content
+    assert int(packed.headers["content-length"]) < len(plain.content) / 5
+    for name in ("cache-control", "content-type", "last-modified", "vary"):
+        assert packed.headers[name] == plain.headers[name]
+    assert plain.headers["vary"] == "Accept-Encoding"
+    assert packed.headers["etag"] != plain.headers["etag"]
+    assert "content-encoding" not in (await get(path, "gzip;q=0")).headers
+    head = await server.client.head(path, headers={"Accept-Encoding": "gzip"})
+    assert head.headers["content-length"] == packed.headers["content-length"]
+    for tag, status in ((plain.headers["etag"], 206), (packed.headers["etag"], 200)):
+        part = await get(path, "gzip", Range="bytes=0-5", **{"If-Range": tag})
+        assert part.status_code == status and "content-encoding" not in part.headers
+        assert part.content == plain.content[: 6 if status == 206 else None]
+    assert len(compressed) == 1
+    script.write_text("export const replaced = true;\n" * 200)
+    assert (await get(path, "gzip")).content == script.read_bytes()
+    assert len(compressed) == 2
+    # Fonts are packed already, small files gain nothing, and answers may hold secrets.
+    for other in ("/fonts/inter-roman.cb91e4a081bc.woff2", "/assets/tiny-12345678.js", "/"):
+        assert "content-encoding" not in (await get(other, "gzip")).headers
+    await setup(server)
+    await note(server, "word " * 1000)
+    assert "content-encoding" not in (await get("/api/v1/notes", "gzip")).headers
 
 
 async def test_session_identity_survives_rotation_and_is_owner_only(server):
@@ -279,6 +332,81 @@ async def test_checkbox_offsets_are_utf16_and_code_is_protected(prefix):
     assert html.count('checked=""') == 2 and "- [ ] code" in html
     raw = render_markdown('<input type="checkbox" data-checkbox-offset="0" onclick="steal()">')
     assert "<input" not in raw
+
+
+async def test_unchanged_notes_are_rendered_once_across_list_refreshes(server, monkeypatch):
+    from spunto.core import render
+
+    await setup(server)
+    await note(server, "Unchanged #sample\n- [ ] Task")
+    edited = await note(server, "Before")
+    parsed = []
+    original = render._MARKDOWN.parse
+    monkeypatch.setattr(
+        render._MARKDOWN, "parse", lambda body, env: parsed.append(body) or original(body, env)
+    )
+    render._CACHE.clear()
+
+    async def bodies():
+        page = (await server.client.get("/api/v1/notes", params={"render": "html"})).json()
+        return {item["id"]: item["html"] for item in page["notes"]}
+
+    first = await bodies()
+    assert await bodies() == first and len(parsed) == 2
+    changed = await server.client.patch(
+        f"/api/v1/notes/{edited['id']}",
+        json={"body": "After"},
+        headers={**ORIGIN, "If-Match": '"1"'},
+    )
+    assert changed.status_code == 200, changed.text
+    second = await bodies()
+    assert second[edited["id"]] == "<p>After</p>\n" and parsed[2:] == ["After"]
+    assert len(render._CACHE) == 3
+
+
+def test_the_rendered_note_limit_holds_after_accented_notes_are_sent():
+    from spunto.core import render
+
+    cache = render._RenderCache(limit=100_000, entry_limit=50_000)
+    for number in range(200):
+        body, html = f"{number} è " + "a" * 2_000, f"<p>{number} è " + "a" * 2_000 + "</p>"
+        cache.put(body, html)
+        # Python attaches a UTF-8 copy to a string the first time it is sent.
+        pydantic_core.to_json([body, html])
+    held = sum(sys.getsizeof(b) + sys.getsizeof(h) for b, (h, _) in cache._entries.items())
+    assert held <= cache.size <= cache.limit
+
+
+def test_rendered_notes_are_kept_within_a_fixed_amount_of_memory(monkeypatch):
+    from spunto.core import render
+
+    cache = render._RenderCache(limit=2_000_000, entry_limit=256 * 1024)
+    monkeypatch.setattr(render, "_CACHE", cache)
+    # Labels multiply the length as HTML; the emoji makes each character take four bytes.
+    bodies = [f"\U0001f388 {n} " + "#ab " * 200 for n in range(60)]
+    html = [render_markdown(body) for body in bodies]
+    assert 0 < cache.size <= cache.limit and 0 < len(cache) < len(bodies)
+    kept = list(cache._entries.items())
+    assert cache.size == sum(render._held(body, html) for body, (html, _) in kept)
+    assert [body for body, _ in kept] == bodies[-len(kept) :]
+    # The result is the same whether it was kept or not, and reading an entry keeps it longer.
+    assert [render_markdown(body) for body in bodies] == html == [*map(render._render, bodies)]
+    oldest = next(iter(cache._entries))
+    render_markdown(oldest)
+    render_markdown("Another " + "#ab " * 2_000)
+    assert cache.get(oldest) is not None
+    held = len(cache)
+    render_markdown("\U0001f388" + "#ab " * 5_000)
+    assert len(cache) == held and cache.size <= cache.limit
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["![a\n[x] b](/a/x.png)", '[a](https://example.org "t\n[x] b")'],
+)
+async def test_task_text_in_image_descriptions_and_link_titles_stays_as_typed(body):
+    html = render_markdown(body)
+    assert "\n[x] b" in html and "\ue000" not in html
 
 
 async def test_labels_link_inline_without_touching_code_escapes_images_or_existing_links():

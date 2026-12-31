@@ -1,5 +1,5 @@
 import { labelKey } from "../lib/text";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { failure } from "../components/core/NoteCard";
@@ -56,14 +56,21 @@ export default function LabelDialog({
   const children = (labels.data?.labels ?? []).some((item) =>
     labelKey(item.path).startsWith(labelKey(label) + "/"),
   );
+  // Counting reads every note with the label, so it waits for a pause in typing.
+  const [counted, setCounted] = useState(path);
+  useEffect(() => {
+    const timer = setTimeout(() => setCounted(path), 250);
+    return () => clearTimeout(timer);
+  }, [path]);
   const impact = useQuery({
     queryKey: ["label-impact", label, path],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.request<LabelImpact>("/api/v1/labels/impact", {
         method: "POST",
         body: { old: label, new: path },
+        signal,
       }),
-    enabled: !problem,
+    enabled: !problem && counted === path,
     retry: false,
   });
   const count = impact.data?.notes;

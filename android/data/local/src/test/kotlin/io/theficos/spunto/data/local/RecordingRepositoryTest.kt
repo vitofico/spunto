@@ -67,8 +67,6 @@ class RecordingRepositoryTest {
  @Test fun discardFencesLateFinalizeAndNeverDeletesRetainedAudio()=runBlocking {
   enabled();val row=recordings.begin();File(row.localPath).writeBytes(syntheticOgg());recordings.discard(row.id)
   assertFalse(File(row.localPath).exists());assertTrue(runCatching {recordings.complete(row.id)}.isFailure);assertEquals("discarded",notes.dao.recording(row.id)!!.state)
-  File(row.finalPath).writeBytes(syntheticOgg());val owner=notes.create("Owner note for discarded-file safety")
-  assertTrue(runCatching {notes.queueAttachment(owner,row.finalPath,"audio/ogg","recording")}.isFailure);assertFalse(notes.dao.get(owner)!!.body.contains("[recording:"))
   val retained=ready();recordings.retain(retained.id,"Keep recording")
   assertTrue(runCatching {recordings.discard(retained.id)}.isFailure);assertTrue(File(retained.finalPath).exists());assertNotNull(notes.dao.attachment(retained.id))
  }

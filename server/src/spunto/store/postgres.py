@@ -456,18 +456,17 @@ class PostgresStore(PostCommitEvents):
                     await connection.execute(
                         "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
                     )
-                await connection.execute("SET LOCAL search_path = pg_catalog, spunto")
+                # One round trip. The advisory lock preserves the short-writer/idempotency
+                # contract per workspace, across replicas; later statements see what the
+                # previous holder committed because writers read at READ COMMITTED.
                 await connection.execute(
-                    "SELECT set_config('spunto.workspace_id',%s,true),"
+                    "SELECT set_config('search_path','pg_catalog, spunto',true),"
+                    "set_config('spunto.workspace_id',%s,true),"
                     "set_config('spunto.user_id',%s,true),"
-                    "set_config('spunto.role',%s,true)",
-                    self._context,
+                    "set_config('spunto.role',%s,true)"
+                    + ("" if readonly else ",pg_advisory_xact_lock(hashtextextended(%s,0))"),
+                    self._context if readonly else (*self._context, self._context[0]),
                 )
-                # Preserve the short-writer/idempotency contract per workspace, across replicas.
-                if not readonly:
-                    await connection.execute(
-                        "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (self._context[0],)
-                    )
                 yield Connection(connection)
 
     @asynccontextmanager

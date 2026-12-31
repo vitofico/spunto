@@ -672,6 +672,42 @@ async def test_gardener_validation_retry_spells_schema_and_can_abstain(wave, inv
     )
 
 
+async def test_accepted_rename_reads_only_notes_with_the_label(wave, monkeypatch):
+    from spunto.core import suggestions
+
+    host, _, notes = wave
+    kept = [await notes.create(f"synthetic unrelated {index} #workshop") for index in range(5)]
+    used = [
+        await notes.create("exact #Work"),
+        await notes.create("nested #work/deep and #work"),
+        await notes.create("archived #work/deep"),
+    ]
+    await notes.flags(used[2]["id"], {"archived": True})
+    # A script token without private access must neither rename nor count this one.
+    private = await notes.create("hidden #work", private=True)
+    rewritten = []
+    original = suggestions.rewrite_labels
+    monkeypatch.setattr(
+        suggestions,
+        "rewrite_labels",
+        lambda body, old, new: rewritten.append(body) or original(body, old, new),
+    )
+    limited = Notes(host.store, Principal("limited", "session", "Limited", "full"))
+    visibility, _ = limited._visibility()
+    async with host.store.write() as conn:
+        result = await suggestions._rename_cluster(
+            conn, limited, visibility, {"old": "work", "new": "job"}
+        )
+    assert result == {"changed": 3} and len(rewritten) == 3
+    assert [(await notes.get(n["id"]))["labels"] for n in used] == [
+        ["job"],
+        ["job", "job/deep"],
+        ["job/deep"],
+    ]
+    for note in (*kept, private):
+        assert (await notes.get(note["id"]))["body"] == note["body"]
+
+
 async def test_cluster_accept_ordinary_edits_and_history_scope(wave):
     host, _, notes = wave
     a = await notes.create("synthetic one")

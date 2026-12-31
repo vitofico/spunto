@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -113,6 +114,30 @@ it("offers a retry when the affected notes can't be counted, and no rename witho
   type("other");
   await screen.findByText("Renames #old in 2 notes.");
   expect(submit().disabled).toBe(false);
+});
+
+it("counts the affected notes once typing pauses, with the final name", async () => {
+  const request = vi.spyOn(api, "request").mockResolvedValue({ notes: 2 });
+  const { type, submit } = renaming();
+  vi.useFakeTimers();
+  try {
+    for (let length = 1; length <= 10; length++) {
+      type("freshlabel".slice(0, length));
+      await act(() => vi.advanceTimersByTimeAsync(100));
+      expect(submit().disabled).toBe(true);
+    }
+    expect(request).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(250));
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(submit().disabled).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(request).toHaveBeenCalledExactlyOnceWith("/api/v1/labels/impact", {
+    method: "POST",
+    body: { old: "old", new: "freshlabel" },
+    signal: expect.any(AbortSignal),
+  });
 });
 
 it("clears a failed rename once another name is typed, and reports a failed undo", async () => {

@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
+  memo,
   type ReactNode,
   type ComponentProps,
 } from "react";
@@ -118,6 +119,19 @@ export function highlightedParts(body: string) {
   prose(body.slice(end));
   return parts;
 }
+/** Moving the caret or a save changes the editor's state, not the text drawn here. */
+const Highlight = memo(function Highlight({ body }: { body: string }) {
+  return (
+    <pre className="highlight" aria-hidden="true">
+      {highlightedParts(body).map((p) => (
+        <span key={p.index} className={p.kind}>
+          {p.text}
+        </span>
+      ))}
+      {"\n"}
+    </pre>
+  );
+});
 /** Enter inside a list: the next item, or the end of the list when the item is empty. */
 export function continueList(body: string, caret: number) {
   const start = body.lastIndexOf("\n", caret - 1) + 1;
@@ -672,14 +686,7 @@ export function Editor({
       }
     >
       <div className="editor-wrap">
-        <pre className="highlight" aria-hidden="true">
-          {highlightedParts(body).map((p) => (
-            <span key={p.index} className={p.kind}>
-              {p.text}
-            </span>
-          ))}
-          {"\n"}
-        </pre>
+        <Highlight body={body} />
         <textarea
           ref={input}
           // Fetch the slash menu before "/" can be typed, so its keys work at once.

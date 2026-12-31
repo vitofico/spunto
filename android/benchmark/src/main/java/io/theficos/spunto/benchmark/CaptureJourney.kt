@@ -15,6 +15,9 @@ import org.junit.rules.ExternalResource
 const val PACKAGE = "io.theficos.spunto"
 private const val EDITOR = "android.widget.EditText"
 private const val IDLE_TIMEOUT_MS = 500L
+private val GUIDE get() = By.pkg(PACKAGE).descStartsWith("Getting started, step")
+/** Unlike the field's hint, this chip stays while a query is typed. */
+private val SEARCH_SCREEN get() = By.text("Include archived")
 /** Focused editor/cursor events must not turn every node read into a ten-second idle wait. */
 class BoundedUiAutomatorRule : ExternalResource() {
  private var previousIdleTimeout = 10_000L
@@ -50,13 +53,13 @@ fun prepareReturningUserGuide() {
    ?: device.findObject(By.pkg(PACKAGE).clazz(EDITOR).hasDescendant(By.desc("Note text")))
   if(editor?.isEnabled==true) true
   else {
-   if(!skipped && device.hasObject(By.pkg(PACKAGE).text("Getting started")) && device.hasObject(By.pkg(PACKAGE).desc("Guide progress"))) {
+   if(!skipped && device.hasObject(GUIDE)) {
     device.findObject(By.pkg(PACKAGE).text("Skip"))?.takeIf {it.isEnabled}?.let {it.click();skipped=true}
    }
    false
   }
  }
- assertTrue("Guide remained after returning-user preparation",!device.hasObject(By.pkg(PACKAGE).desc("Guide progress")))
+ assertTrue("Guide remained after returning-user preparation",!device.hasObject(GUIDE))
  // Backgrounding completes the ordinary activity stop/pending-preference path.
  // No private storage, runtime test flag or guide action enters the measured journey.
  assertTrue("Returning-user setup could not press Home",device.pressHome())
@@ -66,7 +69,40 @@ fun prepareReturningUserGuide() {
 fun MacrobenchmarkScope.awaitComposer() {
  awaitCondition("Native composer did not become ready") { composer()?.isEnabled==true }
 }
-fun MacrobenchmarkScope.saveSyntheticNote() {
+/** Opens Search and types [query]; the note holding it is among the results. */
+private fun MacrobenchmarkScope.searchNote(query:String):UiObject2 {
+ val search=device.wait(Until.findObject(By.desc("Search")),5000)
+ assertNotNull("Search is absent",search)
+ search!!.click()
+ assertTrue("Search screen did not open",device.wait(Until.hasObject(SEARCH_SCREEN),5000)==true)
+ assertTrue("Composer did not leave the screen",device.wait(Until.gone(By.desc("Note text")),5000)==true)
+ val field=device.wait(Until.findObject(By.clazz(EDITOR).enabled(true)),5000)
+ assertNotNull("Search input is absent",field)
+ field!!.text=query
+ val result=device.wait(Until.findObject(By.textContains("capture $query")),10_000)
+ assertNotNull("Acknowledged capture was not found by local search",result)
+ return result!!
+}
+private fun MacrobenchmarkScope.scrollDownAndUp() {
+ val x=device.displayWidth/2;val low=device.displayHeight*2/3;val high=device.displayHeight/3
+ repeat(2) {device.swipe(x,low,x,high,12);device.waitForIdle(IDLE_TIMEOUT_MS)}
+ repeat(2) {device.swipe(x,high,x,low,12);device.waitForIdle(IDLE_TIMEOUT_MS)}
+}
+/** Scrolls the timeline, then finds the note that [saveSyntheticNote] saved, opens it, scrolls it and comes back. */
+fun MacrobenchmarkScope.readSyntheticNote(unique:String) {
+ awaitComposer()
+ scrollDownAndUp()
+ searchNote(unique).click()
+ assertTrue("The note did not open",device.wait(Until.gone(SEARCH_SCREEN),5000)==true)
+ device.waitForIdle(IDLE_TIMEOUT_MS)
+ scrollDownAndUp()
+ device.pressBack()
+ assertTrue("The results did not come back",device.wait(Until.hasObject(SEARCH_SCREEN),5000)==true)
+ device.wait(Until.findObject(By.desc("Back")),5000)!!.click()
+ awaitComposer()
+}
+/** Returns the number that only this note contains. */
+fun MacrobenchmarkScope.saveSyntheticNote():String {
  awaitComposer()
  val original=requireNotNull(composer()).text.orEmpty()
  val unique=System.nanoTime().toString()
@@ -81,19 +117,12 @@ fun MacrobenchmarkScope.saveSyntheticNote() {
   // Composer clears only after the local transaction succeeds. Pin order and viewport are irrelevant.
   awaitCondition("Local save was not acknowledged") { composer()?.let { it.isEnabled && it.text.isNullOrEmpty() }==true }
   // Validation is outside the spunto.local-save trace metric; no note flags or fixture data are changed.
-  val search=device.wait(Until.findObject(By.text("Search")),5000)
-  assertNotNull("Search is absent",search)
-  search!!.click();searching=true
-  assertTrue("Search screen did not open",device.wait(Until.hasObject(By.text("Search notes")),5000)==true)
-  assertTrue("Composer did not leave the screen",device.wait(Until.gone(By.desc("Note text")),5000)==true)
-  val query=device.wait(Until.findObject(By.clazz(EDITOR).enabled(true)),5000)
-  assertNotNull("Search input is absent",query)
-  query!!.text=unique
-  val result=By.desc(java.util.regex.Pattern.compile("Note,.*"+java.util.regex.Pattern.quote(text)+".*",java.util.regex.Pattern.DOTALL))
-  assertNotNull("Acknowledged capture was not found by local search",device.wait(Until.findObject(result),10_000))
+  searching=true
+  searchNote(unique)
+  return unique
  } finally {
   if(searching) {
-   val back=device.wait(Until.findObject(By.text("Back")),5000)
+   val back=device.wait(Until.findObject(By.desc("Back")),5000)
    assertNotNull("Cannot return to the timeline",back)
    back!!.click()
   }

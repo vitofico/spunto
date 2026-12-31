@@ -231,6 +231,21 @@ class LocalLibraryArchiveTest {
    assertTrue(destination.notes.dao.all().isEmpty())
   }
  }
+ @Test fun mediaChangedAfterStagingIsRefusedAndLeavesNothingBehind()=runBlocking {
+  val source=library("source");val destination=library("destination")
+  val note=source.notes.create("Synthetic photo")
+  source.notes.queueImage(note,File(source.images,"synthetic.png").apply {writeBytes(byteArrayOf(1,2,3,4))}.absolutePath,"image/png")
+  val exported=bytes(source)
+  destination.archive.stage(exported.inputStream(),root).use {staged ->
+   val file=staged.files.values.single();file.writeBytes(byteArrayOf(1,2,3,5))
+   assertTrue(runCatching {destination.archive.restore(staged)}.isFailure)
+   assertTrue(destination.notes.dao.all().isEmpty());assertTrue(destination.images.listFiles().orEmpty().isEmpty())
+   file.writeBytes(byteArrayOf(1,2,3,4));destination.archive.restore(staged)
+  }
+  val restored=destination.notes.dao.attachments(destination.notes.dao.all().single().id).first().single()
+  assertEquals(java.security.MessageDigest.getInstance("SHA-256").digest(File(restored.localPath).readBytes()).joinToString("") {"%02x".format(it)},restored.sha256)
+  assertEquals(4L,restored.byteSize)
+ }
  @Test fun restoringMoreThanOneThousandFreshNotesWritesEachOutboxRowOnlyOnce()=runBlocking {
   for(count in listOf(550,1101)) {
    val queries=java.util.concurrent.CopyOnWriteArrayList<String>()
@@ -242,7 +257,7 @@ class LocalLibraryArchiveTest {
    val output=buildJsonObject {put("id","synthetic-output");put("kind","annotation");put("noteId",originals.first().id);put("payload",payload)}
    val tables=listOf("drafts","revisions","attachments","recording_drafts","draft_images").associateWith {emptyList<JsonObject>()} + ("plugin_output" to listOf(output))
    val folder=File(root,"stage-$count").apply {mkdirs()}
-   StagedLocalLibrary(folder,notes,tables,emptyMap()).use {staged ->
+   StagedLocalLibrary(folder,notes,tables,emptyMap(),emptyMap()).use {staged ->
     queries.clear()
     destination.archive.restore(staged)
    }

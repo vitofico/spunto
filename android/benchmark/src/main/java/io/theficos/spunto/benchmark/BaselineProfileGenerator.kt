@@ -12,6 +12,7 @@ class BaselineProfileGenerator {
  @get:Rule val perTestTimeout=Timeout(20,java.util.concurrent.TimeUnit.MINUTES)
  @Test fun startup() = collectJourney("startup",includeInStartupProfile=true) { pressHome();startActivityAndWait();awaitComposer() }
  @Test fun capture() = collectJourney("capture") { pressHome();startActivityAndWait();saveSyntheticNote() }
+ @Test fun reading() = collectJourney("reading") { pressHome();startActivityAndWait();readSyntheticNote(saveSyntheticNote()) }
  private fun collectJourney(phase:String,includeInStartupProfile:Boolean=false,journey:MacrobenchmarkScope.()->Unit) {
   prepareReturningUserGuide()
   val started=SystemClock.elapsedRealtime()

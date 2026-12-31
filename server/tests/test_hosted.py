@@ -1517,6 +1517,8 @@ async def test_export_is_scoped_and_does_not_use_legacy_sqlite(hosted):
     assert zipfile.ZipFile(io.BytesIO(account.content)).namelist()
     for answer in (exported, account):
         assert int(answer.headers["content-length"]) == len(answer.content)
+    with zipfile.ZipFile(io.BytesIO(account.content)) as archive:
+        assert {item.compress_type for item in archive.infolist()} == {zipfile.ZIP_STORED}
     with zipfile.ZipFile(io.BytesIO(exported.content)) as archive:
         text = "\n".join(archive.read(name).decode() for name in archive.namelist())
     assert "Bob export sentinel" in text and "Alice export sentinel" not in text
@@ -2008,6 +2010,92 @@ async def test_metadata_advertises_effective_account_upload_limit(hosted, maximu
     response = await client.get("/api/v1/meta", headers=headers(alice))
     assert response.status_code == 200
     assert response.json()["max_upload_bytes"] == min(maximum, settings.max_upload_bytes)
+
+
+async def test_account_limits_are_stored_only_when_they_change(hosted, monkeypatch):
+    from spunto import account_policy
+
+    client, manager, users, _ = hosted
+    alice = users[0]
+    user_id = alice["account"]["id"]
+    limits = {"file_bytes": 10}
+
+    class Limits:
+        async def resources(self, account_id):
+            return limits
+
+    policy = manager.account_policy = account_policy.AccountPolicy(manager.accounts, Limits())
+    manager.store.account_policy = policy
+    original, sent, fail = manager.accounts.one, [], False
+
+    async def one(statement, *args):
+        if "spunto_account_policy" in statement or "SELECT created_by" in statement:
+            sent.append(statement)
+            if fail:
+                raise RuntimeError("synthetic outage")
+        return await original(statement, *args)
+
+    monkeypatch.setattr(manager.accounts, "one", one)
+    clock = 1000.0
+    monkeypatch.setattr(account_policy.time, "monotonic", lambda: clock)
+
+    async def stored():
+        return (
+            await original(
+                "SELECT limits FROM public.spunto_account_policy WHERE user_id=%s", (user_id,)
+            )
+        )["limits"]
+
+    space = alice["workspace"]["id"]
+    await asyncio.gather(*(policy.workspace(space) for _ in range(5)))
+    for index in range(10):
+        made = await client.post(
+            "/api/v1/notes", headers=headers(alice), json={"body": f"Note {index}"}
+        )
+        assert made.status_code == 201, made.text
+    assert sum("INSERT" in statement for statement in sent) == 1
+    # A failed write is not remembered, and a changed allowance precedes the next note.
+    limits, fail = {"file_bytes": 20}, True
+    with pytest.raises(RuntimeError):
+        await policy.workspace(space)
+    assert await stored() == {"file_bytes": 10}
+    fail = False
+    await client.post("/api/v1/notes", headers=headers(alice), json={"body": "After"})
+    assert await stored() == {"file_bytes": 20}
+    # Another process may have stored something else meanwhile.
+    sent.clear()
+    clock += account_policy.REWRITE_S
+    assert await policy.workspace(space) == {"file_bytes": 20} and len(sent) == 1
+
+
+async def test_reads_do_not_wait_for_a_writer_and_ended_sessions_are_refused(hosted):
+    import psycopg
+
+    client, manager, users, settings = hosted
+    alice = users[0]
+    space = alice["workspace"]["id"]
+    assert (await client.get("/api/v1/notes", headers=headers(alice))).status_code == 200
+    session = "FROM spunto.credential WHERE kind='session' AND workspace_id=%s"
+    credential = "SELECT count(*),max(expires_at) " + session
+    async with await psycopg.AsyncConnection.connect(
+        os.environ["SPUNTO_TEST_POSTGRES_ADMIN_URL"], autocommit=True
+    ) as admin:
+        count, expires = await (await admin.execute(credential, (space,))).fetchone()
+        assert count == 1 and expires
+        async with admin.transaction():
+            await admin.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (space,))
+            async with asyncio.timeout(5):
+                listed = await client.get("/api/v1/notes", headers=headers(alice))
+        assert listed.status_code == 200
+        for change in ("expires_at=1", f"expires_at={expires},revoked_at=1"):
+            await admin.execute(
+                f"UPDATE spunto.credential SET {change} WHERE kind='session' AND workspace_id=%s",  # noqa: S608
+                (space,),
+            )
+            for _ in range(2):
+                refused = await client.get("/api/v1/notes", headers=headers(alice))
+                assert refused.status_code == 401
+        assert (await (await admin.execute(credential, (space,))).fetchone())[0] == 1
 
 
 async def test_share_and_inbox_pages_honor_expiry(hosted):

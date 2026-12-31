@@ -21,6 +21,7 @@ import { noteLinkIds } from "../../lib/text";
 import {
   api,
   invalidateContent,
+  invalidateContentSoon,
   safeError,
   useManifest,
   useWorkspaceRole,
@@ -344,24 +345,29 @@ function neighbour(article: HTMLElement | null) {
 }
 const tickQueues = new Map<
   string,
-  { body: string; version: number; tail: Promise<void> }
+  { body: string; version: number; saving: boolean; tail: Promise<void> }
 >();
-/** Ticks on one note go out one at a time, each on the text the server last returned, so quick taps never race. */
+/**
+ * Ticks on one note go out one at a time, each on the text the server last returned, so quick taps never race.
+ * That text is kept until the refetched note is here: a tap before then would start from the earlier one.
+ */
 export function queueTick(
   note: Pick<Note, "id" | "body" | "version">,
   offset: number,
 ) {
   let queue = tickQueues.get(note.id);
-  if (!queue)
+  if (!queue || (!queue.saving && note.version > queue.version))
     tickQueues.set(
       note.id,
       (queue = {
         body: note.body,
         version: note.version,
+        saving: true,
         tail: Promise.resolve(),
       }),
     );
   const q = queue;
+  q.saving = true;
   const run = q.tail.then(async () => {
     const saved = await api.updateNote(
       note.id,
@@ -375,8 +381,11 @@ export function queueTick(
   q.tail = tail;
   return run.finally(() => {
     if (q.tail !== tail) return;
-    tickQueues.delete(note.id);
-    void invalidateContent();
+    q.saving = false;
+    void invalidateContentSoon().finally(() => {
+      if (q.tail === tail && tickQueues.get(note.id) === q)
+        tickQueues.delete(note.id);
+    });
   });
 }
 export const NoteCard = memo(function NoteCard({
@@ -402,7 +411,7 @@ export const NoteCard = memo(function NoteCard({
   const queued = note.id.startsWith("queued:");
   const name = note.title || t("vocabulary.untitled_note");
   useEffect(() => {
-    if (!tickQueues.has(note.id)) setTicked(undefined);
+    if (!tickQueues.get(note.id)?.saving) setTicked(undefined);
   }, [note.id, note.version]);
   const leave = async (change: "archived" | "trashed", value: boolean) => {
     const next = neighbour(article.current);

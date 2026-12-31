@@ -220,6 +220,13 @@ it("saves a selection locally, inserts today's date and undoes without model cal
   expect(localPreferenceKey('["alex","alpha","1"]', "templates")).not.toBe(
     localPreferenceKey('["alex","beta","1"]', "templates"),
   );
+  // These names are on people's devices already.
+  expect(localPreferenceKey('["alex","alpha","1"]', "templates")).toBe(
+    "spunto:templates:%5B%22alex%22%2C%22alpha%22%5D",
+  );
+  expect(localPreferenceKey("solo-owner", "review")).toBe(
+    "spunto:review:solo-owner",
+  );
 });
 it("reports unavailable matching only on affected answers and waits for manual retry", () => {
   const retry = vi.fn();

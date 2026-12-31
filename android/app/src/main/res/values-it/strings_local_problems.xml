@@ -6,7 +6,6 @@
     <string name="local_problem_original_unavailable">La nota originale non è più su questo telefono.</string>
     <string name="local_problem_note_too_large">La nota è troppo grande.</string>
     <string name="local_problem_image_too_large">Scegli un’immagine di massimo %1$s MB.</string>
-    <string name="local_problem_recording_journal_required">Salva la registrazione dalla bozza originale prima di riutilizzarne l’audio.</string>
     <string name="local_problem_recording_path_invalid">Il percorso non appartiene all’archivio delle registrazioni di questo telefono.</string>
     <string name="local_problem_voice_memos_disabled">Attiva i memo vocali prima di registrare.</string>
     <string name="local_problem_recording_unavailable">La registrazione non è disponibile.</string>

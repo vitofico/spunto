@@ -236,9 +236,14 @@ async def test_pull_pages_disabled_plugin_rows_private_notes_gzip_and_tombstones
             "'pending',NULL,?,?,NULL,NULL)",
             (str(uuid.uuid7()), first["id"], '{"text":"Proposed"}', await sequence(conn), now_ms()),
         )
+    plain = await server.client.get(
+        "/api/v1/sync/pull?limit=2", headers={**headers, "Accept-Encoding": "identity"}
+    )
     response = await server.client.get("/api/v1/sync/pull?limit=2", headers=headers)
     assert response.headers["content-encoding"] == "gzip"
     page = response.json()
+    assert "content-encoding" not in plain.headers and plain.content == response.content
+    assert plain.content == json.dumps(page, ensure_ascii=False, separators=(",", ":")).encode()
     assert len(page["items"]) == 2 and page["has_more"]
     following = (
         await server.client.get(

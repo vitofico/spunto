@@ -454,11 +454,14 @@ class Notes:
         if self.principal.owner and body != row["body"]:
             row["machine"] = 0
         row.update(changes or {})
+        if body != previous_body:
+            row.update(
+                body=body,
+                title=title_of(body),
+                body_hash=hashlib.sha256(body.encode()).hexdigest(),
+                open_tasks=_tasks(body),
+            )
         row.update(
-            body=body,
-            title=title_of(body),
-            body_hash=hashlib.sha256(body.encode()).hexdigest(),
-            open_tasks=_tasks(body),
             version=row["version"] + 1,
             change_seq=await sequence(conn),
             updated_at=now_ms(),
@@ -482,7 +485,9 @@ class Notes:
             or previous_trash is not None
         ):
             self.store.emit("note.embed", row["id"], row["version"])
-        await self._index(conn, row)
+        # Labels, search text and attachment links all derive from the body.
+        if body != previous_body:
+            await self._index(conn, row)
 
         from spunto.core import agent_review
 

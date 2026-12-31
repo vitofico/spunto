@@ -1,11 +1,12 @@
 import { t, useLanguage } from "../lib/i18n";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { useLocation, useSearch as useLocationSearch } from "wouter";
 import { useManifest, useOwner, useSearch, useSettled } from "../lib";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
 import { SearchResultBody } from "../features/SearchResultBody";
 import { Loading } from "../components/core/PageState";
 import { NoteCard } from "../components/core/NoteCard";
+import type { Note } from "../lib/types";
 import { SavedSearches } from "../features/SavedSearches";
 import { Icon } from "../components/core/Icon";
 
@@ -23,6 +24,33 @@ function dateRange(start: number | "month", end: number) {
   return { from: start === "month" ? to.slice(0, 8) + "01" : day(start), to };
 }
 
+/** Every key typed renders the page; a hit changes only with its note or the search. */
+const SearchHitCard = memo(function SearchHitCard({
+  note,
+  submitted,
+}: {
+  note: Note;
+  submitted: string;
+}) {
+  const words = terms(submitted);
+  return (
+    <NoteCard
+      note={note}
+      searchPreview={{
+        title: highlight(note.title, words),
+        render: (body, onCheckbox) => (
+          <SearchResultBody
+            note={note}
+            words={words}
+            body={body}
+            onCheckbox={onCheckbox}
+          />
+        ),
+        meaning: note.match === "meaning",
+      }}
+    />
+  );
+});
 export default function SearchPage() {
   useLanguage();
   const [, navigate] = useLocation();
@@ -130,7 +158,6 @@ export default function SearchPage() {
   // Offline the next search waits for the connection, and old results would pass for its answer.
   const loading = searching && shown.fetchStatus !== "paused";
   const all = useSettled(hits, loading);
-  const words = terms(submitted);
   const resultCount = useSettled(
     {
       key: searchKey,
@@ -418,22 +445,7 @@ export default function SearchPage() {
         onPointerDownCapture={holdKeyword}
       >
         {all.map((note) => (
-          <NoteCard
-            key={note.id}
-            note={note}
-            searchPreview={{
-              title: highlight(note.title, words),
-              render: (body, onCheckbox) => (
-                <SearchResultBody
-                  note={note}
-                  words={words}
-                  body={body}
-                  onCheckbox={onCheckbox}
-                />
-              ),
-              meaning: note.match === "meaning",
-            }}
-          />
+          <SearchHitCard key={note.id} note={note} submitted={submitted} />
         ))}
       </div>
       {shown.hasNextPage && (

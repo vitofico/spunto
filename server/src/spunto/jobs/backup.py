@@ -1,6 +1,5 @@
 """Snapshots on demand and every day, retention, and restore (02 §10.6)."""
 
-import asyncio
 import hashlib
 import logging
 import os
@@ -9,9 +8,8 @@ import secrets
 import shutil
 import sqlite3
 from contextlib import closing
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 from spunto.config import Settings
 from spunto.errors import OperatorError
@@ -101,26 +99,6 @@ def prune(directory: Path, keep_daily: int, keep_weekly: int, now: datetime) -> 
     for when, path in _snapshots(directory / PRE_MIGRATION):
         if when < now - PRE_MIGRATION_KEEP:
             _remove(path)
-
-
-async def run_daily(settings: Settings) -> None:
-    """Take the daily snapshot at SPUNTO_BACKUP_TIME in TZ, until cancelled."""
-    while True:
-        await asyncio.sleep(seconds_until(settings.backup_time, settings.zone, datetime.now(UTC)))
-        try:
-            snapshot = await asyncio.to_thread(backup_now, settings)
-        except Exception:
-            log.exception("The daily snapshot failed")
-        else:
-            log.info("Daily snapshot written to %s", snapshot)
-
-
-def seconds_until(at: time, zone: ZoneInfo, now: datetime) -> float:
-    local = now.astimezone(zone)
-    target = datetime.combine(local.date(), at, zone)
-    if target <= local:
-        target = datetime.combine(local.date() + timedelta(days=1), at, zone)
-    return (target - now).total_seconds()
 
 
 def _inspect(settings, snapshot, *, media=False):

@@ -212,6 +212,35 @@ function RevisionText({ body }: { body: string }) {
     </details>
   );
 }
+/** Comparing long versions takes time: older ones wait until they are nearly on screen. */
+function LazyDiff({
+  eager,
+  before,
+  after,
+}: {
+  eager: boolean;
+  before: string;
+  after: string;
+}) {
+  const [near, setNear] = useState(eager);
+  const place = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (near) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setNear(true);
+      },
+      { rootMargin: "600px" },
+    );
+    observer.observe(place.current!);
+    return () => observer.disconnect();
+  }, [near]);
+  return near ? (
+    <NoteDiff before={before} after={after} />
+  ) : (
+    <div ref={place} className={styles.pendingDiff} />
+  );
+}
 function History({
   note,
   revisions,
@@ -261,7 +290,8 @@ function History({
               )}
           </div>
           <RevisionText body={revision.body} />
-          <NoteDiff
+          <LazyDiff
+            eager={index < 3}
             before={revisions[index + 1]?.body ?? ""}
             after={revision.body}
           />
@@ -701,7 +731,10 @@ function NoteEditor({ note }: { note: NoteDetail }) {
           onSave={() => {
             if (!draft.dirty) return setEditing(false);
             void draft.save().then((saved) => {
-              if (saved) setEditing(false);
+              if (!saved) return;
+              // At once: the reader shows the earlier text until the note is read again.
+              void invalidateContent();
+              setEditing(false);
             });
           }}
           upload={draft.uploadAttachment}

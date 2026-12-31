@@ -1,15 +1,17 @@
 """Read-only SPA hosting with safe theme attributes before the first paint."""
 
 import asyncio
+import gzip
 import json
 import re
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote
 
 from fastapi import APIRouter, Request
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
 
-from spunto.api.deps import ServicesDep
+from spunto.api.deps import ServicesDep, accepts_gzip
 from spunto.api.errors import Problem
 from spunto.host.themes import DEFAULT_THEME, canonical_theme_id, theme_ids
 
@@ -28,6 +30,32 @@ SUFFIXES = {
     ".txt",
     ".json",
 }
+# Fonts and photographs are already compressed.
+COMPRESSIBLE = {".js", ".css", ".svg", ".txt", ".json"}
+
+
+@lru_cache(maxsize=256)
+def _gzipped(target: Path, modified: int, size: int) -> bytes:
+    """Compress a built file once; a replaced file has another time or size."""
+    return gzip.compress(target.read_bytes(), mtime=0)
+
+
+def _asset(target: Path, headers: dict, *, compress: bool) -> Response:
+    stat = target.stat()
+    plain = FileResponse(target, headers=headers, stat_result=stat)
+    if not compress or stat.st_size < 1024:
+        return plain
+    # The two encodings are different bytes, so they need different strong validators.
+    return Response(
+        _gzipped(target, stat.st_mtime_ns, stat.st_size),
+        media_type=plain.media_type,
+        headers={
+            **headers,
+            "Content-Encoding": "gzip",
+            "ETag": plain.headers["etag"][:-1] + '-gzip"',
+            "Last-Modified": plain.headers["last-modified"],
+        },
+    )
 
 
 async def attributes(services, request):
@@ -109,14 +137,17 @@ async def spa(path: str, request: Request, services: ServicesDep):
             raise Problem(404, "not_found", "That file is unavailable.")
         # Vite puts its hashed output in assets/; the fonts carry a digest in their name.
         hashed = path.startswith("assets/") or re.search(r"\.[0-9a-f]{12}\.\w+$", path)
-        return FileResponse(
-            target,
-            headers={
-                "Cache-Control": "public, max-age=31536000, immutable"
-                if hashed
-                else "public, max-age=3600"
-            },
-        )
+        headers = {
+            "Cache-Control": "public, max-age=31536000, immutable"
+            if hashed
+            else "public, max-age=3600"
+        }
+        if target.suffix not in COMPRESSIBLE:
+            return FileResponse(target, headers=headers)
+        headers["Vary"] = "Accept-Encoding"
+        # Byte ranges address the plain file.
+        compress = accepts_gzip(request) and "range" not in request.headers
+        return await asyncio.to_thread(_asset, target, headers, compress=compress)
     if Path(path).suffix or path.startswith(("assets/", "fonts/")):
         raise Problem(404, "not_found", "That file is unavailable.")
     index = root / "index.html"

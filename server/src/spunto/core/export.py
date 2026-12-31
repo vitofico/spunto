@@ -146,6 +146,16 @@ def clear_exports(data_dir: Path, *, older_than_s: float = 0) -> None:
                 log.warning("code=export_cleanup_failed")
 
 
+def _compression(mime: str) -> int:
+    """Photos, recordings and archives do not shrink; uncompressed WAV does."""
+    packed = mime.startswith(("image/", "audio/", "video/")) and "wav" not in mime
+    return (
+        zipfile.ZIP_STORED
+        if packed or mime in {"application/zip", "application/pdf"}
+        else zipfile.ZIP_DEFLATED
+    )
+
+
 def build_zip(
     settings: Settings,
     principal: Principal,
@@ -241,7 +251,7 @@ def build_zip(
                     suffix = suffix if re.fullmatch(r"\.[a-z0-9]{1,10}", suffix) else ""
                     member = f"attachments/{digest}{suffix}"
                     if member not in copied:
-                        archive.write(original, member)
+                        archive.write(original, member, _compression(attachment["mime"]))
                         copied.add(member)
                     replacements[f"/a/{attachment['id']}"] = os.path.relpath(
                         member, Path(filename).parent

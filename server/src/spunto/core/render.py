@@ -3,7 +3,10 @@
 import re
 import uuid
 from bisect import bisect_right
+from collections import OrderedDict
 from html import escape
+from sys import getsizeof
+from threading import Lock
 from urllib.parse import quote
 
 import nh3
@@ -110,7 +113,11 @@ def _taskify(tokens, env, body):
             if offset < 0:
                 continue
             source = line_offsets[line_no] + offset + within
-            env["spunto_tasks"][index] = {"offset": utf16[source], "checked": match[1] != " "}
+            env["spunto_tasks"][index] = {
+                "offset": utf16[source],
+                "checked": match[1] != " ",
+                "source": match[0].strip(),
+            }
             edits.append((at - 1, at + 2, nonce + "t" + str(index) + "\ue001"))
             index += 1
         if edits:
@@ -167,10 +174,76 @@ def _cleaner() -> nh3.Cleaner:
 _CLEANER = _cleaner()
 
 
+def _held(body: str, html: str) -> int:
+    # Sending text that is not plain ASCII leaves a UTF-8 copy attached to it, so count that now.
+    copies = sum(len(text.encode()) for text in (body, html) if not text.isascii())
+    return getsizeof(body) + getsizeof(html) + copies + 200  # And the entry around the strings.
+
+
+class _RenderCache:
+    """The HTML of the bodies used last, within a fixed amount of memory for all accounts.
+
+    HTML can be many times longer than its note, and one emoji makes Python store four bytes for
+    every character, so a number of notes says little about the memory they take.
+    """
+
+    def __init__(self, limit: int, entry_limit: int):
+        self.limit, self.entry_limit, self.size = limit, entry_limit, 0
+        self._entries: OrderedDict[str, tuple[str, int]] = OrderedDict()
+        self._lock = Lock()
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    def get(self, body: str) -> str | None:
+        with self._lock:
+            if (entry := self._entries.get(body)) is None:
+                return None
+            self._entries.move_to_end(body)
+            return entry[0]
+
+    def put(self, body: str, html: str) -> None:
+        size = _held(body, html)
+        if size > self.entry_limit:
+            return
+        with self._lock:
+            if body in self._entries:
+                return
+            self._entries[body] = html, size
+            self.size += size
+            while self.size > self.limit:
+                self.size -= self._entries.popitem(last=False)[1][1]
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+            self.size = 0
+
+
+_CACHE = _RenderCache(limit=32 * 1024 * 1024, entry_limit=256 * 1024)
+
+
 def render_markdown(body: str) -> str:
+    """The result depends only on the body, so callers add anything about the reader later."""
+    # List refreshes render mostly unchanged notes.
+    if (html := _CACHE.get(body)) is None:
+        html = _render(body)
+        _CACHE.put(body, html)
+    return html
+
+
+def _render(body: str) -> str:
     env = {}
     tokens = _MARKDOWN.parse(body, env)
     # The source pass also resolves labels and note links, so skip it only when none can occur.
     if "#" in body or "note" in body or has_task_marker(body):
         _taskify(tokens, env, body)
-    return _CLEANER.clean(_MARKDOWN.renderer.render(tokens, _MARKDOWN.options, env))
+    html = _MARKDOWN.renderer.render(tokens, _MARKDOWN.options, env)
+    if (nonce := env.get("spunto_nonce")) and nonce in html:
+        # Image descriptions and link titles cannot hold a checkbox: show what was typed.
+        html = re.sub(
+            re.escape(nonce) + r"t(\d+)\uE001",
+            lambda match: env["spunto_tasks"][int(match[1])]["source"],
+            html,
+        )
+    return _CLEANER.clean(html)

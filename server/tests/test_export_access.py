@@ -592,6 +592,30 @@ async def test_ways_in_leave_out_idle_browsers_and_expired_tokens(owner):
         assert not {idle["id"], expired["id"]} & ids
 
 
+async def test_export_stores_photos_as_they_are_and_deflates_text(owner):
+    photo = b"\xff\xd8\xff" + b"synthetic photo" * 100
+    links = []
+    for name, data, mime in (
+        ("photo.jpg", photo, "image/jpeg"),
+        ("sound.wav", b"RIFF" + bytes(2000), "audio/wav"),
+        ("table.csv", b"a,b\n" * 500, "text/csv"),
+    ):
+        uploaded = await owner.client.post(
+            "/api/v1/attachments", files={"file": (name, data, mime)}, headers=ORIGIN
+        )
+        assert uploaded.status_code == 200, uploaded.text
+        links.append(uploaded.json()["snippet"])
+    await save(owner, "\n".join(links))
+    exported = await owner.client.get("/api/v1/export")
+    with zipfile.ZipFile(io.BytesIO(exported.content)) as archive:
+        assert archive.testzip() is None
+        kinds = {info.filename.rsplit(".", 1)[1]: info.compress_type for info in archive.infolist()}
+        [member] = [name for name in archive.namelist() if name.endswith(".jpg")]
+        assert archive.read(member) == photo
+    assert kinds.pop("jpg") == zipfile.ZIP_STORED
+    assert {"md", "wav", "csv"} <= set(kinds) and set(kinds.values()) == {zipfile.ZIP_DEFLATED}
+
+
 async def test_export_leaves_no_archive_behind_and_states_its_length(owner, tmp_path, monkeypatch):
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     await save(owner, "Exported sentinel")

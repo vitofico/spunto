@@ -175,7 +175,9 @@ _CLEANER = _cleaner()
 
 
 def _held(body: str, html: str) -> int:
-    return getsizeof(body) + getsizeof(html) + 200  # The entry around two short strings counts too.
+    # Sending text that is not plain ASCII leaves a UTF-8 copy attached to it, so count that now.
+    copies = sum(len(text.encode()) for text in (body, html) if not text.isascii())
+    return getsizeof(body) + getsizeof(html) + copies + 200  # And the entry around the strings.
 
 
 class _RenderCache:
@@ -187,7 +189,7 @@ class _RenderCache:
 
     def __init__(self, limit: int, entry_limit: int):
         self.limit, self.entry_limit, self.size = limit, entry_limit, 0
-        self._entries: OrderedDict[str, str] = OrderedDict()
+        self._entries: OrderedDict[str, tuple[str, int]] = OrderedDict()
         self._lock = Lock()
 
     def __len__(self) -> int:
@@ -195,9 +197,10 @@ class _RenderCache:
 
     def get(self, body: str) -> str | None:
         with self._lock:
-            if (html := self._entries.get(body)) is not None:
-                self._entries.move_to_end(body)
-            return html
+            if (entry := self._entries.get(body)) is None:
+                return None
+            self._entries.move_to_end(body)
+            return entry[0]
 
     def put(self, body: str, html: str) -> None:
         size = _held(body, html)
@@ -206,10 +209,10 @@ class _RenderCache:
         with self._lock:
             if body in self._entries:
                 return
-            self._entries[body] = html
+            self._entries[body] = html, size
             self.size += size
             while self.size > self.limit:
-                self.size -= _held(*self._entries.popitem(last=False))
+                self.size -= self._entries.popitem(last=False)[1][1]
 
     def clear(self) -> None:
         with self._lock:

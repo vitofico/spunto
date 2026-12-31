@@ -2,8 +2,10 @@
 
 import json
 import re
+import sys
 from urllib.parse import quote
 
+import pydantic_core
 import pytest
 from conftest import PUBLIC_URL
 
@@ -362,6 +364,19 @@ async def test_unchanged_notes_are_rendered_once_across_list_refreshes(server, m
     assert len(render._CACHE) == 3
 
 
+def test_the_rendered_note_limit_holds_after_accented_notes_are_sent():
+    from spunto.core import render
+
+    cache = render._RenderCache(limit=100_000, entry_limit=50_000)
+    for number in range(200):
+        body, html = f"{number} è " + "a" * 2_000, f"<p>{number} è " + "a" * 2_000 + "</p>"
+        cache.put(body, html)
+        # Python attaches a UTF-8 copy to a string the first time it is sent.
+        pydantic_core.to_json([body, html])
+    held = sum(sys.getsizeof(b) + sys.getsizeof(h) for b, (h, _) in cache._entries.items())
+    assert held <= cache.size <= cache.limit
+
+
 def test_rendered_notes_are_kept_within_a_fixed_amount_of_memory(monkeypatch):
     from spunto.core import render
 
@@ -372,7 +387,7 @@ def test_rendered_notes_are_kept_within_a_fixed_amount_of_memory(monkeypatch):
     html = [render_markdown(body) for body in bodies]
     assert 0 < cache.size <= cache.limit and 0 < len(cache) < len(bodies)
     kept = list(cache._entries.items())
-    assert cache.size == sum(render._held(*item) for item in kept)
+    assert cache.size == sum(render._held(body, html) for body, (html, _) in kept)
     assert [body for body, _ in kept] == bodies[-len(kept) :]
     # The result is the same whether it was kept or not, and reading an entry keeps it longer.
     assert [render_markdown(body) for body in bodies] == html == [*map(render._render, bodies)]

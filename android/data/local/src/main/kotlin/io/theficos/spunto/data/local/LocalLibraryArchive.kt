@@ -19,6 +19,7 @@ import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.FileOutputStream
+import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.ZipEntry
@@ -119,7 +120,7 @@ class LocalLibraryArchive(private val notes:NotesRepository,private val imageDir
      copied+=count;total+=count;requireLocal(copied<=FILE_LIMIT && total<=TOTAL_LIMIT,LocalOperationProblem.LibraryTooLarge)
      digest.update(buffer,0,count);zip.write(buffer,0,count)
     }}
-    require(copied==expected.first && digest.digest().joinToString("") {"%02x".format(it)}==expected.second) {"media_changed_during_export"}
+    require(copied==expected.first && digest.hex()==expected.second) {"media_changed_during_export"}
     zip.closeEntry()
    }
   }
@@ -131,20 +132,20 @@ class LocalLibraryArchive(private val notes:NotesRepository,private val imageDir
   val folder=File(temporaryDirectory,"library-${UUID.randomUUID()}").apply {check(mkdirs())}
   try {
    var manifest:JsonObject?=null
-   val unpacked=mutableMapOf<String,File>();var total=0L
+   val unpacked=mutableMapOf<String,File>();val digests=mutableMapOf<String,String>();var total=0L
    ZipInputStream(input).use {zip ->
     while(true) {
      currentCoroutineContext().ensureActive()
      val entry=zip.nextEntry ?: break
      require(!entry.isDirectory && (entry.name=="library.json" || entry.name.matches(Regex("files/[0-9]{1,6}")))) {"invalid_archive_entry"}
      require(unpacked.size<FILE_COUNT_LIMIT+1 && entry.name !in unpacked) {"duplicate_archive_entry"}
-     val file=File(folder,"entry-${unpacked.size}");var size=0L
+     val file=File(folder,"entry-${unpacked.size}");val digest=MessageDigest.getInstance("SHA-256");var size=0L
      val maximum=if(entry.name=="library.json") MANIFEST_LIMIT.toLong() else FILE_LIMIT
      file.outputStream().use {output ->
       val buffer=ByteArray(32768)
-      while(true) {currentCoroutineContext().ensureActive();val count=zip.read(buffer);if(count<0) break;size+=count;total+=count;require(size<=maximum && total<=TOTAL_LIMIT);output.write(buffer,0,count)}
+      while(true) {currentCoroutineContext().ensureActive();val count=zip.read(buffer);if(count<0) break;size+=count;total+=count;require(size<=maximum && total<=TOTAL_LIMIT);digest.update(buffer,0,count);output.write(buffer,0,count)}
      }
-     unpacked[entry.name]=file
+     unpacked[entry.name]=file;digests[entry.name]=digest.hex()
      if(entry.name=="library.json") manifest=Json.parseToJsonElement(file.readText()).jsonObject
      zip.closeEntry()
     }
@@ -160,7 +161,7 @@ class LocalLibraryArchive(private val notes:NotesRepository,private val imageDir
    val files=data["files"]!!.jsonArray.map {it.jsonObject}
    require(files.map {it.text("name")}.toSet()==unpacked.keys-"library.json")
    require(files.map {it.text("name")}.distinct().size==files.size)
-   for(file in files) {val bytes=unpacked.getValue(file.text("name"));require(bytes.length() in 1..FILE_LIMIT && file.number("size")==bytes.length() && file.text("sha256")==fileSha256(bytes)) {"media_checksum_mismatch"}}
+   for(file in files) {val bytes=unpacked.getValue(file.text("name"));require(bytes.length() in 1..FILE_LIMIT && file.number("size")==bytes.length() && file.text("sha256")==digests.getValue(file.text("name"))) {"media_checksum_mismatch"}}
    verifyRetainedMedia(tableRows,files.associate {it.text("name") to (it.number("size") to it.text("sha256"))})
    val noteIds=noteRows.map {it.id}.toSet()
    for((table,records) in tableRows) {
@@ -171,7 +172,7 @@ class LocalLibraryArchive(private val notes:NotesRepository,private val imageDir
     if(table=="attachments") require(records.all {it.text("kind") in setOf("image","recording")})
    }
    for(records in tableRows.values) for(row in records) for(column in pathColumns) row[column]?.jsonPrimitive?.contentOrNull?.takeIf {it.isNotBlank()}?.let {require(it in unpacked && it!="library.json")}
-   StagedLocalLibrary(folder,noteRows,tableRows,unpacked-"library.json")
+   StagedLocalLibrary(folder,noteRows,tableRows,unpacked-"library.json",digests)
   } catch(error:Throwable) {folder.deleteRecursively();throw error}
  }
 
@@ -212,7 +213,12 @@ class LocalLibraryArchive(private val notes:NotesRepository,private val imageDir
   for(row in attachmentRows) target(row.text("localPath"),if(row.text("kind")=="recording") recordingDirectory else imageDirectory,if(row.text("kind")=="recording") ".ogg" else ".image")
   for(row in staged.tables.getValue("draft_images")) target(row.text("localPath"),draftImageDirectory,if(row.text("localPath").endsWith(".inline.image")) ".inline.image" else ".image")
   try {
-   for((key,file) in targets) {val source=staged.files.getValue(key);require(fileSha256(source)==staged.digest(key));require(!file.exists());written+=file;FileOutputStream(file).use {output ->source.inputStream().use {it.copyTo(output)};output.fd.sync()}}
+   for((key,file) in targets) {
+    require(!file.exists());written+=file
+    val copied=MessageDigest.getInstance("SHA-256")
+    FileOutputStream(file).use {output ->DigestInputStream(staged.files.getValue(key).inputStream(),copied).use {it.copyTo(output)};output.fd.sync()}
+    require(copied.hex()==staged.digests.getValue(key)) {"media_changed_after_staging"}
+   }
    targets.values.mapNotNull {it.parentFile}.distinct().forEach(::syncRecordingDirectory)
    val queuedAt=System.currentTimeMillis()
    notes.db.withTransaction {
@@ -229,7 +235,7 @@ class LocalLibraryArchive(private val notes:NotesRepository,private val imageDir
     for(row in staged.tables.getValue("revisions")) dao.putRevision(RevisionEntity(noteId=noteId(row.text("noteId")),body=text(row.text("body"),row.text("noteId")),at=row.number("at"),version=0,historySource="local",changeKind=row.text("changeKind").ifBlank {"edit"}))
     for(row in attachmentRows) {
      val id=assetId(row.text("id"));val kind=row.text("kind")
-     dao.putAttachment(AttachmentEntity(id,noteId(row.text("noteId")),targets.getValue(row.text("localPath")).absolutePath,row.text("mime"),kind=kind,durationMs=row.number("durationMs"),byteSize=targets.getValue(row.text("localPath")).length(),sha256=fileSha256(targets.getValue(row.text("localPath"))),marker="[$kind:$id]",status=if(kind=="recording") "paused" else "queued",language=row.spokenLanguage()))
+     dao.putAttachment(AttachmentEntity(id,noteId(row.text("noteId")),targets.getValue(row.text("localPath")).absolutePath,row.text("mime"),kind=kind,durationMs=row.number("durationMs"),byteSize=targets.getValue(row.text("localPath")).length(),sha256=staged.digests.getValue(row.text("localPath")),marker="[$kind:$id]",status=if(kind=="recording") "paused" else "queued",language=row.spokenLanguage()))
     }
     for(row in staged.tables.getValue("draft_images")) dao.putDraftImage(DraftImageEntity(assetId(row.text("id")),draftId(row.text("draftId")),targets.getValue(row.text("localPath")).absolutePath,row.text("mime"),row.number("position").toInt()))
     for(row in recordingRows) dao.putRecording(RecordingDraftEntity(assetId(row.text("id")),draftId(row.text("draftId")),row.optional("noteId")?.let(::noteId),targets.getValue(row.text("localPath")).absolutePath,targets.getValue(row.text("finalPath")).absolutePath,"",row.text("state"),row.number("createdAt"),row.number("durationMs"),row.number("byteSize"),row.text("sha256"),row.number("maximumBytes"),row.number("capturedText")==1L,baseBodyHash=null,baseVersion=null,language=row.spokenLanguage()))
@@ -264,12 +270,10 @@ class LocalLibraryArchive(private val notes:NotesRepository,private val imageDir
  }
 }
 
-class StagedLocalLibrary internal constructor(private val folder:File,internal val notes:List<Note>,internal val tables:Map<String,List<JsonObject>>,internal val files:Map<String,File>):Closeable {
- private val digests=files.mapValues {fileSha256(it.value)}
+class StagedLocalLibrary internal constructor(private val folder:File,internal val notes:List<Note>,internal val tables:Map<String,List<JsonObject>>,internal val files:Map<String,File>,internal val digests:Map<String,String>):Closeable {
  val noteCount get()=notes.size
  val draftCount get()=tables.getValue("drafts").size
  val mediaCount get()=files.size
- internal fun digest(key:String)=digests.getValue(key)
  override fun close() {folder.deleteRecursively()}
 }
 private fun JsonObject.text(name:String)=this[name]?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -358,5 +362,6 @@ private fun verifyRetainedMedia(tables:Map<String,List<JsonObject>>,metadata:Map
 private fun fileSha256(file:File):String {
  val hash=MessageDigest.getInstance("SHA-256")
  file.inputStream().use {input ->val bytes=ByteArray(32768);while(true) {val count=input.read(bytes);if(count<0) break;hash.update(bytes,0,count)}}
- return hash.digest().joinToString("") {"%02x".format(it)}
+ return hash.hex()
 }
+private fun MessageDigest.hex()=digest().joinToString("") {"%02x".format(it)}

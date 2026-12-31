@@ -62,6 +62,44 @@ class SyncWorkerTest {
         Unit
     }
 
+    @Test fun signingOutEndsTheRegularSyncAndSigningInStartsItAgain() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        if (!WorkManager.isInitialized()) WorkManager.initialize(context, Configuration.Builder().build())
+        val manager = WorkManager.getInstance(context)
+        val cipher = CountingCipher()
+        val auth = AuthStore(context, cipher)
+        val scheduler = SyncScheduler(context, auth)
+        suspend fun states(name: String) = manager.getWorkInfosForUniqueWorkFlow(name).first().map { it.state }.toSet()
+        suspend fun settled(name: String, state: WorkInfo.State) =
+            withTimeout(30_000) { manager.getWorkInfosForUniqueWorkFlow(name).first { works -> works.isNotEmpty() && works.all { it.state == state } } }
+
+        auth.save(syntheticAccount)
+        scheduler.periodic()
+        scheduler.schedule()
+        settled("sync-periodic", WorkInfo.State.ENQUEUED)
+        settled("sync-debounce", WorkInfo.State.ENQUEUED)
+        // A key that cannot be read for a moment is not a sign-out.
+        auth.save(syntheticAccount.copy(token = "token-two"))
+        cipher.broken = true
+        scheduler.periodic()
+        assertEquals(setOf(WorkInfo.State.ENQUEUED), states("sync-periodic"))
+        cipher.broken = false
+
+        auth.clear()
+        scheduler.periodic()
+        settled("sync-periodic", WorkInfo.State.CANCELLED)
+        settled("sync-debounce", WorkInfo.State.CANCELLED)
+        assertTrue(states("sync-now").none { it == WorkInfo.State.ENQUEUED || it == WorkInfo.State.RUNNING })
+
+        auth.save(syntheticAccount)
+        scheduler.periodic()
+        settled("sync-periodic", WorkInfo.State.ENQUEUED)
+        auth.clear()
+        scheduler.periodic()
+        settled("sync-periodic", WorkInfo.State.CANCELLED)
+        Unit
+    }
+
     @Test @Config(qualifiers = "it") fun notificationSpeaksThePhonesLanguageWithTheAppsOwnIcon() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val notification = syncNotification(context)

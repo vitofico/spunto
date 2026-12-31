@@ -32,6 +32,12 @@ private fun replaceLeadingTitle(body:String,title:String):String {
  return body.replaceRange(first.inputIndex,last.inputIndex+last.length,indent+"# "+title)
 }
 
+/** Whether a queued change writes the text of the notes it touches; one that cannot be read counts as if it did. */
+private fun writesBody(row:OutboxEntity)=runCatching {
+ val op=Json.decodeFromString<OutboxOperation>(row.payload)
+ op.type in setOf("note.create","note.update","note.restore") || op.type=="suggestion.decide" && op.decision=="accept"
+}.getOrDefault(true)
+
 /** A live editor owns ordered draft writes; retired editors cannot overwrite a restored note. */
 class EditorLease internal constructor(noteId:String?,draftId:String) {
  /** A conflict moves a live editor onto its copy, so later typing never lands on the original again. */
@@ -165,9 +171,9 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", internal 
  val notes = dao.notes().map { rows -> rows.map { it.note() } }
  val pendingCount = dao.pendingCount()
  /** Notes with a change the server refused, and its reason: kept here, out of the waiting count, until the owner settles them. */
- val queuedSuggestionUndos = dao.observeOutbox().map { rows ->
-  rows.filter { it.error==null }.mapNotNull { row ->
-   Json.decodeFromString<OutboxOperation>(row.payload).takeIf { it.type=="suggestion.decide" && it.decision=="undo" }?.noteId
+ val queuedSuggestionUndos = dao.queuedDecisions().map { rows ->
+  rows.mapNotNull { row ->
+   Json.decodeFromString<OutboxOperation>(row.payload).takeIf { it.decision=="undo" }?.noteId
   }.toSet()
  }
  val refused = dao.refusedOutbox().map { rows -> rows.filter { it.noteId!=null }.associate { it.noteId!! to it.error!! } }
@@ -222,12 +228,9 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", internal 
   if(original!=null && original.body==copy.body && dao.tombstone(original.id)==null) save(replaced,original.id)
  }
  /** Canonical server rows own coalescing; pending local snapshots stay available offline. */
- fun history(id:String) = combine(dao.history(id),dao.serverHistory(id),dao.historyCache(id),dao.observe(id),dao.observeOutbox()) { local,server,cache,note,outbox ->
+ fun history(id:String) = combine(dao.history(id),dao.serverHistory(id),dao.historyCache(id),dao.observe(id),dao.observeOutboxAffecting(id)) { local,server,cache,note,outbox ->
   if(note==null) emptyList() else {
-   val pendingBody=outbox.any { row -> runCatching {
-    val op=Json.decodeFromString<OutboxOperation>(row.payload)
-    (op.noteId==id || id in op.affectedNoteIds) && (op.type in setOf("note.create","note.update","note.restore") || op.type=="suggestion.decide" && op.decision=="accept")
-   }.getOrDefault(true) }
+   val pendingBody=outbox.any(::writesBody)
    val canonical=server.map { row -> RevisionEntity(id="server/"+row.epoch+"/"+row.version,noteId=id,body=row.body,at=row.changedAt,version=row.version,historySource="server",lastEditAt=row.changedAt,changedBy=row.changedBy,changeKind=row.changeKind) }
    val retained=if(cache!=null && cache.maxVersion>=note.serverRev && !pendingBody) local.filter { row -> row.historySource=="legacy" || (row.version==0 || row.historySource=="local" && row.changeKind=="restore") && canonical.none { it.body==row.body } } else local
    (canonical+retained).distinctBy { it.version to it.body }.sortedWith(compareByDescending<RevisionEntity> { it.at }.thenByDescending { it.version })
@@ -453,10 +456,7 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", internal 
     val action=data["action"]?.jsonPrimitive?.content
     fun version(value:JsonElement?)=(value as? JsonPrimitive)?.takeUnless {it.isString}?.intOrNull?.takeIf {it>0}
     suspend fun live(id:String?)=id?.let {candidate -> dao.get(candidate)?.takeIf { !it.privateNote && !it.trashed && dao.tombstone(candidate)==null }}
-    suspend fun bodyPending(target:String)=dao.outbox().any { row -> runCatching {
-     val op=Json.decodeFromString<OutboxOperation>(row.payload)
-     (op.noteId==target || target in op.affectedNoteIds) && (op.type in setOf("note.create","note.update","note.restore") || op.type=="suggestion.decide" && op.decision=="accept")
-    }.getOrDefault(true) }
+    suspend fun bodyPending(target:String)=dao.outboxAffecting(target).any(::writesBody)
     suspend fun reject(problem:LocalOperationProblem,diagnostic:String,supersede:Boolean=true) {
      rejection=LocalOperationException(problem,diagnostic)
      if(supersede && cached!=null) dao.putOutput(cached.copy(payload=JsonObject(data+mapOf("status" to JsonPrimitive("superseded"))).toString()))

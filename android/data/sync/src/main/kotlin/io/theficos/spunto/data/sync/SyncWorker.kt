@@ -38,9 +38,10 @@ class SyncKickWorker(context:Context,parameters:WorkerParameters):CoroutineWorke
 fun workerCredential(config:AuthConfig)=replicaHash(listOf(config.replicaId,config.deviceId,config.token))
 fun workerIdentityMatches(config:AuthConfig,replica:String?,credential:String?):Boolean =
  if(replica==null && credential==null) !config.hosted else replica==config.replicaId && credential==workerCredential(config)
-class SyncScheduler(private val context:Context) {
+class SyncScheduler internal constructor(context:Context,private val auth:AuthStore) {
+ constructor(context:Context):this(context,AuthStore(context))
  private suspend fun ticket(expected:AuthConfig?=null):Data? {
-  val config=AuthStore(context).config.first() ?: return null
+  val config=auth.config.first() ?: return null
   if(expected!=null && config!=expected) return null
   return workDataOf("replica" to config.replicaId,"credential" to workerCredential(config))
  }
@@ -59,5 +60,12 @@ class SyncScheduler(private val context:Context) {
   if(running && WorkInfo.State.BLOCKED in states) return
   manager.enqueueUniqueWork("sync-now",if(running) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE,OneTimeWorkRequestBuilder<SyncWorker>().addTag(credential).setInputData(data).setConstraints(constraints).setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST).setBackoffCriteria(BackoffPolicy.EXPONENTIAL,30,TimeUnit.SECONDS).build())
  }
- suspend fun periodic() {val data=ticket() ?: return;manager.enqueueUniquePeriodicWork("sync-periodic",ExistingPeriodicWorkPolicy.UPDATE,PeriodicWorkRequestBuilder<SyncWorker>(15,TimeUnit.MINUTES).setInputData(data).setConstraints(constraints).setBackoffCriteria(BackoffPolicy.EXPONENTIAL,30,TimeUnit.SECONDS).build()) }
+ /** Keeps the regular sync going for whoever is signed in; after a sign-out nothing is left to wake the phone. */
+ suspend fun periodic() {
+  val data=ticket() ?: return cancelSignedOut()
+  manager.enqueueUniquePeriodicWork("sync-periodic",ExistingPeriodicWorkPolicy.UPDATE,PeriodicWorkRequestBuilder<SyncWorker>(15,TimeUnit.MINUTES).setInputData(data).setConstraints(constraints).setBackoffCriteria(BackoffPolicy.EXPONENTIAL,30,TimeUnit.SECONDS).build())
+ }
+ private suspend fun cancelSignedOut() {
+  if(auth.signedOut()) for(work in listOf("sync-periodic","sync-now","sync-debounce")) manager.cancelUniqueWork(work)
+ }
 }

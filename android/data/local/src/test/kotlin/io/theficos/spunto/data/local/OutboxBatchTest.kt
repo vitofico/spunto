@@ -4,6 +4,7 @@ import androidx.room.Room
 import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import io.theficos.spunto.core.model.*
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -40,6 +41,37 @@ class OutboxBatchTest {
    }
    assertEquals(expected,dao.outbox())
    assertTrue(expected.all {it.error!=null})
+  } finally {db.close()}
+ }
+ @Test fun aNoteReadsOnlyTheQueuedChangesThatTouchItIncludingThoseFiledUnderAnother()=runBlocking {
+  val db=Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(),SpuntoDatabase::class.java).allowMainThreadQueries().build()
+  try {
+   val dao=db.dao();val repository=NotesRepository(db);val id=uuidV7();val other=uuidV7()
+   suspend fun queue(operation:OutboxOperation,at:Long,error:String?=null)=operation.opId.also {dao.putOutbox(OutboxEntity(it,operation.noteId,Json.encodeToString(operation),at,error=error))}
+   db.withTransaction {
+    dao.putState(SyncStateEntity(serverUrl="https://notes.example",epoch="epoch"))
+    for(note in listOf(id,other)) {
+     repository.putNote(Note(note,"Current words",serverRev=2))
+     dao.putRevision(RevisionEntity(noteId=note,body="Words typed here",at=1,version=0,historySource="local"))
+     dao.putHistoryCache(HistoryCacheEntity("https://notes.example","epoch",note,1,2))
+     dao.putServerRevisions(listOf(ServerRevisionEntity("https://notes.example","epoch",note,2,"Words typed here",2,"owner","edit")))
+    }
+    repeat(500) {queue(OutboxOperation(type="note.update",noteId=uuidV7(),body="Unrelated $it"),it.toLong())}
+   }
+   // The server's copy replaces the same words kept here, unless a change to the text still waits.
+   suspend fun entries()=repository.history(id).first().size
+   assertEquals(1,entries());assertTrue(dao.outboxAffecting(id).isEmpty())
+   queue(OutboxOperation(type="note.flags",noteId=id,pinned=true),600)
+   val undo=queue(OutboxOperation(type="suggestion.decide",noteId=id,decision="undo"),601)
+   assertEquals(1,entries());assertEquals(setOf(id),repository.queuedSuggestionUndos.first())
+   dao.reject(undo,"refused");assertTrue(repository.queuedSuggestionUndos.first().isEmpty())
+   val merge=queue(OutboxOperation(type="suggestion.decide",noteId=other,decision="accept",affectedNoteIds=listOf(other,id)),602)
+   assertEquals(listOf(undo,merge),dao.outboxAffecting(id).map {it.opId}.takeLast(2))
+   assertEquals(3,dao.outboxAffecting(id).size)
+   assertEquals(2,entries())
+   dao.removeOutbox(merge);assertEquals(1,entries())
+   queue(OutboxOperation(type="note.restore",noteId=other,affectedNoteIds=listOf(id)),603)
+   assertEquals(2,entries())
   } finally {db.close()}
  }
  @Test fun affectedNoteIndexProtectsOtherTargetsUntilExactOperationRetires()=runBlocking {

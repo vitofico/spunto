@@ -20,7 +20,7 @@ import android.net.Network
 class SpuntoApplication : Application(), androidx.work.Configuration.Provider {
  override val workManagerConfiguration: androidx.work.Configuration get() = androidx.work.Configuration.Builder().setMinimumLoggingLevel(android.util.Log.WARN).build()
  val container by lazy { AppContainer(this) }
- override fun onCreate() { super.onCreate();container.scope.launch { container.scheduler.periodic() }; val receiver=object:android.content.BroadcastReceiver() {override fun onReceive(context:Context,intent:android.content.Intent) {container.appLock.lock()} }; val filter=android.content.IntentFilter(android.content.Intent.ACTION_SCREEN_OFF); if(android.os.Build.VERSION.SDK_INT>=33) registerReceiver(receiver,filter,Context.RECEIVER_NOT_EXPORTED) else { @Suppress("DEPRECATION") registerReceiver(receiver,filter) } }
+ override fun onCreate() { super.onCreate();val lock=container.appLock; val receiver=object:android.content.BroadcastReceiver() {override fun onReceive(context:Context,intent:android.content.Intent) {lock.lock()} }; val filter=android.content.IntentFilter(android.content.Intent.ACTION_SCREEN_OFF); if(android.os.Build.VERSION.SDK_INT>=33) registerReceiver(receiver,filter,Context.RECEIVER_NOT_EXPORTED) else { @Suppress("DEPRECATION") registerReceiver(receiver,filter) } }
 }
 /** The process selects immutable replicas; an editor always keeps its original repository. */
 class AppContainer(val context:Context) {

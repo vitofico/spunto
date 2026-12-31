@@ -146,6 +146,9 @@ interface SpuntoDao {
  @Query("SELECT DISTINCT noteId FROM outbox_notes") suspend fun protectedNoteIds():List<String>
  @Query("SELECT EXISTS(SELECT 1 FROM outbox_notes WHERE noteId=:id)") suspend fun hasOutboxForNote(id:String):Boolean
  @Query("SELECT * FROM outbox WHERE noteId=:id ORDER BY createdAt,rowid") suspend fun outboxForNote(id:String):List<OutboxEntity>
+ /** Every change that touches the note, including those filed under another one, such as a merge. */
+ @Query("SELECT q.* FROM outbox_notes x JOIN outbox q ON q.opId=x.opId WHERE x.noteId=:id ORDER BY q.createdAt,q.rowid") suspend fun outboxAffecting(id:String):List<OutboxEntity>
+ @Query("SELECT q.* FROM outbox_notes x JOIN outbox q ON q.opId=x.opId WHERE x.noteId=:id ORDER BY q.createdAt,q.rowid") fun observeOutboxAffecting(id:String):Flow<List<OutboxEntity>>
  @Query("SELECT * FROM outbox WHERE noteId IN (:ids) ORDER BY createdAt,rowid") suspend fun outboxForNotes(ids:List<String>):List<OutboxEntity>
  @Query("SELECT * FROM outbox WHERE error IS NOT NULL AND kind='suggestion.decide'") suspend fun refusedDecisions():List<OutboxEntity>
  @Query("SELECT COUNT(*) FROM outbox WHERE error IS NULL") suspend fun pendingOutboxCount():Int
@@ -198,7 +201,7 @@ interface SpuntoDao {
  /** The conflicted copy of [id] that holds [body], if a save of those words crossed an edit made elsewhere. */
  @Query("SELECT * FROM notes WHERE conflictOf=:id AND body=:body AND trashed=0 ORDER BY rowid DESC LIMIT 1") suspend fun conflictCopy(id:String,body:String):NoteEntity?
  @Query("UPDATE revisions SET lastEditAt=:at WHERE id=:id") suspend fun touchRevision(id:String,at:Long)
- @Query("SELECT * FROM outbox ORDER BY createdAt,rowid") fun observeOutbox():Flow<List<OutboxEntity>>
+ @Query("SELECT * FROM outbox WHERE error IS NULL AND kind='suggestion.decide' ORDER BY createdAt,rowid") fun queuedDecisions():Flow<List<OutboxEntity>>
  @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun putServerRevisions(revisions:List<ServerRevisionEntity>)
  @Query("DELETE FROM server_revisions WHERE serverUrl=:serverUrl AND epoch=:epoch AND noteId=:noteId") suspend fun clearServerRevisions(serverUrl:String,epoch:String,noteId:String)
  @Query("SELECT r.* FROM server_revisions r JOIN sync_state s ON r.serverUrl=s.serverUrl AND r.epoch=s.epoch WHERE s.id=1 AND r.noteId=:id ORDER BY r.version DESC") fun serverHistory(id:String):Flow<List<ServerRevisionEntity>>

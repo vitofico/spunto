@@ -38,6 +38,7 @@ class SpuntoViewModel internal constructor(application:Application,val container
  val labels=repository.labels().stateIn(viewModelScope,SharingStarted.WhileSubscribed(5000),emptyList())
  val noteCount=repository.dao.noteCount().stateIn(viewModelScope,SharingStarted.WhileSubscribed(5000),null)
  val outputs=repository.outputs().stateIn(viewModelScope,SharingStarted.WhileSubscribed(5000),emptyList())
+ internal val outputIndex=outputs.map(::OutputIndex).flowOn(Dispatchers.Default).stateIn(viewModelScope,SharingStarted.WhileSubscribed(5000),OutputIndex())
  val queuedSuggestionUndos=repository.queuedSuggestionUndos.stateIn(viewModelScope,SharingStarted.WhileSubscribed(5000),emptySet())
  val pending=repository.pendingCount.stateIn(viewModelScope,SharingStarted.WhileSubscribed(5000),0)
  private val keptConflicts=MutableStateFlow(container.preferences.getStringSet("conflicts-kept",null).orEmpty().toSet())

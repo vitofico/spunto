@@ -13,9 +13,20 @@ class CommandResultTest {
   fun annotation(plugin:String,text:String)=PluginOutputEntity("annotation",plugin,"note-a",buildJsonObject { put("plugin",plugin);put("kind","meta");put("payload",buildJsonObject { put("type","text");put("text",text) }) }.toString())
   val outputs=listOf(annotation("reading-time","3 min"),annotation("title-summary","A useful title"))
   val plugins=listOf(buildJsonObject { put("id","title-summary");put("position",0) },buildJsonObject { put("id","reading-time");put("position",1) })
-  assertEquals("A useful title",entryMetaText(outputs,"note-a",plugins,settingsTestResources()))
-  assertEquals("A useful title",entryMetaText(outputs.reversed(),"note-a",plugins,settingsTestResources()))
-  assertEquals("3 min",entryMetaText(outputs,"note-a",plugins.map { if(it["id"]==JsonPrimitive("title-summary")) JsonObject(it+mapOf("enabled" to JsonPrimitive(false))) else it },settingsTestResources()))
+  assertEquals("A useful title",entryMetaText(OutputIndex(outputs).metas.getValue("note-a"),plugins,settingsTestResources()))
+  assertEquals("A useful title",entryMetaText(OutputIndex(outputs.reversed()).metas.getValue("note-a"),plugins,settingsTestResources()))
+  assertEquals("3 min",entryMetaText(OutputIndex(outputs).metas.getValue("note-a"),plugins.map { if(it["id"]==JsonPrimitive("title-summary")) JsonObject(it+mapOf("enabled" to JsonPrimitive(false))) else it },settingsTestResources()))
+ }
+ @Test fun waitingProposalsAreThePendingOnesOfPluginsThatAreOnAtThatMoment() {
+  fun output(id:String,plugin:String,status:String,kind:String="suggestion")=PluginOutputEntity(kind,id,"note-a",buildJsonObject {put("plugin",plugin);put("status",status);put("action","set_title")}.toString())
+  val broken=PluginOutputEntity("suggestion","broken","note-a","not json")
+  val index=OutputIndex(listOf(output("a","tidy","pending"),output("b","links","pending"),output("c","tidy","accepted"),output("d","tidy","pending","annotation"),broken))
+  var off=emptySet<String>()
+  fun waiting()=waitingProposals(index) {it !in off}
+  assertEquals(listOf("a","b"),waiting().map {it.item.id})
+  assertEquals(proposalData(waiting().first().item),waiting().first().data)
+  off=setOf("tidy")
+  assertEquals(listOf("b"),waiting().map {it.item.id})
  }
  @Test fun openResultSurvivesRotationUnlessItIsTooLargeToSave() {
   val scope=androidx.compose.runtime.saveable.SaverScope {true}
@@ -30,7 +41,7 @@ class CommandResultTest {
   val data="""{"plugin":"tasks","kind":"meta","payload":{"type":"text","text":"2 of 3 done"}}"""
   val tasks=PluginOutputEntity("annotation","tasks","note-a",data)
   val plugins=listOf(buildJsonObject {put("id","tasks")})
-  assertEquals("2 di 3 completate",entryMetaText(listOf(tasks),"note-a",plugins,resources))
+  assertEquals("2 di 3 completate",entryMetaText(OutputIndex(listOf(tasks)).metas.getValue("note-a"),plugins,resources))
   assertEquals("Applica modifiche",pluginPillCaption(resources,"tidy","Apply changes"))
   assertEquals("Owner-authored caption",pluginPillCaption(resources,"tidy","Owner-authored caption"))
  }

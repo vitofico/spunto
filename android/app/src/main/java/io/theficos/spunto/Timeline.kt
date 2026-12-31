@@ -142,12 +142,12 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
  val range=remember(from,to) { runCatching { CreatedRange.parse(from,to) } }
  val spec=remember(range.getOrNull(),range.isSuccess) { TimelineSpec(created=range.getOrDefault(CreatedRange()),valid=range.isSuccess) }
  val page=model.paging(spec).collectAsLazyPagingItems()
- val outputs by model.outputs.collectAsState()
+ val outputIndex by model.outputIndex.collectAsState()
  val snapshot by model.container.slips.collectAsState()
  val writable by model.workspaceCanWrite.collectAsState()
  val owner by model.workspaceIsOwner.collectAsState()
  val online by model.online.collectAsState()
- val proposals=waitingProposals(model,outputs).size
+ val proposals=waitingProposals(model,outputIndex).size
  val listState=rememberLazyListState()
  val feedback=LocalFeedback.current
  var savedId by remember { mutableStateOf<String?>(null) }
@@ -317,8 +317,9 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
 
 @Composable fun NoteEntry(model:SpuntoViewModel,note:Note,onNote:(String)->Unit,time:String?=null,onActions:(()->Unit)?=null,restore:Boolean=false,paneStart:Boolean=true,paneEnd:Boolean=true,notebook:Boolean=false) {
  val context=LocalContext.current
- val outputs by model.outputs.collectAsState()
- val meta=entryMetaText(outputs,note.id,model.container.manifest.plugins(),context.resources)
+ val outputIndex by model.outputIndex.collectAsState()
+ val manifest by model.manifest.collectAsState()
+ val meta=entryMetaText(outputIndex.metas[note.id].orEmpty(),manifest.objects("plugins"),context.resources)
  val nav=LocalNavigator.current
  val feedback=LocalFeedback.current
  val writable by model.workspaceCanWrite.collectAsState()

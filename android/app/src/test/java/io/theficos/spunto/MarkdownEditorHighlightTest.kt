@@ -21,6 +21,14 @@ class MarkdownEditorHighlightTest {
   assertEquals("#project/spunto",body.substring(label.start,label.end))
   assertTrue(transformed.text.spanStyles.any {it.item.fontFamily==io.theficos.spunto.core.design.monoFont() && body.substring(it.start,it.end)=="`#not-label`"})
  }
+ @Test fun onlyAnotherTextIsParsedAgainAndNeverKeepsEarlierColours() {
+  val highlight=MarkdownEditorHighlight(Color.Red,Color.LightGray)
+  val first=highlight.filter(AnnotatedString("Words #label"))
+  assertSame(first,highlight.filter(AnnotatedString("Words #label")))
+  val next=highlight.filter(AnnotatedString("More words #label"))
+  assertEquals(listOf(11 to 17),next.text.spanStyles.map {it.start to it.end})
+  assertTrue(highlight.filter(AnnotatedString("Hi")).text.spanStyles.isEmpty())
+ }
  @Test fun liveRecognitionColourWinsOnlyItsExactRangeAndNeverChangesSource() {
   val body="# Heading\nnew words #label"
   val start=body.indexOf("new")

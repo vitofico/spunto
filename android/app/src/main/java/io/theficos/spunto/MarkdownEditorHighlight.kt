@@ -15,7 +15,10 @@ internal class MarkdownEditorHighlight(
  private val partialSpan:IntRange?=null,
  private val partialColor:Color=labelColor,
 ):VisualTransformation {
- override fun filter(text:AnnotatedString):TransformedText {
+ private var last:Pair<AnnotatedString,TransformedText>?=null
+ /** The field asks again for each caret move and redraw; only another text is parsed. */
+ override fun filter(text:AnnotatedString):TransformedText = last?.takeIf {it.first==text}?.second ?: highlight(text).also {last=text to it}
+ private fun highlight(text:AnnotatedString):TransformedText {
   val rendered=buildAnnotatedString {
    append(text)
    markdownSourceSpans(text.text).forEach {span ->

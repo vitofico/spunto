@@ -194,9 +194,16 @@ internal fun labelChangeTitle(resources:Resources,proposed:JsonObject):String = 
  else -> "#${proposed.string("old")} → #${proposed.string("new")}"
 }
 internal fun labelImpactBody(proposed:JsonObject)=buildJsonObject {put("old",proposed["old"] ?: JsonNull);put("new",proposed["new"] ?: JsonNull)}
-internal fun entryMetaText(outputs:List<PluginOutputEntity>,noteId:String,plugins:List<JsonObject>,resources:Resources):String {
+internal class WaitingProposal(val item:PluginOutputEntity,val data:JsonObject)
+/** Plugin output parsed once per change. Which plugins are on is not part of it: that is asked at each reading. */
+internal class OutputIndex(outputs:List<PluginOutputEntity> = emptyList()) {
+ /** Short annotations by note. */
+ val metas:Map<String,List<JsonObject>> = outputs.filter {it.kind=="annotation" && it.noteId!=null}.map {it.noteId!! to payload(it.payload)}.filter {it.second.string("kind")=="meta"}.groupBy({it.first},{it.second})
+ val pending:List<WaitingProposal> = outputs.filter {it.kind=="suggestion"}.map {WaitingProposal(it,proposalData(it))}.filter {it.data.string("status")=="pending"}
+}
+internal fun entryMetaText(metas:List<JsonObject>,plugins:List<JsonObject>,resources:Resources):String {
  val active=plugins.filter { it.bool("enabled",true) && it.string("state") !in setOf("disabled","off","failed") }.associateBy { it.string("id") }
- return outputs.filter { it.noteId==noteId && it.kind=="annotation" }.map { payload(it.payload) }.filter { it.string("kind")=="meta" && it.string("plugin") in active }.sortedWith(compareBy<JsonObject> { (active[it.string("plugin")]?.get("position") as? JsonPrimitive)?.intOrNull ?: Int.MAX_VALUE }.thenBy { it.string("plugin") }).firstNotNullOfOrNull { data ->
+ return metas.filter { it.string("plugin") in active }.sortedWith(compareBy<JsonObject> { (active[it.string("plugin")]?.get("position") as? JsonPrimitive)?.intOrNull ?: Int.MAX_VALUE }.thenBy { it.string("plugin") }).firstNotNullOfOrNull { data ->
   outputComponents(data).firstOrNull { it.string("type")=="text" }?.string("text")?.take(24)?.takeIf(String::isNotBlank)?.let { text ->
    when(data.string("plugin")) {
     "tasks" -> Regex("([0-9]+) of ([0-9]+) done").matchEntire(text)?.destructured?.let { (done,total) ->
@@ -402,7 +409,11 @@ private fun acknowledgeSuggestion(model:SpuntoViewModel,data:JsonObject,resource
 }
 
 /** Suggestions waiting in Review: pending, from a plugin that is still on. */
-internal fun waitingProposals(model:SpuntoViewModel,outputs:List<PluginOutputEntity>)=outputs.filter { it.kind=="suggestion" && payload(it.payload).string("status")=="pending" && model.container.manifest.enabled(payload(it.payload).string("plugin")) }
+internal fun waitingProposals(model:SpuntoViewModel,index:OutputIndex)=waitingProposals(index,model.container.manifest::enabled)
+internal fun waitingProposals(index:OutputIndex,enabled:(String)->Boolean):List<WaitingProposal> {
+ val on=mutableMapOf<String,Boolean>()
+ return index.pending.filter {proposal ->on.getOrPut(proposal.data.string("plugin")) {enabled(proposal.data.string("plugin"))}}
+}
 private fun proposalKind(resources:Resources,action:String)=when(action) { "add_label","label_change" -> resources.getString(R.string.settings_labels);"merge_notes" -> resources.getString(R.string.settings_duplicate_notes);"replace_body" -> resources.getString(R.string.settings_wording_changes);"set_title" -> resources.getString(R.string.settings_titles);"append_text" -> resources.getString(R.string.settings_links_and_additions);else -> resources.getString(R.string.settings_other_suggestions) }
 @Composable fun ReviewScreen(model:SpuntoViewModel,onNote:(String)->Unit) {
  val catalog by model.catalog.collectAsState()
@@ -413,13 +424,13 @@ private fun proposalKind(resources:Resources,action:String)=when(action) { "add_
  val canWrite by model.workspaceCanWrite.collectAsState()
  var selected by remember { mutableStateOf<String?>(null) }
  val expanded=remember { mutableStateMapOf<String,Boolean>() }
- val proposals=waitingProposals(model,outputs)
+ val proposals=waitingProposals(model,model.outputIndex.collectAsState().value)
  LazyColumn(contentPadding=PaddingValues(SpuntoSpacing.s20),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s16)) {
   if(proposals.isEmpty()) item { Text(resources.getString(R.string.settings_all_caught_up),style=MaterialTheme.typography.titleLarge) }
-  proposals.groupBy { proposalKind(resources,payload(it.payload).string("action")) }.forEach { (kind,group) ->
+  proposals.groupBy { proposalKind(resources,it.data.string("action")) }.forEach { (kind,group) ->
    item { Text(kind,Modifier.semantics { heading() },style=MaterialTheme.typography.titleMedium) }
-   items(if(expanded[kind]==true) group else group.take(3),key={it.id}) { item ->
-    val data=proposalData(item)
+   items(if(expanded[kind]==true) group else group.take(3),key={it.item.id}) { proposal ->
+    val item=proposal.item;val data=proposal.data
     Surface(color=MaterialTheme.colorScheme.surfaceContainer,shape=MaterialTheme.shapes.medium) {
      Column(Modifier.padding(SpuntoSpacing.s16),verticalArrangement=Arrangement.spacedBy(SpuntoSpacing.s8)) {
       Text(proposalLabel(resources,data),style=MaterialTheme.typography.titleSmall)

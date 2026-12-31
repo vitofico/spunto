@@ -40,13 +40,16 @@ internal class RecordingPlayback(context:Context,focusFactory:((()->Unit)->Audio
  private val focus=focusFactory?.invoke {release()}?:PlaybackAudioFocus(context,attributes) {release()}
  private var player:MediaPlayer?=null
  private var prepared=false
+ /** Goes on with the recording that is already open, without reading it again; false when none is ready. */
+ fun resume(onError:()->Unit):Boolean {
+  val open=player?.takeIf {prepared} ?: return false
+  if(!focus.acquire()) onError()
+  else try {open.start();changed(true,open.currentPosition.toLong())} catch(_:Exception) {release();onError()}
+  return true
+ }
  fun play(file:File,onError:()->Unit) {
-  player?.let {
-   if(!prepared) {release();onError();return}
-   if(!focus.acquire()) {onError();return}
-   try {it.start();changed(true,it.currentPosition.toLong())} catch(_:Exception) {release();onError()}
-   return
-  }
+  if(resume(onError)) return
+  if(player!=null) {release();onError();return}
   if(!focus.acquire()) {onError();return}
   val local=MediaPlayer();player=local
   try {
@@ -81,6 +84,16 @@ internal class RecordingPlayback(context:Context,focusFactory:((()->Unit)->Audio
  }
 }
 
+/** The downloaded copy, fetched again when it is missing or damaged. Bytes that pass are read only once. */
+internal suspend fun cachedRecording(cached:File,maximum:Long,inspect:(File,Long)->RecordingFile=::inspectRecording,download:suspend ()->Unit):RecordingFile {
+ if(cached.isFile) {
+  runCatching {inspect(cached,maximum)}.onSuccess {return it}
+  cached.delete()
+ }
+ download()
+ return try {inspect(cached,maximum)} catch(error:Exception) {cached.delete();throw error}
+}
+
 /** Validated local bytes first. Remote bytes are fetched only on Play with header authentication. */
 @Composable fun AttachmentPlayer(model:SpuntoViewModel,attachmentId:String,label:String?=null,attachment:AttachmentEntity?=null) {
  val context=LocalContext.current
@@ -99,10 +112,10 @@ internal class RecordingPlayback(context:Context,focusFactory:((()->Unit)->Audio
   val maximum=maxOf(state?.maxUploadBytes?:LEGACY_UPLOAD_LIMIT,attachment?.byteSize?:0)
   val root=config?.serverUrl?.trimEnd('/')?:state?.serverUrl?.trimEnd('/').orEmpty()
   require(attachment==null || attachment.serverUrl.isEmpty() || attachment.serverUrl.trimEnd('/')==root) {context.getString(R.string.core_recording_reconnect)}
-  val file=withContext(Dispatchers.IO) {
+  val (file,metadata)=withContext(Dispatchers.IO) {
    val local=attachment?.localPath?.takeIf {it.isNotEmpty()}?.let(::File)?.canonicalFile
    val owned=model.container.recordingDirectory.canonicalFile
-   if(local?.isFile==true && local.parentFile==owned) local
+   if(local?.isFile==true && local.parentFile==owned) local to inspectRecording(local,maximum)
    else {
     val selected=requireNotNull(config) {context.getString(R.string.core_recording_connect)}
     val id=attachment?.remoteId?:attachmentId
@@ -113,23 +126,21 @@ internal class RecordingPlayback(context:Context,focusFactory:((()->Unit)->Audio
      val folder=File(directory,instance).apply {mkdirs()}
      val cached=File(folder,"$id.ogg")
      val bounded=minOf(maximum,RECORDING_CACHE_LIMIT)
-     if(cached.isFile && runCatching {inspectRecording(cached,bounded)}.isFailure) cached.delete()
-     if(!cached.isFile) ApiClient(selected).downloadAttachment(id,cached,bounded)
-     try {inspectRecording(cached,bounded)} catch(error:Exception) {cached.delete();throw error}
+     val inspected=cachedRecording(cached,bounded) {ApiClient(selected).downloadAttachment(id,cached,bounded)}
      cached.setLastModified(System.currentTimeMillis());pruneRecordingCache(directory,cached)
-     cached
+     cached to inspected
     }
    }
   }
-  val metadata=withContext(Dispatchers.IO) {inspectRecording(file,maximum)}
   require(attachment==null || attachment.sha256.isEmpty() || attachment.sha256==metadata.sha256) {context.getString(R.string.core_recording_bytes_changed)}
   require(config==null || latestAuth==config) {context.getString(R.string.core_recording_sign_in)}
   RecordingPlaybackFile(file,metadata.durationMs)
  }
  val latestLoad by rememberUpdatedState(loadRecording)
+ fun playFailed() {preparing=false;playbackError=context.getString(R.string.core_recording_play_failed)}
  val loader=remember(attachmentId) {RecordingLoadCoordinator(scope,{latestLoad()},ready={recording ->
   duration=recording.durationMs;preparing=true
-  playback.play(recording.file) {preparing=false;playbackError=context.getString(R.string.core_recording_play_failed)}
+  playback.play(recording.file,::playFailed)
  },errorMessage={failure ->if(failure is LocalOperationException) localOperationMessage(context.resources,failure) else if(failure is IllegalArgumentException) failure.message.orEmpty() else context.getString(R.string.core_recording_load_failed)},release={playbackError="";preparing=false;playback.release()})}
  val load by loader.state.collectAsState()
  RecordingPlaybackLifecycle(playback) {loader.cancel();playbackError="";preparing=false}
@@ -138,7 +149,8 @@ internal class RecordingPlayback(context:Context,focusFactory:((()->Unit)->Audio
  fun play() {
   if(load.loading || preparing) return
   if(playing) {playback.pause();return}
-  playbackError="";loader.start()
+  playbackError=""
+  if(!playback.resume(::playFailed)) loader.start()
  }
  val error=load.error.ifEmpty {playbackError}
  Surface(shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surfaceContainer) {

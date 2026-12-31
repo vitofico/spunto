@@ -1,5 +1,6 @@
 package io.theficos.spunto.plugins.dictation.voice
 
+import io.theficos.spunto.core.model.oggChecksum
 import java.io.FileOutputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -66,9 +67,7 @@ internal class OpusOggWriter(file:File,codecHeader:ByteBuffer,codecDelay:ByteBuf
    .putInt(serial).putInt(sequence++).putInt(0).put(segments.toByte())
   repeat(segments) {header.put(if(it<segments-1) 255.toByte() else (packet.size%255).toByte())}
   header.put(packet)
-  var crc=0
-  for(byte in bytes) {crc=crc xor ((byte.toInt() and 255) shl 24);repeat(8) {crc=if(crc<0) (crc shl 1) xor 0x04c11db7 else crc shl 1}}
-  header.putInt(22,crc)
+  header.putInt(22,oggChecksum(bytes))
   stream.write(bytes)
  }
 }

@@ -1,6 +1,25 @@
 package io.theficos.spunto.core.model
 
 import java.text.Normalizer
+
+// Compiled once: the editor runs these for each key press and the timeline for each row.
+private val lineEnds=Regex("(?<=\\n)")
+private val fenceMarker=Regex("^ {0,3}(`{3,}|~{3,})([^\\r\\n]*)")
+private val backticks=Regex("`+")
+private val blankLine=Regex("\\n[ \\t\\r]*\\n")
+private val autolink=Regex("""(?:[a-zA-Z][\w+.-]*:[^\s<>]*|[^\s<>@]+@[^\s<>@]+)""")
+private val starEmphasis=Regex("(?<!\\\\)\\*{1,3}(?!\\s)([^*]+)(?<!\\s)\\*{1,3}")
+private val underscoreEmphasis=Regex("(?<![\\w\\\\])_{1,3}([^_]+)_{1,3}(?!\\w)")
+private val strikethrough=Regex("(?<!\\\\)~~(.*?)~~")
+private val escapedMark=Regex("\\\\([\\\\`*_{}\\[\\]()#+.!>~-])")
+private val entity=Regex("&([A-Za-z][A-Za-z0-9]*|#x[0-9A-Fa-f]+|#[0-9]+);")
+private val blockMarker=Regex("^ {0,3}(?:#{1,6}\\s+|>\\s*|[-+*]\\s+|\\d+[.)]\\s+)")
+private val taskBox=Regex("^\\[[ xX]\\]\\s*")
+private val spaces=Regex("\\s+")
+private val searchWords=Regex("[\\p{L}\\p{N}]+")
+private val searchTerms=Regex("\"([^\"\\n]*)\"|[^\\s\"]+")
+private val quoted=Regex("\"[^\"\\n]*\"")
+
 private fun caseFold(text: String): String = text.codePoints().toArray().joinToString("") { cp -> val char=String(Character.toChars(cp)); caseFoldOverrides[char] ?: char }
 private fun compatibilityExpansion(text: String): String = text.codePoints().toArray().joinToString("") { cp -> val char=String(Character.toChars(cp)); nfkdCompatibilityOverrides[char] ?: char }
 fun fold(text: String): String = caseFold(Normalizer.normalize(compatibilityExpansion(text), Normalizer.Form.NFKD).codePoints().toArray().filterNot(::combining).joinToString("") { String(Character.toChars(it)) })
@@ -12,8 +31,8 @@ fun labelKey(path: String): String {
 private fun escaped(body: String, at: Int): Boolean { var start = at; while (start > 0 && body[start - 1] == '\\') start--; return (at - start) % 2 == 1 }
 fun labels(body: String): List<Label> {
  val mask = BooleanArray(body.length); var fence: Char? = null; var fenceLength = 0; var offset = 0
- for (line in body.splitToSequence(Regex("(?<=\\n)"))) {
-  val marker = Regex("^ {0,3}(`{3,}|~{3,})([^\\r\\n]*)").find(line)
+ for (line in body.splitToSequence(lineEnds)) {
+  val marker = fenceMarker.find(line)
   if (fence != null) {
    for (i in offset until offset + line.length) mask[i] = true
    if (marker != null && marker.groupValues[1][0] == fence && marker.groupValues[1].length >= fenceLength && marker.groupValues[2].isBlank()) fence = null
@@ -21,10 +40,10 @@ fun labels(body: String): List<Label> {
    fence = marker.groupValues[1][0]; fenceLength = marker.groupValues[1].length; for (i in offset until offset + line.length) mask[i] = true
   }; offset += line.length
  }
- val runs = Regex("`+").findAll(body).toList(); var ri = 0
+ val runs = backticks.findAll(body).toList(); var ri = 0
  while (ri < runs.size) { val opener = runs[ri]; if (!mask[opener.range.first] && !escaped(body, opener.range.first)) {
    var close = ri + 1
-   while (close < runs.size && !mask[runs[close].range.first]) { if (Regex("\\n[ \\t\\r]*\\n").containsMatchIn(body.substring(runs[close-1].range.last+1,runs[close].range.first))) break
+   while (close < runs.size && !mask[runs[close].range.first]) { if (blankLine.containsMatchIn(body.substring(runs[close-1].range.last+1,runs[close].range.first))) break
     if (runs[close].value.length == opener.value.length) { for (i in opener.range.first..runs[close].range.last) mask[i] = true; ri = close; break }; close++ }
   }; ri++ }
  val found = mutableListOf<Label>(); var at = 0
@@ -86,14 +105,14 @@ private fun titleTags(line: String): String {
         if (end < 0) break
         result.append(line, start, at)
         val inner=line.substring(at+1,end)
-        if(Regex("""(?:[a-zA-Z][\w+.-]*:[^\s<>]*|[^\s<>@]+@[^\s<>@]+)""").matches(inner)) result.append(inner)
+        if(autolink.matches(inner)) result.append(inner)
         start = end + 1
     }
     return result.append(line, start, line.length).toString()
 }
 
 private fun titleCode(line: String): String {
-    val runs = Regex("`+").findAll(line).map { it.range }.toList()
+    val runs = backticks.findAll(line).map { it.range }.toList()
     if(runs.isEmpty()) return titleProse(line)
     val key=java.util.UUID.randomUUID().toString()
     val spans=mutableMapOf<String,String>()
@@ -143,8 +162,8 @@ private fun titleCode(line: String): String {
 
 private fun titleProse(value:String):String {
  var line=titleTags(titleLinks(value))
- line = line.replace(Regex("(?<!\\\\)\\*{1,3}(?!\\s)([^*]+)(?<!\\s)\\*{1,3}"), "$1").replace(Regex("(?<![\\w\\\\])_{1,3}([^_]+)_{1,3}(?!\\w)"), "$1").replace(Regex("(?<!\\\\)~~(.*?)~~"), "$1").replace(Regex("\\\\([\\\\`*_{}\\[\\]()#+.!>~-])"), "$1")
- line = line.replace(Regex("&([A-Za-z][A-Za-z0-9]*|#x[0-9A-Fa-f]+|#[0-9]+);")) { match ->
+ line = line.replace(starEmphasis, "$1").replace(underscoreEmphasis, "$1").replace(strikethrough, "$1").replace(escapedMark, "$1")
+ line = line.replace(entity) { match ->
   val key=match.groupValues[1]; val cp=if(key.startsWith("#x")) key.drop(2).toIntOrNull(16) else if(key.startsWith("#")) key.drop(1).toIntOrNull() else null
   if(cp!=null && Character.isValidCodePoint(cp) && cp !in 0xd800..0xdfff) String(Character.toChars(cp)) else htmlEntities[key]?:match.value
  }
@@ -152,18 +171,17 @@ private fun titleProse(value:String):String {
 }
 fun titleOf(body: String, limit: Int = 120): String {
  var line = body.lineSequence().map(String::trim).firstOrNull(String::isNotEmpty).orEmpty()
- line = line.replace(Regex("^ {0,3}(?:#{1,6}\\s+|>\\s*|[-+*]\\s+|\\d+[.)]\\s+)"), "").replace(Regex("^\\[[ xX]\\]\\s*"), "")
+ line = line.replace(blockMarker, "").replace(taskBox, "")
  line = titleCode(line).trim()
  require(limit>=0)
  val points=line.codePointCount(0,line.length)
  if (points <= limit) return line
  val end=line.offsetByCodePoints(0,limit);var cut=line.substring(0,end)
- if (!Character.isWhitespace(line.codePointAt(end))) { val boundary = Regex("\\s+").findAll(cut).lastOrNull()?.range?.first; if (boundary != null) cut = cut.take(boundary) }; return cut.trimEnd()
+ if (!Character.isWhitespace(line.codePointAt(end))) { val boundary = spaces.findAll(cut).lastOrNull()?.range?.first; if (boundary != null) cut = cut.take(boundary) }; return cut.trimEnd()
 }
 fun matchExpression(query: String): String? {
- val words=Regex("[\\p{L}\\p{N}]+")
- val terms=Regex("\"([^\"\\n]*)\"|[^\\s\"]+").findAll(fold(query)).flatMap { match ->
-  val parts=words.findAll(match.value).map {it.value}
+ val terms=searchTerms.findAll(fold(query)).flatMap { match ->
+  val parts=searchWords.findAll(match.value).map {it.value}
   if(match.groups[1]!=null) sequenceOf(parts.joinToString(" ") to true).filter {it.first.isNotBlank()}
   else parts.map {it to false}
  }.toList()
@@ -173,7 +191,7 @@ fun matchExpression(query: String): String? {
 }
 data class SearchQuery(val expression:String?,val labelKeys:List<String>)
 fun searchQuery(query:String):SearchQuery {
- val outside=Regex("\"[^\"\\n]*\"").replace(query) { " ".repeat(it.value.length) }
+ val outside=quoted.replace(query) { " ".repeat(it.value.length) }
  val tokens=labels(outside);var text=query
  for(token in tokens.asReversed()) text=text.replaceRange(token.start,token.end," ".repeat(token.end-token.start))
  return SearchQuery(matchExpression(text),tokens.map { it.key }.distinct())

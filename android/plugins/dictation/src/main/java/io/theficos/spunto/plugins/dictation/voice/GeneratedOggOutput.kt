@@ -1,5 +1,6 @@
 package io.theficos.spunto.plugins.dictation.voice
 
+import io.theficos.spunto.core.model.oggChecksum
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
@@ -50,7 +51,7 @@ internal class GeneratedOggOutput private constructor(private val file:File) {
    require(stream.length()-stream.filePointer>=payload.size) {"Recording page is incomplete."};stream.readFully(payload)
    val page=header+lacing+payload;val checksum=little(page,22,4)
    repeat(4) {page[22+it]=0}
-   require((crc(page).toLong() and 0xffffffffL)==checksum) {"Recording checksum failed."}
+   require((oggChecksum(page).toLong() and 0xffffffffL)==checksum) {"Recording checksum failed."}
    val flags=header[5].toInt() and 255
    require(flags and 0xf8==0 && ((flags and 1)!=0)==pending) {"Recording packet continuation is invalid."}
    require(little(header,18,4)==sequence) {"Recording page sequence is invalid."}
@@ -101,10 +102,5 @@ internal class GeneratedOggOutput private constructor(private val file:File) {
   repeat(comments.toInt()) {require(offset+4<=packet.size);val size=little(packet,offset,4);offset+=4;require(size<=packet.size-offset);offset+=size.toInt()}
  }
  private fun little(bytes:ByteArray,offset:Int,count:Int):Long {var value=0L;repeat(count) {value=value or ((bytes[offset+it].toLong() and 255) shl (8*it))};return value}
- private fun crc(bytes:ByteArray):Int {
-  var value=0
-  for(byte in bytes) {value=value xor ((byte.toInt() and 255) shl 24);repeat(8) {value=if(value<0) (value shl 1) xor 0x04c11db7 else value shl 1}}
-  return value
- }
- private fun putCrc(page:ByteArray) {repeat(4) {page[22+it]=0};val checksum=crc(page);repeat(4) {page[22+it]=(checksum ushr (8*it)).toByte()}}
+ private fun putCrc(page:ByteArray) {repeat(4) {page[22+it]=0};val checksum=oggChecksum(page);repeat(4) {page[22+it]=(checksum ushr (8*it)).toByte()}}
 }

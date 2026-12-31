@@ -9,6 +9,7 @@ android {
 
 }
 dependencies {
+implementation(project(":core:model"))
 testImplementation(libs.robolectric); testImplementation(libs.androidx.test.core)
 implementation("androidx.datastore:datastore-preferences:1.1.1")
 implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")

@@ -19,7 +19,6 @@ fun inspectRecording(file:File,maximumBytes:Long):RecordingFile {
 }
 private data class RecordingScan(val eos:Boolean,val audioPackets:Int,val pendingPacket:Boolean,val preskip:Long,val lastGranule:Long,val sealOffset:Long,val sealEnd:Long,val sealPage:ByteArray?)
 private fun oggLittle(bytes:ByteArray,offset:Int,count:Int):Long {var n=0L;repeat(count) {n=n or ((bytes[offset+it].toLong() and 255) shl (8*it))};return n}
-private fun oggCrc(bytes:ByteArray):Int {var n=0;for(byte in bytes) {n=n xor ((byte.toInt() and 255) shl 24);repeat(8) {n=if(n<0) (n shl 1) xor 0x04c11db7 else n shl 1}};return n}
 private fun validateTags(packet:ByteArray) {
  requireLocal(packet.size>=16 && packet.copyOfRange(0,8).contentEquals("OpusTags".toByteArray()),LocalOperationProblem.RecordingInvalid) {"Recording has no Opus comment header."}
  val vendor=oggLittle(packet,8,4);requireLocal(vendor<=packet.size-16,LocalOperationProblem.RecordingInvalid)
@@ -46,7 +45,7 @@ private fun scanRecording(file:File,maximumBytes:Long,allowIncompleteTail:Boolea
    if(stream.length()-stream.filePointer<payloadSize) {requireLocal(allowIncompleteTail,LocalOperationProblem.RecordingInvalid);break}
    val payload=ByteArray(payloadSize);stream.readFully(payload)
    val page=header+lacing+payload;val checksum=oggLittle(page,22,4);repeat(4) {page[22+it]=0}
-   requireLocal((oggCrc(page).toLong() and 0xffffffffL)==checksum,LocalOperationProblem.RecordingInvalid) {"Recording checksum failed."}
+   requireLocal((oggChecksum(page).toLong() and 0xffffffffL)==checksum,LocalOperationProblem.RecordingInvalid) {"Recording checksum failed."}
    val flags=header[5].toInt() and 255
    requireLocal((flags and 0xf8)==0 && ((flags and 1)!=0)==continuation,LocalOperationProblem.RecordingInvalid) {"Recording packet continuation is invalid."}
    requireLocal(oggLittle(header,18,4)==sequence,LocalOperationProblem.RecordingInvalid)
@@ -100,7 +99,7 @@ internal fun recoverInterruptedRecording(file:File,maximumBytes:Long):RecordingF
  requireLocal(!parsed.eos && parsed.audioPackets>0 && parsed.sealOffset>=0,LocalOperationProblem.RecordingNothingToRecover) {"Recording has no completed audio to recover."}
  val sealed=requireNotNull(parsed.sealPage)
  sealed[5]=(sealed[5].toInt() or 4).toByte()
- val checksum=oggCrc(sealed);repeat(4) {sealed[22+it]=(checksum ushr (8*it)).toByte()}
+ val checksum=oggChecksum(sealed);repeat(4) {sealed[22+it]=(checksum ushr (8*it)).toByte()}
  java.io.RandomAccessFile(file,"rw").use {stream ->stream.seek(parsed.sealOffset);stream.write(sealed);stream.setLength(parsed.sealEnd);stream.fd.sync()}
  return inspectRecording(file,maximumBytes)
 }

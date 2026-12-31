@@ -25,7 +25,9 @@ class AttachmentUploaderTest {
   repo.dao.putState(SyncStateEntity(epoch="e",serverUrl=config.serverUrl,maxUploadBytes=20_000_000,manifest="{\"plugins\":[]}",catalog="""{"plugins":[{"id":"voice-memos","switch":"on","state":"waiting","permissions":["attachments.read","attachments.write","ai.transcribe","suggest"],"granted":["attachments.read","attachments.write","ai.transcribe","suggest"],"ai_destinations":{}}]}"""))
   val note=uuidV7();repo.putNote(Note(note,"Owner comment",privateNote=privateNote));val file=File(folder,uuidV7()+".ogg")
   val fixture=File(System.getProperty("spunto.fixtures")?:"/spec/fixtures","recording-synthetic-silence.ogg");file.writeBytes(fixture.readBytes())
-  val id=repo.queueAttachment(note,file.absolutePath,"audio/ogg","recording");return repo.dao.attachment(id)!!
+  val id=uuidV7();val marker="[recording:$id]";repo.update(note,"Owner comment\n\n$marker")
+  val metadata=inspectRecording(file,20_000_000)
+  return AttachmentEntity(id,note,file.absolutePath,"audio/ogg",kind="recording",durationMs=metadata.durationMs,byteSize=metadata.byteSize,sha256=metadata.sha256,serverUrl=config.serverUrl,marker=marker).also {repo.dao.putAttachment(it)}
  }
  private fun response(remote:String=uuidV7())=MockResponse().setBody("""{"id":"$remote","snippet":"[synthetic.ogg](/a/$remote)"}""")
  @Test fun immutableAudioUploadUsesBearerAndRecordingDurationLinkWithPrivateFlagPreserved()=runBlocking {
@@ -45,7 +47,7 @@ class AttachmentUploaderTest {
   for(mode in listOf("discard","purge","marker","trash")) {
    val item=item();val gate=CompletableDeferred<Unit>();server.dispatcher=object:Dispatcher() {override fun dispatch(request:RecordedRequest):MockResponse {runBlocking {gate.await()};return response()}}
    val upload=async(Dispatchers.Default) {AttachmentUploader(repo,config,ApiClient(config)).uploadAll()};withContext(Dispatchers.IO) {server.takeRequest()}
-   when(mode) {"discard"->repo.discardAttachment(item.id);"purge"->{repo.dao.putTombstone(TombstoneEntity(item.noteId,1));repo.dao.remove(item.noteId)};"marker"->repo.update(item.noteId,"Owner removed link");else->repo.setFlags(item.noteId,trashed=true)}
+   when(mode) {"discard"->{repo.dao.removeAttachment(item.id);repo.update(item.noteId,"Owner comment")};"purge"->{repo.dao.putTombstone(TombstoneEntity(item.noteId,1));repo.dao.remove(item.noteId)};"marker"->repo.update(item.noteId,"Owner removed link");else->repo.setFlags(item.noteId,trashed=true)}
    val body=repo.dao.get(item.noteId)?.body;gate.complete(Unit);withTimeout(3000) {upload.await()};assertEquals(mode,body,repo.dao.get(item.noteId)?.body)
    if(mode=="purge") assertNull(repo.dao.get(item.noteId));if(mode=="discard") assertNull(repo.dao.attachment(item.id)) else assertEquals("blocked",repo.dao.attachment(item.id)!!.status)
   }

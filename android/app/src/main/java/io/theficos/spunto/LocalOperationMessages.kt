@@ -23,7 +23,6 @@ private fun localProblemText(problem:LocalOperationProblem):Int=when(problem) {
  LocalOperationProblem.NoteTooLarge -> R.string.local_problem_note_too_large
  LocalOperationProblem.ImageTooLarge -> R.string.local_problem_image_too_large
  LocalOperationProblem.DraftImageLimit -> R.string.local_problem_draft_image_limit
- LocalOperationProblem.RecordingJournalRequired -> R.string.local_problem_recording_journal_required
  LocalOperationProblem.RecordingPathInvalid -> R.string.local_problem_recording_path_invalid
  LocalOperationProblem.VoiceMemosDisabled -> R.string.local_problem_voice_memos_disabled
  LocalOperationProblem.RecordingUnavailable -> R.string.local_problem_recording_unavailable

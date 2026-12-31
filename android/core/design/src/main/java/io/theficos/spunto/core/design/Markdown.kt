@@ -94,7 +94,6 @@ fun webLink(target:String):String? = target.takeIf {it.startsWith("https://",ign
  ?.let {it.substringBefore(':').lowercase()+":"+it.substringAfter(':')}
 internal fun internalMarkdownTarget(target:String):Boolean = target.startsWith("/n/") || attachmentTarget.matches(target)
 internal fun checklistLines(body:String)=taskMarkers(body).map {it.line}
-fun hasOpenTasks(body:String)=taskMarkers(body).any {!it.checked}
 /** Native text renderer; raw HTML is shown as the text it is, never interpreted. Taps outside links and labels fall through to the caller (open or edit the note); [onText] hears where in the source a finger lands on the text first (null when unmapped). */
 @Composable fun Markdown(body:String, machine:Boolean=false, onLink:((String)->Unit)?=null, onLabel:((String)->Unit)?=null, onText:((Int?)->Unit)?=null, maxLines:Int?=null, hideLabels:Boolean=false, onToggle: ((Int)->Unit)? = null, noteNames:Map<String,String> = emptyMap()) {
  val document=remember(body,hideLabels) { parser.parse(body).let {if(hideLabels) hidePreviewLabels(it,body) else it} }

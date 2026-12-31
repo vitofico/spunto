@@ -11,9 +11,4 @@ class PluginContractTest {
   val invalid=listOf("""{"type":"text","text":{},"fallback":{"type":"text","text":"Safe"}}""", """{"type":"notes","items":[{}],"fallback":{"type":"text","text":"Safe"}}""", """{"type":"text","text":"Ignored","unexpected":true,"fallback":{"type":"text","text":"Safe"}}""")
   invalid.forEach { assertEquals("Safe",safeComponent(Json.parseToJsonElement(it).jsonObject)?.string("text")) }
  }
- @Test fun viewGoldens() {
-  val fixture=fixture("views.json"); val now=fixture["now"]!!.jsonPrimitive.long
-  val notes=fixture.objects("notes").map { n -> ViewNote(n.string("key"),n.string("body"),now-(n["age_days"]!!.jsonPrimitive.long*86400000),n.bool("pinned"),n.bool("archived"),source=n.string("source").ifEmpty { "owner" },latestAgent=n.bool("latest_agent"),sourceRef=n.string("source_ref"),members=(n["members"] as? JsonArray)?.map { it.jsonPrimitive.content }?.toSet().orEmpty(),labels=Regex("#([\\p{L}][\\p{L}\\p{N}_/-]*)").findAll(n.string("body")).map { it.groupValues[1] }.toSet()) }
-  fixture.objects("cases").forEach { case -> assertEquals((case["expected"] as JsonArray).map { it.jsonPrimitive.content }.sorted(),notes.filter { matchesView(it,case["filter"]!!.jsonObject,now) }.map { it.id }.sorted()) }
- }
 }

@@ -6,7 +6,6 @@
     <string name="local_problem_original_unavailable">La note d’origine n’est plus sur ce téléphone.</string>
     <string name="local_problem_note_too_large">La note est trop volumineuse.</string>
     <string name="local_problem_image_too_large">Choisissez une image de %1$s Mo maximum.</string>
-    <string name="local_problem_recording_journal_required">Enregistrez l’audio depuis son brouillon d’origine avant de le réutiliser.</string>
     <string name="local_problem_recording_path_invalid">Le chemin est hors du stockage des enregistrements de ce téléphone.</string>
     <string name="local_problem_voice_memos_disabled">Activez les mémos vocaux avant d’enregistrer.</string>
     <string name="local_problem_recording_unavailable">L’enregistrement est indisponible.</string>

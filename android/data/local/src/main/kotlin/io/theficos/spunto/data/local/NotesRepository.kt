@@ -560,21 +560,6 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", internal 
   dao.putAttachment(AttachmentEntity(id,noteId,path,mime,marker=marker,serverUrl=dao.state()?.serverUrl.orEmpty()))
   onChange();id
  }
- suspend fun queueAttachment(noteId:String,path:String,mime:String,kind:String):String=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-  require(kind in setOf("image","recording"))
-  if(kind=="image") return@withContext queueImage(noteId,path,mime)
-  require(mime in setOf("audio/ogg","audio/opus"))
-  val maximum=dao.state()?.maxUploadBytes?:LEGACY_UPLOAD_LIMIT
-  val file=java.io.File(path).canonicalFile
-  val metadata=inspectRecording(file,maximum)
-  db.withTransaction {
-   val note=dao.get(noteId);requireLocal(note!=null && !note.trashed && dao.tombstone(noteId)==null,LocalOperationProblem.NoteUnavailable) {"This note is no longer available."}
-   dao.recordingFile(file.absolutePath)?.let {requireLocal(it.state=="retained",LocalOperationProblem.RecordingJournalRequired) {"Retain the recording from its original journal before reusing its bytes."}}
-   val id=uuidV7();val marker="[recording:$id]";save(note.body+"\n\n"+marker,noteId)
-   val state=dao.state();dao.putAttachment(AttachmentEntity(id,noteId,file.absolutePath,mime,kind="recording",durationMs=metadata.durationMs,byteSize=metadata.byteSize,sha256=metadata.sha256,serverUrl=state?.serverUrl.orEmpty(),marker=marker,status=if(recordingPluginFacts(state).captureAllowed) "queued" else "paused"))
-   onChange();id
-  }
- }
  /** Persist the chosen local day with the entry. Neither timezone changes nor later retries recompute it. */
  suspend fun appendToday(text:String,boundaryMinutes:Int,whenCaptured:java.time.OffsetDateTime=java.time.OffsetDateTime.now(),entryId:String=uuidV7(),write:EditorWrite?=null) {
   require(text.isNotBlank() && text.codePointCount(0,text.length)<=20_000)
@@ -617,12 +602,6 @@ class NotesRepository(val db: SpuntoDatabase, val replicaId:String="", internal 
  /** Drop only unused uploaded references; files remain protected by every other note/draft reference. */
  suspend fun pruneUnlinkedAttachmentReferences(id:String,body:String) {
   dao.attachmentsForNote(id).filter {it.remoteId!=null && (it.marker.isEmpty() || it.marker !in body) && "/a/${it.remoteId}" !in body}.forEach {dao.removeAttachment(it.id)}
- }
- suspend fun discardAttachment(id:String)=db.withTransaction {
-  val item=dao.attachment(id)?:return@withTransaction
-  dao.removeAttachment(id)
-  dao.get(item.noteId)?.takeIf {dao.tombstone(it.id)==null && item.marker.isNotEmpty() && item.marker in it.body}?.let {save(if(item.kind=="image") withoutImageMarker(it.body,item.marker) else it.body.replace(item.marker,""),it.id)}
-  onChange()
  }
  suspend fun record(outcome: String,reason: String?=null) = db.withTransaction { dao.log(SyncLogEntity(at=System.currentTimeMillis(),outcome=outcome,reason=reason)); dao.trimLog() }
 }

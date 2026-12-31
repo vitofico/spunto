@@ -30,7 +30,7 @@ class SyncTransitionTest {
  @Test fun refusedDecisionsRefreshEveryAffectedNoteAndKeepRefusalMeaning() {
   val op=OutboxOperation(type="suggestion.decide",noteId="target",decision="accept",affectedNoteIds=listOf("target","source"),reviewedVersion=2)
   val result=syncTransition(PushResult(status="rejected",code="suggestion_stale"),op,3)
-  assertTrue(result.retireSent);assertFalse(result.accepted)
+  assertFalse(result.accepted)
   assertEquals(listOf("target","source"),result.refresh)
   assertEquals("review-refusal",result.refusalKind)
  }

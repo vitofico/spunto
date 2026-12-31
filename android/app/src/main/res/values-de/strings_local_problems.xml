@@ -6,7 +6,6 @@
     <string name="local_problem_original_unavailable">Die ursprüngliche Notiz befindet sich nicht mehr auf diesem Telefon.</string>
     <string name="local_problem_note_too_large">Die Notiz ist zu groß.</string>
     <string name="local_problem_image_too_large">Wähle ein Bild mit höchstens %1$s MB.</string>
-    <string name="local_problem_recording_journal_required">Speichere die Aufnahme aus ihrem ursprünglichen Entwurf, bevor du ihre Audiodaten erneut verwendest.</string>
     <string name="local_problem_recording_path_invalid">Der Aufnahmepfad liegt außerhalb des Aufnahmespeichers dieses Telefons.</string>
     <string name="local_problem_voice_memos_disabled">Aktiviere Sprachmemos vor der Aufnahme.</string>
     <string name="local_problem_recording_unavailable">Die Aufnahme ist nicht verfügbar.</string>

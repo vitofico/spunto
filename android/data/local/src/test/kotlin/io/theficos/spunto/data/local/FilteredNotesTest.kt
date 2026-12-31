@@ -39,6 +39,18 @@ class FilteredNotesTest {
    assertEquals(data.getValue("filter").toString(),expected,actual)
   }
  }
+ @Test fun pluginFiltersNormalizeLabelsTellOwnerFromPluginNotesAndCountWholeUtcDays()=runBlocking {
+  val now=java.time.Instant.parse("2026-10-14T15:30:00Z").toEpochMilli()
+  val midnight=java.time.Instant.parse("2026-10-13T00:00:00Z").toEpochMilli()
+  val digest=uuidV7();repository.putNote(Note(digest,"#Café #straße",createdAt=midnight,sourceKind="share",sourceRef="digest"))
+  val external=uuidV7();repository.putNote(Note(external,"No label",createdAt=midnight-1,sourceKind="share",origin="external"))
+  suspend fun matching(filter:String)=rows(TimelineSpec(kind=TimelineKind.PLUGIN,pluginId="fixture",filter=Json.parseToJsonElement(filter).jsonObject,now=now)).map {it.id}
+  assertEquals(listOf(digest),matching("""{"labels":["café","STRASSE"],"no_labels":false}"""))
+  assertEquals(listOf(external),matching("""{"no_labels":true}"""))
+  assertEquals(listOf(digest),matching("""{"source":"owner"}"""))
+  assertEquals(listOf(digest),matching("""{"source":"plugin:digest"}"""))
+  for(key in listOf("days","created_within_days")) assertEquals(listOf(digest),matching("""{"$key":2}"""))
+ }
  @Test fun homeArchiveTrashAndNestedLabelsUseTheirOwnStableOrder()=runBlocking {
   suspend fun note(body:String,at:Long,pinned:Boolean=false,archived:Boolean=false,trashed:Boolean=false,trashAt:Long=0):String {val id=uuidV7();repository.putNote(Note(id,body,createdAt=at,pinned=pinned,archived=archived,trashed=trashed,trashedAt=trashAt));return id}
   val pinned=note("Pinned #project/spunto",1,true);val newest=note("Newest #project",9);val archivedPinned=note("Old archive #project/old",2,true,true);val archivedNew=note("New archive",8,false,true)

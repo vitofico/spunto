@@ -9,7 +9,6 @@ internal data class SyncTransition(
  val target:String?,
  val version:Int,
  val accepted:Boolean,
- val retireSent:Boolean,
  val retireSuperseded:List<String>,
  val clearRefused:Boolean,
  val canRebase:Boolean,
@@ -39,7 +38,7 @@ internal fun syncTransition(reply:PushResult,operation:OutboxOperation,currentVe
   operation.reviewedVersion!=null && result.code in setOf("suggestion_stale","version_conflict") -> "review-refusal"
   else -> null
  } else null
- return SyncTransition(result,target,version,accepted,accepted || refusedDecision,
+ return SyncTransition(result,target,version,accepted,
   if(accepted && operation.type=="note.restore") operation.supersededOpIds else emptyList(),
   accepted && bodyWrite,accepted && (moved || result.status=="applied" && bodyWrite),refresh,refusalKind)
 }

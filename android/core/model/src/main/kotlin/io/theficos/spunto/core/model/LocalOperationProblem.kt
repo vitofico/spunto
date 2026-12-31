@@ -12,7 +12,6 @@ enum class LocalOperationProblem {
  NoteTooLarge,
  ImageTooLarge,
  DraftImageLimit,
- RecordingJournalRequired,
  RecordingPathInvalid,
  VoiceMemosDisabled,
  RecordingUnavailable,

@@ -42,8 +42,9 @@ public final class BlockingPhotoProvider extends ContentProvider {
                     // Far more than any image the app accepts; the reader is expected to hang up.
                     byte[] block = new byte[64 * 1024];
                     while (written.get() < 40_000_000L) {
-                        output.write(block);
+                        // Counted first: the reader may hang up while this block is being written.
                         written.addAndGet(block.length);
+                        output.write(block);
                     }
                     return;
                 }

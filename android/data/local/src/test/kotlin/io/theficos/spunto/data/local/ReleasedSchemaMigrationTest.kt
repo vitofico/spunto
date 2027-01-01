@@ -26,7 +26,7 @@ class ReleasedSchemaMigrationTest {
   val db=SpuntoDatabase.open(context,name)
   try {
    val id="019f0000-0000-7000-8000-000000000001";val dao=db.dao()
-   assertEquals(9,db.openHelper.writableDatabase.version)
+   assertEquals(10,db.openHelper.writableDatabase.version)
    assertEquals("Synthetic release fixture #retained",dao.get(id)!!.body)
    assertTrue(dao.get(id)!!.privateNote)
    assertEquals(Note(id,dao.get(id)!!.body).bodyHash,dao.reconcilePage(0,dao.reconcileEndRowid()).single().bodyHash)

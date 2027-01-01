@@ -371,7 +371,7 @@ internal fun entryDescription(context:Context,note:Note,time:String):String {
     }
     previewBody()
    } else Row(verticalAlignment=Alignment.Top) {
-    Box(Modifier.weight(1f)) {
+    Column(Modifier.weight(1f)) {
      if(preview.body.isBlank() && preview.labels.isEmpty()) Text(context.getString(R.string.core_untitled)) else previewBody()
     }
     previewActions()

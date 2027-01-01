@@ -98,6 +98,16 @@ class NoteCardPreviewTest {
    once("This is prose")
    compose.onAllNodes(isToggleable()).assertCountEquals(1)
 
+   show((1..7).joinToString("\n") {"- [ ] Task $it"})
+   fun taskBounds(number:Int)=compose.onNode(hasText("Task $number") and isToggleable()).fetchSemanticsNode().boundsInRoot
+   val more=compose.onNodeWithText(context.getString(R.string.core_show_more)).assertIsDisplayed()
+   assertTrue("The toggle must follow the visible tasks",more.fetchSemanticsNode().boundsInRoot.top>=taskBounds(3).bottom)
+   more.performClick()
+   val less=compose.onNodeWithText(context.getString(R.string.core_show_less)).assertIsDisplayed()
+   assertTrue(less.fetchSemanticsNode().boundsInRoot.top>=taskBounds(7).bottom)
+   less.performClick()
+   more.assertIsDisplayed()
+
    val taskBody="- [ ] Book the synthetic train #travel/rail\r\n#ideas\r\n- [ ] Find the synthetic cafe #ideas"
    runBlocking {
     authority.requireCurrent();check(repository.dao.get(id)==null)

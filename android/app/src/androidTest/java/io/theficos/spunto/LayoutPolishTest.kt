@@ -101,6 +101,31 @@ class LayoutPolishTest {
   }
  }
 
+ @Test fun eachChecklistMarkerFollowsItsOwnTextInPreviewAndReader() {
+  val compact=mutableStateOf(true)
+  val arabic="09:30 حجز القطار"
+  val english="Pack a bag"
+  val toggled=mutableListOf<Int>()
+  compose.setContent {SpuntoTheme("carta","light") {
+   CompositionLocalProvider(LocalCompactMarkdown provides compact.value) {
+    Box(Modifier.width(320.dp)) { Markdown("- [x] $arabic\n- [ ] $english",onToggle={toggled+=it}) }
+   }
+  }}
+  for(preview in listOf(true,false)) {
+   compose.runOnIdle {compact.value=preview}
+   for((label,rtl) in listOf(arabic to true,english to false)) {
+    val row=compose.onNode(hasText(label) and isToggleable()).assertIsDisplayed()
+    val bounds=row.fetchSemanticsNode().boundsInRoot
+    val text=compose.onNodeWithText(label,useUnmergedTree=true).fetchSemanticsNode().boundsInRoot
+    val gap=with(compose.density) {30.dp.toPx()}
+    if(rtl) assertTrue(bounds.right-text.right>=gap && text.left==bounds.left)
+    else assertTrue(text.left-bounds.left>=gap && text.right==bounds.right)
+    row.performClick()
+   }
+  }
+  compose.runOnIdle {assertEquals(listOf(0,1,0,1),toggled)}
+ }
+
  @Test fun compactCheckStaysInsideItsCircleAtTwoHundredPercent() {
   var toggled:Int?=null
   compose.setContent {CompactLargeText {

@@ -1,5 +1,6 @@
 package io.theficos.spunto.core.design
 
+import android.text.TextDirectionHeuristics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
@@ -18,6 +19,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -33,6 +35,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -224,15 +227,21 @@ internal fun sourceOffset(body:String,start:Int,end:Int,rendered:CharSequence,of
   } else {
    val checked=marker.checked
    val title=segment.subSequence(prefix.value.length,segment.length)
-   Row(Modifier.fillMaxWidth().heightIn(min=48.dp).toggleable(checked,enabled=onToggle!=null,role=Role.Checkbox) {onToggle?.invoke(marker.line)},horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s12),verticalAlignment=Alignment.CenterVertically) {
-    if(LocalCompactMarkdown.current) {
-     Box(Modifier.size(20.dp).border(1.dp,MaterialTheme.colorScheme.onSurfaceVariant,CircleShape)
-      .background(if(checked) MaterialTheme.colorScheme.primary else Color.Transparent,CircleShape)
-      .clearAndSetSemantics {},contentAlignment=Alignment.Center) {
-      if(checked) Icon(painterResource(R.drawable.ic_task_done),contentDescription=null,modifier=Modifier.size(16.dp),tint=MaterialTheme.colorScheme.onPrimary)
-     }
-    } else Checkbox(checked=checked,onCheckedChange=null)
-    MarkdownText(title,machine,if(checked) SpuntoColors.ink3 else MaterialTheme.colorScheme.onSurface,Modifier.weight(1f))
+   // Use the rendered first line, without the Markdown marker or a link's destination.
+   val heuristic=if(LocalLayoutDirection.current==LayoutDirection.Rtl) TextDirectionHeuristics.FIRSTSTRONG_RTL else TextDirectionHeuristics.FIRSTSTRONG_LTR
+   val length=title.text.indexOf('\n').let {if(it<0) title.length else it}
+   val direction=if(heuristic.isRtl(title.text,0,length)) LayoutDirection.Rtl else LayoutDirection.Ltr
+   CompositionLocalProvider(LocalLayoutDirection provides direction) {
+    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).toggleable(checked,enabled=onToggle!=null,role=Role.Checkbox) {onToggle?.invoke(marker.line)},horizontalArrangement=Arrangement.spacedBy(SpuntoSpacing.s12),verticalAlignment=Alignment.CenterVertically) {
+     if(LocalCompactMarkdown.current) {
+      Box(Modifier.size(20.dp).border(1.dp,MaterialTheme.colorScheme.onSurfaceVariant,CircleShape)
+       .background(if(checked) MaterialTheme.colorScheme.primary else Color.Transparent,CircleShape)
+       .clearAndSetSemantics {},contentAlignment=Alignment.Center) {
+       if(checked) Icon(painterResource(R.drawable.ic_task_done),contentDescription=null,modifier=Modifier.size(16.dp),tint=MaterialTheme.colorScheme.onPrimary)
+      }
+     } else Checkbox(checked=checked,onCheckedChange=null)
+     MarkdownText(title,machine,if(checked) SpuntoColors.ink3 else MaterialTheme.colorScheme.onSurface,Modifier.weight(1f))
+    }
    }
   }
  }

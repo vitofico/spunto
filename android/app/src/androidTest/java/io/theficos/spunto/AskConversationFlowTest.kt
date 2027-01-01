@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.AnnotatedString
 import io.theficos.spunto.core.design.SpuntoTheme
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -41,7 +42,9 @@ class AskConversationFlowTest {
     }
 
     private fun ask(question: String) {
-        input.performTextReplacement(question)
+        // Avoid opening the IME and moving Send and Stop during the following touch gestures.
+        input.performSemanticsAction(SemanticsActions.SetText) { set -> assertTrue(set(AnnotatedString(question))) }
+        input.assertTextContains(question)
         exists(hasText("Send") and isEnabled())
         compose.onNodeWithText("Send").performClick()
     }

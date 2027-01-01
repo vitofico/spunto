@@ -24,7 +24,7 @@ lift the most without making one person maintain too many toolchains.
 | Language / build | Kotlin 2.0.20, AGP 8.6.1, KSP, Gradle version catalog (`gradle/libs.versions.toml`), JDK 21 |
 | SDK levels | `minSdk 26`, `targetSdk 34`, `compileSdk 35` |
 | UI | Jetpack Compose (BOM 2025.07.00), Material 3, Navigation Compose 2.8.1, Coil 2.7 |
-| Persistence | Room 2.6.1 (schema version 9), `androidx.security:security-crypto` for Keystore-backed credentials |
+| Persistence | Room 2.6.1 (schema version 10), `androidx.security:security-crypto` for Keystore-backed credentials |
 | Background work | WorkManager 2.9.1 |
 | Networking | OkHttp 4.12 + kotlinx.serialization 1.7.2, hand-written DTOs |
 | DI | Hand-rolled `AppContainer` (`app/.../di/AppContainer.kt`); no Hilt or Koin |

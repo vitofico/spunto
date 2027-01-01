@@ -11,7 +11,7 @@ import io.theficos.spunto.core.model.*
 import kotlinx.serialization.json.*
 import kotlinx.serialization.decodeFromString
 
-@Entity(tableName = "notes", indices = [Index(value = ["id"], unique = true),Index(value=["trashed","archived","pinned","createdAt","id"]),Index(value=["trashed","createdAt","id"]),Index(value=["trashed","pinned","createdAt","id"]),Index(value=["trashed","trashedAt","createdAt","id"])])
+@Entity(tableName = "notes", indices = [Index(value = ["id"], unique = true),Index(value=["trashed","archived","pinned","createdAt","id"]),Index(value=["trashed","createdAt","id"]),Index(value=["trashed","pinned","createdAt","id"]),Index(value=["trashed","trashedAt","createdAt","id"]),Index(value=["conflictOf"])])
 data class NoteEntity(@PrimaryKey(autoGenerate = true) val rowid: Long = 0, val id: String, val body: String, val title: String, val foldedTitle: String, val foldedBody: String, val createdAt: Long, val updatedAt: Long, val serverRev: Int = 0, val pinned: Boolean = false, val archived: Boolean = false, val trashed: Boolean = false, val privateNote: Boolean = false, val machine: Boolean = false, val conflictOf: String? = null, val sourceUrl: String? = null, val sourceKind: String = "android", val sourceRef: String? = null, val pending: Boolean = false, val syncError: String? = null, val pinnedAt: Long = 0, val archivedAt: Long = 0, val trashedAt: Long = 0, val privateAt: Long = 0, val origin: String = "owner", val updatedViaAgent: Boolean = false, @ColumnInfo(defaultValue="0") val openTasks:Int=0, val pendingBaseHash:String?=null,@ColumnInfo(defaultValue="''") val bodyHash:String="") {
  fun note() = Note(id,body,title,createdAt,updatedAt,serverRev,pinned,archived,trashed,privateNote,machine,conflictOf,sourceUrl,sourceKind,sourceRef,pending,syncError,pinnedAt,archivedAt,trashedAt,privateAt,origin,updatedViaAgent)
  companion object { fun from(note: Note, rowid: Long = 0, previous:NoteEntity?=null):NoteEntity {
@@ -38,7 +38,7 @@ data class ReconcileEntry(val rowid:Long,val id:String,val bodyHash:String,val u
 data class DraftEntity(@PrimaryKey val id: String, val body: String, val updatedAt: Long, val decisionJournal:String?=null,@ColumnInfo(defaultValue="0") val privateNote:Boolean=false,val disabledDecision:String?=null)
 @Entity(tableName="draft_images",indices=[Index(value=["draftId","position"],unique=true)])
 data class DraftImageEntity(@PrimaryKey val id:String,val draftId:String,val localPath:String,val mime:String,val position:Int)
-@Entity(tableName = "revisions")
+@Entity(tableName = "revisions",indices=[Index(value=["noteId","lastEditAt"])])
 data class RevisionEntity(@PrimaryKey val id: String = uuidV7(), val noteId: String, val body: String, val at: Long, val version: Int, @ColumnInfo(defaultValue="'legacy'") val historySource:String="legacy", @ColumnInfo(defaultValue="0") val lastEditAt:Long=0, val changedBy:String?=null, @ColumnInfo(defaultValue="'edit'") val changeKind:String="edit")
 @Entity(tableName="server_revisions",primaryKeys=["serverUrl","epoch","noteId","version"])
 data class ServerRevisionEntity(val serverUrl:String,val epoch:String,val noteId:String,val version:Int,val body:String,val changedAt:Long,val changedBy:String?,val changeKind:String)
@@ -278,10 +278,10 @@ interface SpuntoDao {
  @Query("DELETE FROM sync_log WHERE id NOT IN (SELECT id FROM sync_log ORDER BY id DESC LIMIT 200)") suspend fun trimLog()
  @Query("SELECT * FROM sync_log ORDER BY id DESC LIMIT 200") fun logs(): Flow<List<SyncLogEntity>>
 }
-@Database(entities=[NoteEntity::class, NoteFts::class, OutboxEntity::class, OutboxNoteEntity::class, RestoreCandidateEntity::class, DraftEntity::class, DraftImageEntity::class, RevisionEntity::class, ServerRevisionEntity::class, HistoryCacheEntity::class, ViewMembershipEntity::class, LabelEntity::class, SyncStateEntity::class, PluginOutputEntity::class, TombstoneEntity::class, AttachmentEntity::class, RecordingDraftEntity::class, RefreshNoteEntity::class, SyncLogEntity::class, DailyEntryEntity::class], version=9, exportSchema=true)
+@Database(entities=[NoteEntity::class, NoteFts::class, OutboxEntity::class, OutboxNoteEntity::class, RestoreCandidateEntity::class, DraftEntity::class, DraftImageEntity::class, RevisionEntity::class, ServerRevisionEntity::class, HistoryCacheEntity::class, ViewMembershipEntity::class, LabelEntity::class, SyncStateEntity::class, PluginOutputEntity::class, TombstoneEntity::class, AttachmentEntity::class, RecordingDraftEntity::class, RefreshNoteEntity::class, SyncLogEntity::class, DailyEntryEntity::class], version=10, exportSchema=true)
 abstract class SpuntoDatabase: RoomDatabase() {
  abstract fun dao(): SpuntoDao
- companion object { fun open(context: Context,name:String="spunto.db") = Room.databaseBuilder(context.applicationContext,SpuntoDatabase::class.java,name).enableMultiInstanceInvalidation().addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6,MIGRATION_6_7,MIGRATION_7_8,MIGRATION_8_9).build() }
+ companion object { fun open(context: Context,name:String="spunto.db") = Room.databaseBuilder(context.applicationContext,SpuntoDatabase::class.java,name).enableMultiInstanceInvalidation().addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6,MIGRATION_6_7,MIGRATION_7_8,MIGRATION_8_9,MIGRATION_9_10).build() }
 }
 private fun ensureColumn(db:SupportSQLiteDatabase,table:String,column:String,definition:String) {
  val present=db.query("PRAGMA table_info(`$table`)").use { cursor -> var found=false;while(cursor.moveToNext()) if(cursor.getString(cursor.getColumnIndexOrThrow("name"))==column) found=true;found }
@@ -393,5 +393,13 @@ val MIGRATION_8_9=object:Migration(8,9) {
    db.execSQL("UPDATE outbox SET kind=? WHERE opId=?",arrayOf(operation.type,id))
    (listOfNotNull(if(rows.isNull(1)) null else rows.getString(1))+operation.affectedNoteIds).distinct().forEach {note ->db.execSQL("INSERT OR IGNORE INTO outbox_notes VALUES (?,?)",arrayOf(id,note))}
   }}
+ }
+}
+
+// Indexes only: saving, autosaving and opening history look rows up by note.
+val MIGRATION_9_10=object:Migration(9,10) {
+ override fun migrate(db:SupportSQLiteDatabase) {
+  db.execSQL("CREATE INDEX IF NOT EXISTS index_revisions_noteId_lastEditAt ON revisions(noteId,lastEditAt)")
+  db.execSQL("CREATE INDEX IF NOT EXISTS index_notes_conflictOf ON notes(conflictOf)")
  }
 }

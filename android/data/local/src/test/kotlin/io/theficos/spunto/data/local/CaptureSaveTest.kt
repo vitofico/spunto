@@ -29,7 +29,7 @@ class CaptureSaveTest {
  private lateinit var databaseName:String
  private val context get()=ApplicationProvider.getApplicationContext<android.content.Context>()
  private fun open() {
-  db=Room.databaseBuilder(context,SpuntoDatabase::class.java,databaseName).addMigrations(MIGRATION_6_7,MIGRATION_7_8,MIGRATION_8_9).allowMainThreadQueries().build()
+  db=Room.databaseBuilder(context,SpuntoDatabase::class.java,databaseName).addMigrations(MIGRATION_6_7,MIGRATION_7_8,MIGRATION_8_9,MIGRATION_9_10).allowMainThreadQueries().build()
   notes=NotesRepository(db)
   images=DraftImageStore(notes,directory)
  }
@@ -330,7 +330,7 @@ class CaptureSaveTest {
   assertEquals(text,notes.openEditor(lease).first)
   assertTrue(images.observe("capture").first().isEmpty())
   pick(lease)
-  assertEquals(9,db.openHelper.writableDatabase.version)
+  assertEquals(10,db.openHelper.writableDatabase.version)
   assertEquals(0,notes.dao.get(code)!!.openTasks)
   assertEquals(1,notes.dao.get(quoted)!!.openTasks)
   assertEquals(1,images.observe("capture").first().size)

@@ -24,7 +24,7 @@ class MigrationTest {
   val tables=listOf("notes","notes_fts","outbox","drafts","revisions","labels","sync_state","plugin_output","tombstones","attachments","sync_log","refresh_notes")
   val ddl=tables.associateWith { table -> schema.query("SELECT sql FROM sqlite_master WHERE name=?",arrayOf(table)).use { it.moveToFirst();it.getString(0) } }
   val supporting=schema.query("SELECT sql FROM sqlite_master WHERE type IN ('index','trigger') AND sql IS NOT NULL AND tbl_name!='draft_images'").use { cursor -> buildList { while(cursor.moveToNext()) add(cursor.getString(0)) } }
-  val legacySupporting=supporting.filterNot { it.contains("index_outbox_") || it.contains("view_memberships") || it.contains("index_notes_trashed_") }
+  val legacySupporting=supporting.filterNot { it.contains("index_outbox_") || it.contains("view_memberships") || it.contains("index_notes_trashed_") || it.contains("index_notes_conflictOf") || it.contains("index_revisions_") }
   template.close()
   for(version in listOf(1,2,3)) for(hasBinding in listOf(false,true)) {
    val name="migration-$version-$hasBinding.db";context.deleteDatabase(name)
@@ -51,7 +51,7 @@ class MigrationTest {
     old.insertOrThrow("sync_state",null,ContentValues().apply {put("id",1);put("epoch","old");put("cursor","old.5");put("pluginsRev",2);put("manifest","{}");put("catalog","{}");if(hasBinding)put("serverUrl","https://previous.example")})
     old.version=version
    }
-   val upgraded=Room.databaseBuilder(context,SpuntoDatabase::class.java,name).addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6,MIGRATION_6_7,MIGRATION_7_8,MIGRATION_8_9).allowMainThreadQueries().build()
+   val upgraded=Room.databaseBuilder(context,SpuntoDatabase::class.java,name).addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6,MIGRATION_6_7,MIGRATION_7_8,MIGRATION_8_9,MIGRATION_9_10).allowMainThreadQueries().build()
    try {
     val dao=upgraded.dao();assertEquals(op.body,dao.get(id)!!.body);assertTrue(dao.get(id)!!.privateNote);assertFalse(dao.get(id)!!.updatedViaAgent);assertEquals(1,dao.get(id)!!.openTasks)
     assertEquals(payload,dao.outbox().single().payload);assertTrue(dao.outbox().single().sent);assertEquals("Draft words still waiting",dao.draft("capture").first()!!.body)
@@ -74,12 +74,59 @@ class MigrationTest {
    outbox=old.rawQuery("SELECT payload FROM outbox ORDER BY createdAt, rowid",null).use { cursor -> buildList {while(cursor.moveToNext())add(cursor.getString(0))} }
    count=old.rawQuery("SELECT COUNT(*) FROM notes",null).use {it.moveToFirst();it.getInt(0)}
   }
-  val upgraded=Room.databaseBuilder(context,SpuntoDatabase::class.java,name).addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6,MIGRATION_6_7,MIGRATION_7_8,MIGRATION_8_9).allowMainThreadQueries().build()
+  val upgraded=Room.databaseBuilder(context,SpuntoDatabase::class.java,name).addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6,MIGRATION_6_7,MIGRATION_7_8,MIGRATION_8_9,MIGRATION_9_10).allowMainThreadQueries().build()
   try {val db=upgraded.openHelper.writableDatabase
    assertEquals(count,upgraded.dao().all().size);assertEquals(outbox,upgraded.dao().outbox().map {it.payload})
    val retainedDrafts=db.query("SELECT id || ':' || body FROM drafts ORDER BY id").use {cursor->buildList{while(cursor.moveToNext())add(cursor.getString(0))}}
-   assertEquals(drafts,retainedDrafts);assertEquals(9,db.version)
+   assertEquals(drafts,retainedDrafts);assertEquals(10,db.version)
   } finally {upgraded.close();context.deleteDatabase(name)}
  }
-
+ @Test fun historyIndexesKeepEveryRowAndServeTheHotQueries()=runBlocking {
+  val context=ApplicationProvider.getApplicationContext<Context>();val name="schema-9.db";context.deleteDatabase(name)
+  val file=context.getDatabasePath(name);file.parentFile!!.mkdirs()
+  // The schema as released, so this upgrades what phones really hold.
+  val schema=Json.parseToJsonElement(java.io.File("schemas/${SpuntoDatabase::class.java.name}/9.json").readText()).jsonObject.getValue("database").jsonObject
+  val note=uuidV7();val copy=uuidV7();val op=OutboxOperation(type="note.create",noteId=note,body="Not yet sent")
+  fun dump(read:(String)->android.database.Cursor)=listOf("notes","revisions","outbox","outbox_notes","drafts","sync_state").associateWith {table->
+   read("SELECT * FROM $table ORDER BY 1").use {rows->buildList {while(rows.moveToNext()) add((0 until rows.columnCount).associate {rows.getColumnName(it) to rows.getString(it)})}}
+  }
+  val before=SQLiteDatabase.openOrCreateDatabase(file,null).use {old->
+   for(entity in schema.getValue("entities").jsonArray.map {it.jsonObject}) {
+    val table=entity.getValue("tableName").jsonPrimitive.content
+    (listOf(entity.getValue("createSql"))+entity["indices"]?.jsonArray.orEmpty().map {it.jsonObject.getValue("createSql")}).forEach {old.execSQL(it.jsonPrimitive.content.replace("\${TABLE_NAME}",table))}
+    entity["contentSyncTriggers"]?.jsonArray.orEmpty().forEach {old.execSQL(it.jsonPrimitive.content)}
+   }
+   schema.getValue("setupQueries").jsonArray.forEach {old.execSQL(it.jsonPrimitive.content)}
+   fun put(table:String,vararg values:Pair<String,Any?>) {
+    val columns=buildMap<String,Any?> {
+     // Required columns without a value below get a neutral one.
+     old.rawQuery("PRAGMA table_info($table)",null).use {while(it.moveToNext()) if(it.getInt(3)==1 && it.isNull(4) && it.getInt(5)==0) put(it.getString(1),if(it.getString(2)=="INTEGER") 0 else "")}
+     putAll(values)
+    }
+    old.execSQL("INSERT INTO $table (${columns.keys.joinToString()}) VALUES (${columns.keys.joinToString {"?"}})",columns.values.toTypedArray())
+   }
+   put("notes","id" to note,"body" to "Current words","foldedBody" to "current words","createdAt" to 1,"updatedAt" to 9)
+   put("notes","id" to copy,"body" to "Other words","foldedBody" to "other words","createdAt" to 2,"conflictOf" to note)
+   for(n in 1..40) put("revisions","id" to "r$n","noteId" to (if(n%2==0) note else copy),"body" to "Version $n","at" to n,"version" to n,"lastEditAt" to n)
+   put("outbox","opId" to op.opId,"noteId" to note,"payload" to Json.encodeToString(op),"createdAt" to 3,"kind" to op.type)
+   put("outbox_notes","opId" to op.opId,"noteId" to note)
+   put("drafts","id" to "capture","body" to "Draft words","updatedAt" to 4)
+   put("sync_state","id" to 1,"epoch" to "e","cursor" to "e.7","serverUrl" to "https://notes.example")
+   old.version=9
+   dump {old.rawQuery(it,null)}
+  }
+  val upgraded=Room.databaseBuilder(context,SpuntoDatabase::class.java,name).addMigrations(MIGRATION_9_10).allowMainThreadQueries().build()
+  try {
+   val db=upgraded.openHelper.writableDatabase
+   assertEquals(10,db.version);assertEquals(40,before.getValue("revisions").size);assertEquals(before,dump {db.query(it)})
+   val dao=upgraded.dao()
+   assertEquals("r40",dao.latestRevision(note)!!.id);assertEquals(copy,dao.conflictCopy(note,"Other words")!!.id)
+   assertEquals(note,NotesRepository(upgraded).search("current").single().id)
+   fun plan(sql:String)=db.query("EXPLAIN QUERY PLAN $sql").use {rows->buildList {while(rows.moveToNext()) add(rows.getString(3))}}.joinToString()
+   val latest=plan("SELECT * FROM revisions WHERE noteId='x' ORDER BY lastEditAt DESC, at DESC, id DESC LIMIT 1")
+   assertTrue(latest,latest.contains("index_revisions_noteId_lastEditAt"))
+   val conflict=plan("SELECT * FROM notes WHERE conflictOf='x' AND body='y' AND trashed=0 ORDER BY rowid DESC LIMIT 1")
+   assertTrue(conflict,conflict.contains("index_notes_conflictOf"))
+  } finally {upgraded.close();context.deleteDatabase(name)}
+ }
 }
